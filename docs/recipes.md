@@ -73,6 +73,36 @@ Unsupported in the first cut:
 - HTTPS-only dev servers
 - custom HMR paths unless the project provides explicit `modeEnv`
 
+### `node-api`
+
+For Compose-backed Node API services.
+
+It detects:
+
+- a Compose file
+- `package.json`
+- common API packages such as Express, Fastify, Koa, Hapi, Nest, Restify or Apollo
+- common Node dev scripts such as `node`, `nodemon`, `tsx`, `ts-node` or `nest`
+- a likely app service, preferring `api`, `app`, `web`, `server` and `backend`
+- `.env`
+
+It generates:
+
+- Traefik labels for the API service
+- `web` network attachment
+- localhost port mapping for `3000`
+- `APP_URL`, `APP_HOST`, `APP_PORT` and `PORT` mode values
+- `compose-file-chain` mode by default
+
+It does not assume Vite, Laravel, Mailpit, databases, workers or a build step.
+
+Unsupported in the first cut:
+
+- Node projects without Docker Compose
+- monorepos with multiple API packages
+- API services that need HTTPS locally
+- custom health checks or path-based routing unless the project provides explicit manifest settings
+
 ## Scan Confidence
 
 `scan` returns:

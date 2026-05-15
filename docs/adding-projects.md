@@ -6,6 +6,7 @@ StackDesk is designed around existing projects. A project does not need to be re
 
 ```sh
 ./devctl scan /path/to/project
+./devctl preview /path/to/project
 ./devctl add /path/to/project --dry-run
 ./devctl add /path/to/project
 ./devctl prepare <id> --dry-run
@@ -16,12 +17,14 @@ StackDesk is designed around existing projects. A project does not need to be re
 
 Use the same commands with `DEV_WORKSPACE_ROOT=/path/to/workspace` when the project lives outside this repository.
 
+`preview` combines the first onboarding path before anything is written: `add`, `prepare` and `switch --mode traefik --start`. It returns the planned writes, commands, sanitized diffs, before/after snapshots and rollback metadata that the dashboard shows before confirmation.
+
 ## What Scan Needs
 
 The first generic recipe expects:
 
 - a Docker Compose file: `compose.yaml`, `compose.yml`, `docker-compose.yml` or `docker-compose.yaml`
-- an application service that can be detected from Compose
+- an application service that can be detected from Compose, with `app`, `api`, `web`, `server` and `backend` preferred before infrastructure services
 - a `.env` file
 
 If any of those are missing, scan marks the project as `needsReview` and `add` refuses to write unless `--force` is used.
@@ -77,4 +80,4 @@ Project IDs are unique inside a workspace. Adding a different folder with an exi
 
 ## Safety
 
-`add`, `prepare` and `switch` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement and a workspace lock.
+`add`, `prepare` and `switch` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement and a workspace lock. Dry-runs include rollback metadata and redact `.env` secret-like values from diffs.

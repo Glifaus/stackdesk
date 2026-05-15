@@ -32,6 +32,7 @@ Core CLI smoke checks:
 ./devctl registry
 ./devctl status
 ./devctl scan examples/fixtures/generic-compose
+./devctl preview examples/fixtures/node-api
 ```
 
 Portal smoke checks:
@@ -65,7 +66,7 @@ The harness should include fixtures for:
 | --- | --- | --- |
 | generic-compose | plain web service with Compose | Traefik and localhost |
 | node-vite | frontend dev server and HMR | Traefik and localhost |
-| node-api | API service with health endpoint | Traefik |
+| node-api | API service with Compose and framework dependency detection | Traefik and localhost |
 | laravel-sail | Sail style app service, DB, Redis, Mailpit | Traefik and localhost |
 | multi-service | app plus worker plus database | Traefik |
 | misconfigured | validates warnings and safe failure | none |

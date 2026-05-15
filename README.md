@@ -6,7 +6,7 @@ It scans existing projects, registers them with a small manifest, prepares Traef
 
 ## Status
 
-This repository is an early open-source foundation, not a stable release yet. The core CLI, registry format, safety checks, generic Docker Compose recipe and Traefik baseline are now covered by a local harness.
+This repository is an early open-source foundation, not a stable release yet. The core CLI, registry format, safety checks, Docker Compose recipes, onboarding preview and Traefik baseline are now covered by a local harness.
 
 ## Requirements
 
@@ -62,6 +62,7 @@ Start with a dry run:
 
 ```sh
 ./devctl scan /path/to/project
+./devctl preview /path/to/project
 ./devctl add /path/to/project --dry-run
 ./devctl add /path/to/project
 ./devctl prepare <id> --dry-run
@@ -79,7 +80,7 @@ See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) fo
 | `generic-compose` | Working | Conservative Docker Compose routing without framework assumptions. |
 | `laravel-sail` | Working | Sail-compatible mode generation with Vite and Mailpit conventions. |
 | `node-vite` | Working | Compose-backed Vite dev server with HMR-friendly Traefik routing. |
-| `node-api` | Planned | Tracked in GitHub issue #4. |
+| `node-api` | Working | Compose-backed Express/Fastify/Koa/Nest-style API services on port `3000`. |
 
 ## What Gets Written
 
@@ -92,7 +93,7 @@ See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) fo
   - `compose-file-chain` runs Docker Compose with `-f base -f mode` and avoids writing `docker-compose.override.yml`
 - `.env` may be updated during mode switches, preserving known secret keys.
 
-Use `--dry-run` before `add`, `prepare`, `switch` and `infra-up` when you want the planned writes and commands without applying them.
+Use `preview` or `--dry-run` before `add`, `prepare`, `switch` and `infra-up` when you want planned writes, commands, diffs, snapshots and rollback metadata without applying them.
 
 ## Safety Model
 
@@ -106,6 +107,7 @@ Current safeguards:
 - shell commands are not user-provided
 - destructive Docker/database commands are not part of the default flow
 - writes use backups, atomic file replacement and a workspace lock
+- dry-run plans include sanitized diffs and rollback metadata
 - portal write actions require a local token from `DEV_PORTAL_WRITE_TOKEN` or `.dev-workspace/portal-write-token`
 - demo user passwords are redacted from API/status output
 

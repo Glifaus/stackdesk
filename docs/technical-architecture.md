@@ -80,6 +80,12 @@ Benefits:
 - explicit risk classification
 - auditable action history
 
+Current foundation status:
+
+- dry-run plans include `before`, `after`, sanitized `diff`, `rollback` and planned backup metadata
+- `devctl preview <path>` combines `add`, `prepare` and `switch --start` before onboarding writes anything
+- command execution goes through an injectable command runner so tests can simulate Docker and curl behavior
+
 ## Manifest And Registry Split
 
 Portable project manifest:
@@ -120,9 +126,9 @@ Initial recipes:
 2. Add real YAML parsing and schema validation.
 3. Add `schemaVersion` to manifests.
 4. Keep `modes.*.composeFile` as the public contract and accept legacy `modes.*.compose`.
-5. Add `OperationPlan`.
+5. Add `OperationPlan` with diffs and rollback metadata.
 6. Add atomic writes and file locks.
-7. Add Docker adapter injection for tests.
+7. Add Docker/command adapter injection for tests.
 8. Stop using `docker-compose.override.yml` as the default mutation target.
 9. Add `devctl init`, `doctor`, `--json`, `--dry-run`.
 10. Add recipe extraction.

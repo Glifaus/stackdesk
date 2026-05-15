@@ -1,9 +1,13 @@
-import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
+import {
+  createProcessCommandRunner,
+  createRecordingCommandRunner,
+  normalizeCommandResult,
+} from './command-runner.mjs';
 
 const CORE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_DIR = path.resolve(CORE_DIR, '..', '..');
@@ -35,6 +39,7 @@ const MAX_HTTP_CHECK_URLS = 20;
 const MAX_LOG_TAIL = 1000;
 const MAX_OUTPUT_LENGTH = 2000;
 const MAX_SHORT_TEXT_LENGTH = 240;
+const MAX_PLAN_DIFF_LINES = 80;
 const TRAEFIK_COMPOSE_FILE = path.join(REPO_DIR, '_infra', 'traefik', 'compose.yaml');
 const TRAEFIK_PROJECT = process.env.TRAEFIK_PROJECT ?? 'stackdesk-traefik';
 const TRAEFIK_DASHBOARD_URL = process.env.TRAEFIK_DASHBOARD_URL ?? 'http://traefik.test/dashboard/';
@@ -62,7 +67,29 @@ const RECIPE_DEFINITIONS = [
     description: 'Routes a Compose-backed Vite development server with HMR-friendly Traefik labels.',
     capabilities: ['scan', 'prepare', 'traefik', 'localhost', 'vite', 'hmr'],
   },
+  {
+    id: 'node-api',
+    name: 'Node API',
+    type: 'node-api',
+    description: 'Routes Compose-backed Node API services such as Express, Fastify, Koa and Nest.',
+    capabilities: ['scan', 'prepare', 'traefik', 'localhost', 'api'],
+  },
 ];
+
+let commandRunner = createProcessCommandRunner();
+
+export { createRecordingCommandRunner };
+
+export function setCommandRunnerForTests(nextRunner) {
+  if (!nextRunner || typeof nextRunner.run !== 'function') {
+    throw new Error('Command runner must expose run(request)');
+  }
+  commandRunner = nextRunner;
+}
+
+export function resetCommandRunnerForTests() {
+  commandRunner = createProcessCommandRunner();
+}
 
 function ensureInsideRoot(candidatePath) {
   const resolved = path.resolve(ROOT_DIR, candidatePath);
@@ -256,17 +283,19 @@ function isDryRun(options = {}) {
 function createOperationPlan(command, details = {}) {
   const writes = enrichPlannedWrites(details.writes ?? []);
   const commands = details.commands ?? [];
+  const backups = details.backups ?? inferPlanBackups(writes);
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     dryRun: true,
     command,
+    summary: details.summary ?? summarizeOperationPlan(writes, commands),
     root: ROOT_DIR,
     stateDir: STATE_DIR,
     risk: details.risk ?? inferPlanRisk(writes, commands),
     writes,
     commands,
     warnings: details.warnings ?? [],
-    backups: details.backups ?? [],
+    backups,
     steps: details.steps ?? [
       ...writes.map((write) => ({ type: 'write', action: write.action, path: write.path })),
       ...commands.map((args) => ({ type: 'command', command: args.join(' ') })),
@@ -275,13 +304,29 @@ function createOperationPlan(command, details = {}) {
 }
 
 function enrichPlannedWrites(writes) {
-  return writes.map((write) => ({
-    ...write,
-    before: fileSnapshot(write.path),
-    rollback: write.rollback ?? {
-      action: fs.existsSync(write.path) ? 'restore' : 'delete-created',
-    },
-  }));
+  return writes.map((write) => {
+    const before = fileSnapshot(write.path);
+    const afterContent = plannedWriteContent(write);
+    const after = afterContent === null
+      ? null
+      : contentSnapshot(afterContent);
+    const changes = after ? before.sha256 !== after.sha256 || before.exists !== after.exists : null;
+    const diff = afterContent === null
+      ? { available: false, reason: 'No planned content was provided.' }
+      : createSanitizedDiff(write.path, before.exists ? fs.readFileSync(write.path, 'utf8') : '', afterContent);
+    const { content: _content, ...publicWrite } = write;
+
+    return {
+      ...publicWrite,
+      relativePath: relativeDisplayPath(write.path),
+      before,
+      after,
+      changes,
+      effect: plannedWriteEffect(before, after, changes),
+      diff,
+      rollback: write.rollback ?? rollbackMetadata(write.path, before),
+    };
+  });
 }
 
 function fileSnapshot(filePath) {
@@ -297,6 +342,77 @@ function fileSnapshot(filePath) {
   };
 }
 
+function contentSnapshot(content) {
+  const buffer = Buffer.from(String(content), 'utf8');
+  return {
+    exists: true,
+    bytes: buffer.length,
+    sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+  };
+}
+
+function plannedWriteContent(write) {
+  if (typeof write.content === 'string') {
+    return write.content;
+  }
+  if (write.source && fs.existsSync(write.source) && fs.statSync(write.source).isFile()) {
+    return fs.readFileSync(write.source, 'utf8');
+  }
+  return null;
+}
+
+function rollbackMetadata(filePath, before) {
+  if (before.exists) {
+    return {
+      strategy: 'restore-existing',
+      needsBackup: true,
+      restorePath: filePath,
+      previousSha256: before.sha256,
+    };
+  }
+
+  return {
+    strategy: 'delete-created',
+    needsBackup: false,
+    restorePath: null,
+  };
+}
+
+function plannedWriteEffect(before, after, changes) {
+  if (!after) {
+    return 'unknown';
+  }
+  if (!before.exists) {
+    return 'create';
+  }
+  return changes ? 'update' : 'no-op';
+}
+
+function inferPlanBackups(writes) {
+  const backupWrites = writes.filter((write) => write.rollback?.needsBackup);
+  if (!backupWrites.length) {
+    return [];
+  }
+
+  return [{
+    strategy: 'snapshot-before-write',
+    directory: BACKUP_DIR,
+    files: backupWrites.map((write) => write.path),
+  }];
+}
+
+function summarizeOperationPlan(writes, commands) {
+  return {
+    writeCount: writes.length,
+    commandCount: commands.length,
+    createCount: writes.filter((write) => write.effect === 'create').length,
+    updateCount: writes.filter((write) => write.effect === 'update').length,
+    noopCount: writes.filter((write) => write.effect === 'no-op').length,
+    hasDiffs: writes.some((write) => write.diff?.available),
+    rollbackReady: writes.every((write) => write.rollback?.strategy),
+  };
+}
+
 function inferPlanRisk(writes, commands) {
   if (commands.some((args) => args.includes('up') || args.includes('restart'))) {
     return 'medium';
@@ -305,6 +421,69 @@ function inferPlanRisk(writes, commands) {
     return 'low';
   }
   return 'none';
+}
+
+function createSanitizedDiff(filePath, beforeContent, afterContent) {
+  const beforeLines = sanitizeDiffContent(filePath, beforeContent).split('\n');
+  const afterLines = sanitizeDiffContent(filePath, afterContent).split('\n');
+  const changes = [];
+  const max = Math.max(beforeLines.length, afterLines.length);
+
+  for (let index = 0; index < max; index += 1) {
+    const beforeLine = beforeLines[index];
+    const afterLine = afterLines[index];
+    if (beforeLine === afterLine) {
+      continue;
+    }
+    if (beforeLine !== undefined) {
+      changes.push(`-${beforeLine}`);
+    }
+    if (afterLine !== undefined) {
+      changes.push(`+${afterLine}`);
+    }
+    if (changes.length >= MAX_PLAN_DIFF_LINES) {
+      break;
+    }
+  }
+
+  return {
+    available: changes.length > 0 || beforeContent !== afterContent,
+    format: 'line-change',
+    redacted: isSensitivePath(filePath),
+    truncated: changes.length >= MAX_PLAN_DIFF_LINES,
+    lines: changes,
+  };
+}
+
+function sanitizeDiffContent(filePath, content) {
+  const text = String(content ?? '').replace(/\r\n/gu, '\n').replace(/\n$/u, '');
+  if (!isSensitivePath(filePath)) {
+    return text;
+  }
+
+  return text.split('\n').map((line) => {
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*=)(.*)$/u);
+    if (!match) {
+      return line;
+    }
+    return `${match[1]}${isSensitiveKey(match[1].slice(0, -1)) ? '[redacted]' : match[2]}`;
+  }).join('\n');
+}
+
+function isSensitivePath(filePath) {
+  return path.basename(filePath).startsWith('.env');
+}
+
+function isSensitiveKey(key) {
+  return /(password|passwd|secret|token|key|credential|authorization|auth)/iu.test(String(key));
+}
+
+function relativeDisplayPath(filePath) {
+  const rootRelative = path.relative(ROOT_DIR, filePath);
+  if (!rootRelative.startsWith('..') && !path.isAbsolute(rootRelative)) {
+    return rootRelative;
+  }
+  return path.basename(filePath);
 }
 
 function addCommandCheck(checks, id, successMessage, command, args, hint = null) {
@@ -341,7 +520,11 @@ function readYamlFile(filePath, fallback) {
 
 function writeYamlFile(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileAtomic(filePath, YAML.stringify(value, { lineWidth: 120 }));
+  writeFileAtomic(filePath, serializeYaml(value));
+}
+
+function serializeYaml(value) {
+  return YAML.stringify(value, { lineWidth: 120 });
 }
 
 function writeFileAtomic(filePath, content) {
@@ -411,11 +594,7 @@ export function readRegistry() {
 
 export function writeRegistry(registry) {
   ensureStatePathsSafe();
-  writeYamlFile(REGISTRY_PATH, {
-    schemaVersion: registry.schemaVersion ?? CURRENT_SCHEMA_VERSION,
-    root: registry.root ?? ROOT_DIR,
-    projects: registry.projects ?? [],
-  });
+  writeYamlFile(REGISTRY_PATH, registryForWrite(registry));
 }
 
 export function readProjectManifest(projectPath) {
@@ -432,7 +611,27 @@ export function readProjectManifest(projectPath) {
 }
 
 export function writeProjectManifest(projectPath, project) {
-  writeYamlFile(path.join(projectPath, 'dev.project.yaml'), normalizeManifestForWrite(project));
+  writeYamlFile(path.join(projectPath, 'dev.project.yaml'), manifestForWrite(project));
+}
+
+function registryForWrite(registry) {
+  return {
+    schemaVersion: registry.schemaVersion ?? CURRENT_SCHEMA_VERSION,
+    root: registry.root ?? ROOT_DIR,
+    projects: registry.projects ?? [],
+  };
+}
+
+function manifestForWrite(project) {
+  return normalizeManifestForWrite(project);
+}
+
+function registryYamlContent(registry) {
+  return serializeYaml(registryForWrite(registry));
+}
+
+function manifestYamlContent(project) {
+  return serializeYaml(manifestForWrite(project));
 }
 
 export function resolveProjectPath(inputPath) {
@@ -584,7 +783,7 @@ export function doctorWorkspace() {
     composeFile: TRAEFIK_COMPOSE_FILE,
   });
 
-  const network = spawnSync('docker', ['network', 'inspect', 'web'], { encoding: 'utf8' });
+  const network = runRawCommand('docker', ['network', 'inspect', 'web'], REPO_DIR);
   add('docker-network-web', network.status === 0, 'Docker network web exists', {
     network: 'web',
     error: network.status === 0 ? null : compactText(network.stderr || network.error?.message, MAX_OUTPUT_LENGTH),
@@ -633,6 +832,7 @@ export function scanProject(inputPath) {
   const hasSail = fs.existsSync(path.join(projectPath, 'vendor', 'bin', 'sail'));
   const packageJson = readPackageJson(projectPath);
   const hasVite = Boolean(packageJson && detectVitePackage(packageJson));
+  const hasNodeApi = Boolean(packageJson && detectNodeApiPackage(packageJson));
   const hasEnv = files.has('.env');
   const hasEnvExample = files.has('.env.example');
   const hasTraefikOverride = fs.existsSync(path.join(projectPath, 'docker-compose.override.yml'))
@@ -640,15 +840,15 @@ export function scanProject(inputPath) {
   const composeServices = composeFile ? composeConfigServices(projectPath, composeFile) : [];
   const appService = composeServices.includes('laravel.test')
     ? 'laravel.test'
-    : composeServices.find((service) => ['app', 'web', 'php', 'nginx'].includes(service)) ?? composeServices[0] ?? null;
-  const recipe = inferRecipe({ hasSail, hasVite, composeFile });
-  const confidence = inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite });
+    : composeServices.find((service) => ['app', 'api', 'web', 'server', 'backend', 'php', 'nginx'].includes(service)) ?? composeServices[0] ?? null;
+  const recipe = inferRecipe({ hasSail, hasVite, hasNodeApi, composeFile });
+  const confidence = inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite, hasNodeApi });
 
   return {
     path: projectPath,
     id: detectedId,
     name: titleCase(detectedName),
-    type: hasSail ? 'laravel-sail' : (hasVite ? 'node-vite' : (composeFile ? 'docker-compose' : 'unknown')),
+    type: hasSail ? 'laravel-sail' : (hasVite ? 'node-vite' : (hasNodeApi ? 'node-api' : (composeFile ? 'docker-compose' : 'unknown'))),
     recipe,
     confidence,
     capabilities: scanCapabilities({ recipe, composeFile, hasEnv, appService }),
@@ -659,6 +859,7 @@ export function scanProject(inputPath) {
     hasEnvExample,
     hasPackageJson: Boolean(packageJson),
     hasVite,
+    hasNodeApi,
     hasTraefikOverride,
     needsReview: !composeFile || !appService || !hasEnv,
     warnings: [
@@ -676,59 +877,219 @@ export function addProject(inputPath, options = {}) {
     throw new Error(`Project needs review before adding: ${scan.warnings.join(' ')}`);
   }
 
-  const project = normalizeProject({
-    id: options.id ?? scan.id,
-    name: options.name ?? scan.name,
-    type: scan.type,
-    recipe: scan.recipe,
-    path: scan.path,
-    composeFile: scan.composeFile ?? 'compose.yaml',
-    composeProject: options.composeProject ?? scan.id,
-    appService: scan.appService ?? 'laravel.test',
-    activeMode: options.mode ?? 'traefik',
-    modeStrategy: options.modeStrategy ?? (scan.recipe === 'laravel-sail' ? 'legacy-override' : 'compose-file-chain'),
-    webPort: Number(options.webPort ?? (scan.recipe === 'node-vite' ? 5173 : 80)),
-    vitePort: 5173,
-    urls: {
-      traefik: `http://${scan.id}.test`,
-      localhost: `http://localhost:${options.appPort ?? (scan.recipe === 'node-vite' ? 5173 : 8080)}`,
-      ...(scan.recipe === 'laravel-sail' ? { mailpit: `http://${scan.id}-mail.test` } : {}),
-    },
-    localhostPorts: {
-      app: Number(options.appPort ?? (scan.recipe === 'node-vite' ? 5173 : 8080)),
-      vite: Number(options.vitePort ?? 5173),
-    },
-  });
+  const project = buildProjectFromScan(scan, options);
 
   if (isDryRun(options)) {
-    return createOperationPlan('add', {
-      writes: [
-        { action: 'upsert', path: REGISTRY_PATH, exists: fs.existsSync(REGISTRY_PATH) },
-        { action: 'write', path: path.join(project.path, 'dev.project.yaml'), exists: fs.existsSync(path.join(project.path, 'dev.project.yaml')) },
-      ],
-      warnings: scan.warnings,
-    });
+    return planAddProject(project, { warnings: scan.warnings, replace: options.replace });
   }
 
   return withWorkspaceLock(() => {
-    const registry = readRegistry();
-    const existing = registry.projects.findIndex((item) => item.id === project.id);
-    if (existing >= 0 && !options.replace) {
-      const existingProject = normalizeProject(registry.projects[existing]);
-      if (existingProject.path !== project.path) {
-        throw new Error(`Project id already exists for another path: ${project.id}. Use --replace to overwrite intentionally.`);
-      }
-    }
-
-    if (existing >= 0) {
-      registry.projects[existing] = project;
-    } else {
-      registry.projects.push(project);
-    }
+    const registry = registryWithProject(project, { replace: options.replace });
 
     writeProjectManifest(project.path, project);
     writeRegistry(registry);
     return project;
+  });
+}
+
+export function previewProjectOnboarding(inputPath, options = {}) {
+  const scan = scanProject(inputPath);
+  const existing = readRegistry().projects.find((project) => project.id === (options.id ?? scan.id) || project.path === scan.path);
+
+  if (scan.needsReview && !options.force) {
+    return {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      dryRun: true,
+      command: 'preview-onboarding',
+      ready: false,
+      reason: 'Project needs review before StackDesk can prepare it.',
+      scan,
+      warnings: scan.warnings,
+      project: null,
+      plans: [],
+      summary: {
+        writeCount: 0,
+        commandCount: 0,
+        risk: 'none',
+      },
+    };
+  }
+
+  if (existing && !options.forceUpdate) {
+    const project = normalizeProject(existing);
+    return {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      dryRun: true,
+      command: 'preview-onboarding',
+      ready: false,
+      reason: `Project is already registered: ${project.id}`,
+      scan,
+      warnings: scan.warnings,
+      project: projectApiDetails(project),
+      plans: [],
+      summary: {
+        writeCount: 0,
+        commandCount: 0,
+        risk: 'none',
+      },
+    };
+  }
+
+  const project = buildProjectFromScan(scan, options);
+  const addPlan = planAddProject(project, { warnings: scan.warnings, replace: options.replace });
+  const preparePlan = createOperationPlan('prepare', {
+    writes: planPrepareWrites(project),
+  });
+  const switchPlan = planSwitchProject(project, options.mode ?? 'traefik', {
+    start: options.start !== false,
+    stopFirst: Boolean(options.stopFirst || options.start !== false),
+    host: options.host ? normalizeDevHost(options.host) : null,
+    replace: options.replace,
+  });
+  const plans = [addPlan, preparePlan, switchPlan];
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    dryRun: true,
+    command: 'preview-onboarding',
+    ready: true,
+    reason: null,
+    scan,
+    warnings: [...new Set(plans.flatMap((plan) => plan.warnings ?? []))],
+    project: projectApiDetails(project),
+    plans,
+    summary: summarizeCombinedPlans(plans),
+  };
+}
+
+function summarizeCombinedPlans(plans) {
+  const writeCount = plans.reduce((total, plan) => total + plan.writes.length, 0);
+  const commandCount = plans.reduce((total, plan) => total + plan.commands.length, 0);
+  const riskOrder = ['none', 'low', 'medium', 'high'];
+  const risk = plans.reduce((highest, plan) => (
+    riskOrder.indexOf(plan.risk) > riskOrder.indexOf(highest) ? plan.risk : highest
+  ), 'none');
+
+  return {
+    writeCount,
+    commandCount,
+    risk,
+    plans: plans.map((plan) => ({
+      command: plan.command,
+      risk: plan.risk,
+      writeCount: plan.writes.length,
+      commandCount: plan.commands.length,
+    })),
+    rollbackReady: plans.every((plan) => plan.summary?.rollbackReady),
+  };
+}
+
+function buildProjectFromScan(scan, options = {}) {
+  const recipe = scan.recipe;
+  const webPort = defaultWebPortForRecipe(recipe);
+  const appPort = defaultLocalhostPortForRecipe(recipe);
+
+  return normalizeProject({
+    id: options.id ?? scan.id,
+    name: options.name ?? scan.name,
+    type: scan.type,
+    recipe,
+    path: scan.path,
+    composeFile: scan.composeFile ?? 'compose.yaml',
+    composeProject: options.composeProject ?? scan.id,
+    appService: scan.appService ?? defaultAppServiceForRecipe(recipe),
+    activeMode: options.mode ?? 'traefik',
+    modeStrategy: options.modeStrategy ?? (recipe === 'laravel-sail' ? 'legacy-override' : 'compose-file-chain'),
+    webPort: Number(options.webPort ?? webPort),
+    vitePort: Number(options.vitePort ?? 5173),
+    urls: {
+      traefik: `http://${scan.id}.test`,
+      localhost: `http://localhost:${options.appPort ?? appPort}`,
+      ...(recipe === 'laravel-sail' ? { mailpit: `http://${scan.id}-mail.test` } : {}),
+    },
+    localhostPorts: {
+      app: Number(options.appPort ?? appPort),
+      vite: Number(options.vitePort ?? 5173),
+    },
+  });
+}
+
+function defaultAppServiceForRecipe(recipe) {
+  return recipe === 'laravel-sail' ? 'laravel.test' : 'app';
+}
+
+function defaultWebPortForRecipe(recipe) {
+  if (recipe === 'node-vite') {
+    return 5173;
+  }
+  if (recipe === 'node-api') {
+    return 3000;
+  }
+  return 80;
+}
+
+function defaultLocalhostPortForRecipe(recipe) {
+  if (recipe === 'node-vite') {
+    return 5173;
+  }
+  if (recipe === 'node-api') {
+    return 3000;
+  }
+  return 8080;
+}
+
+function registryWithProject(project, options = {}) {
+  const registry = readRegistry();
+  const existing = registry.projects.findIndex((item) => item.id === project.id);
+  if (existing >= 0 && !options.replace) {
+    const existingProject = normalizeProject(registry.projects[existing]);
+    if (existingProject.path !== project.path) {
+      throw new Error(`Project id already exists for another path: ${project.id}. Use --replace to overwrite intentionally.`);
+    }
+  }
+
+  if (existing >= 0) {
+    registry.projects[existing] = project;
+  } else {
+    registry.projects.push(project);
+  }
+
+  return registry;
+}
+
+function registryWithUpdatedProject(project) {
+  const registry = readRegistry();
+  updateRegistryProjectInMemory(registry, project);
+  return registry;
+}
+
+function updateRegistryProjectInMemory(registry, project) {
+  const index = registry.projects.findIndex((item) => item.id === project.id);
+  if (index >= 0) {
+    registry.projects[index] = project;
+  } else {
+    registry.projects.push(project);
+  }
+  return registry;
+}
+
+function planAddProject(project, options = {}) {
+  return createOperationPlan('add', {
+    writes: [
+      {
+        action: 'upsert',
+        path: REGISTRY_PATH,
+        exists: fs.existsSync(REGISTRY_PATH),
+        content: registryYamlContent(registryWithProject(project, { replace: options.replace })),
+      },
+      {
+        action: 'write',
+        path: path.join(project.path, 'dev.project.yaml'),
+        exists: fs.existsSync(path.join(project.path, 'dev.project.yaml')),
+        content: manifestYamlContent(project),
+      },
+    ],
+    warnings: options.warnings ?? [],
   });
 }
 
@@ -760,21 +1121,28 @@ export function backupProject(project, label = 'backup') {
 }
 
 function planPrepareWrites(project) {
+  const traefikPath = path.join(project.path, 'compose.modes', 'compose.traefik.yaml');
+  const localhostPath = path.join(project.path, 'compose.modes', 'compose.localhost.yaml');
+  const manifestPath = path.join(project.path, 'dev.project.yaml');
+
   return [
     {
       action: 'create-if-missing',
-      path: path.join(project.path, 'compose.modes', 'compose.traefik.yaml'),
-      exists: fs.existsSync(path.join(project.path, 'compose.modes', 'compose.traefik.yaml')),
+      path: traefikPath,
+      exists: fs.existsSync(traefikPath),
+      content: fs.existsSync(traefikPath) ? fs.readFileSync(traefikPath, 'utf8') : generateTraefikCompose(project),
     },
     {
       action: 'create-if-missing',
-      path: path.join(project.path, 'compose.modes', 'compose.localhost.yaml'),
-      exists: fs.existsSync(path.join(project.path, 'compose.modes', 'compose.localhost.yaml')),
+      path: localhostPath,
+      exists: fs.existsSync(localhostPath),
+      content: fs.existsSync(localhostPath) ? fs.readFileSync(localhostPath, 'utf8') : generateLocalhostCompose(project),
     },
     {
       action: 'write',
-      path: path.join(project.path, 'dev.project.yaml'),
-      exists: fs.existsSync(path.join(project.path, 'dev.project.yaml')),
+      path: manifestPath,
+      exists: fs.existsSync(manifestPath),
+      content: manifestYamlContent(project),
     },
   ];
 }
@@ -804,28 +1172,7 @@ export function switchProject(projectId, mode, options = {}) {
   const host = options.host ? normalizeDevHost(options.host) : null;
   if (isDryRun(options)) {
     const { project } = loadProject(projectId);
-    const nextProject = normalizeProject({
-      ...project,
-      activeMode: mode,
-      urls: {
-        ...project.urls,
-        traefik: host ? `http://${host}` : project.urls.traefik,
-      },
-    });
-    const modeInputs = validateModeInputs(nextProject, mode);
-
-    return createOperationPlan('switch', {
-      writes: [
-        ...planPrepareWrites(nextProject),
-        ...planModeApplyWrites(nextProject, mode, modeInputs),
-        { action: 'update', path: path.join(nextProject.path, '.env'), exists: fs.existsSync(path.join(nextProject.path, '.env')) },
-        { action: 'upsert', path: REGISTRY_PATH, exists: fs.existsSync(REGISTRY_PATH) },
-      ],
-      commands: [
-        ...(options.stopFirst ? [composeCommandDisplay(nextProject, ['stop'])] : []),
-        ...(options.start ? [composeCommandDisplay(nextProject, ['up', '-d'])] : []),
-      ],
-    });
+    return planSwitchProject(project, mode, { ...options, host });
   }
 
   return withWorkspaceLock(() => {
@@ -855,6 +1202,42 @@ export function switchProject(projectId, mode, options = {}) {
     }
 
     return nextProject;
+  });
+}
+
+function planSwitchProject(project, mode, options = {}) {
+  const nextProject = normalizeProject({
+    ...project,
+    activeMode: mode,
+    urls: {
+      ...project.urls,
+      traefik: options.host ? `http://${options.host}` : project.urls.traefik,
+    },
+  });
+  const modeInputs = validateModeInputs(nextProject, mode);
+  const envPlan = buildEnvForMode(nextProject, mode, modeInputs.modeConfig.envTemplate, { host: options.host });
+
+  return createOperationPlan('switch', {
+    writes: [
+      ...planPrepareWrites(nextProject),
+      ...planModeApplyWrites(nextProject, mode, modeInputs),
+      {
+        action: 'update',
+        path: envPlan.path,
+        exists: fs.existsSync(envPlan.path),
+        content: envPlan.content,
+      },
+      {
+        action: 'upsert',
+        path: REGISTRY_PATH,
+        exists: fs.existsSync(REGISTRY_PATH),
+        content: registryYamlContent(registryWithProject(nextProject, { replace: options.replace })),
+      },
+    ],
+    commands: [
+      ...(options.stopFirst ? [composeCommandDisplay(nextProject, ['stop'])] : []),
+      ...(options.start ? [composeCommandDisplay(nextProject, ['up', '-d'])] : []),
+    ],
   });
 }
 
@@ -966,7 +1349,7 @@ export function getGlobalSummary(options = {}) {
 }
 
 export function getTraefikStatus(options = {}) {
-  const network = spawnSync('docker', ['network', 'inspect', 'web'], { encoding: 'utf8' });
+  const network = runRawCommand('docker', ['network', 'inspect', 'web'], REPO_DIR);
   const composeExists = fs.existsSync(TRAEFIK_COMPOSE_FILE);
   const result = composeExists
     ? runCommand('docker', [
@@ -1025,7 +1408,7 @@ export function verifyUrls(urls, options = {}) {
 }
 
 export function infraUp(options = {}) {
-  const network = spawnSync('docker', ['network', 'inspect', 'web'], { encoding: 'utf8' });
+  const network = runRawCommand('docker', ['network', 'inspect', 'web'], REPO_DIR);
   if (isDryRun(options)) {
     return createOperationPlan('infra-up', {
       commands: [
@@ -1050,12 +1433,7 @@ export function infraUp(options = {}) {
 }
 
 function updateRegistryProject(registry, project) {
-  const index = registry.projects.findIndex((item) => item.id === project.id);
-  if (index >= 0) {
-    registry.projects[index] = project;
-  } else {
-    registry.projects.push(project);
-  }
+  updateRegistryProjectInMemory(registry, project);
   writeRegistry(registry);
 }
 
@@ -1091,6 +1469,11 @@ function applyModeFiles(project, mode, options = {}) {
 }
 
 function applyEnv(project, mode, envTemplate, options = {}) {
+  const envPlan = buildEnvForMode(project, mode, envTemplate, options);
+  writeFileAtomic(envPlan.path, envPlan.content);
+}
+
+function buildEnvForMode(project, mode, envTemplate, options = {}) {
   const envPath = path.join(project.path, '.env');
   const previous = fs.existsSync(envPath) ? readEnv(envPath) : {};
   const templatePath = envTemplate ? resolveProjectFile(project, envTemplate, 'envTemplate') : null;
@@ -1120,7 +1503,11 @@ function applyEnv(project, mode, envTemplate, options = {}) {
     ...preserved,
   };
 
-  writeEnv(envPath, next);
+  return {
+    path: envPath,
+    values: next,
+    content: renderEnvContent(envPath, next),
+  };
 }
 
 function generatedEnvForMode(project, mode, context) {
@@ -1129,6 +1516,9 @@ function generatedEnvForMode(project, mode, context) {
   }
   if (project.recipe === 'node-vite') {
     return generatedNodeViteEnvForMode(project, mode, context);
+  }
+  if (project.recipe === 'node-api') {
+    return generatedNodeApiEnvForMode(project, mode, context);
   }
   return generatedGenericEnvForMode(project, mode, context);
 }
@@ -1200,6 +1590,23 @@ function generatedNodeViteEnvForMode(project, mode, { host, localhostUrl }) {
   };
 }
 
+function generatedNodeApiEnvForMode(project, mode, { host, localhostUrl }) {
+  if (mode === 'traefik') {
+    return {
+      APP_URL: `http://${host}`,
+      APP_HOST: host,
+      PORT: String(project.webPort ?? 3000),
+    };
+  }
+
+  return {
+    APP_URL: localhostUrl,
+    APP_HOST: 'localhost',
+    APP_PORT: String(project.localhostPorts?.app ?? 3000),
+    PORT: String(project.webPort ?? 3000),
+  };
+}
+
 function modeComposePath(project, mode) {
   const modeConfig = project.modes?.[mode] ?? {};
   const configured = modeConfig.composeFile ?? modeConfig.compose ?? `compose.modes/compose.${mode}.yaml`;
@@ -1231,7 +1638,15 @@ function planModeApplyWrites(project, mode, modeInputs = validateModeInputs(proj
     path: modeInputs.composeTarget,
     source: modeInputs.composeSource,
     exists: fs.existsSync(modeInputs.composeTarget),
+    content: modeComposeContent(project, modeInputs.mode, modeInputs.composeSource),
   }];
+}
+
+function modeComposeContent(project, mode, composeSource) {
+  if (fs.existsSync(composeSource)) {
+    return fs.readFileSync(composeSource, 'utf8');
+  }
+  return mode === 'traefik' ? generateTraefikCompose(project) : generateLocalhostCompose(project);
 }
 
 function baseComposePath(project) {
@@ -1274,15 +1689,17 @@ function composeCommandDisplay(project, args) {
   return ['docker', ...composeCommandArgs(project, args)];
 }
 
-function runCommand(command, args, cwd, options = {}) {
-  const result = spawnSync(command, args, {
+function runRawCommand(command, args, cwd, options = {}) {
+  return normalizeCommandResult(commandRunner.run({
+    command,
+    args,
     cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      FORCE_COLOR: '0',
-    },
-  });
+    env: options.env ?? {},
+  }));
+}
+
+function runCommand(command, args, cwd, options = {}) {
+  const result = runRawCommand(command, args, cwd, options);
 
   if (result.status !== 0 && !options.allowFailure) {
     throw new Error([
@@ -1300,10 +1717,7 @@ function runCommand(command, args, cwd, options = {}) {
 }
 
 function composeConfigServices(projectPath, composeFile) {
-  const result = spawnSync('docker', ['compose', '-f', composeFile, 'config', '--services'], {
-    cwd: projectPath,
-    encoding: 'utf8',
-  });
+  const result = runRawCommand('docker', ['compose', '-f', composeFile, 'config', '--services'], projectPath);
 
   if (result.status !== 0) {
     return [];
@@ -1335,12 +1749,37 @@ function detectVitePackage(packageJson) {
     || Object.values(scripts).some((script) => /\bvite\b/u.test(String(script)));
 }
 
-function inferRecipe({ hasSail, hasVite, composeFile }) {
+function detectNodeApiPackage(packageJson) {
+  const dependencies = {
+    ...(packageJson.dependencies ?? {}),
+    ...(packageJson.devDependencies ?? {}),
+  };
+  const scripts = packageJson.scripts ?? {};
+  const apiPackages = [
+    'express',
+    'fastify',
+    'koa',
+    'hapi',
+    '@hapi/hapi',
+    '@nestjs/core',
+    'restify',
+    'apollo-server',
+    '@apollo/server',
+  ];
+
+  return apiPackages.some((name) => dependencies[name])
+    || Object.values(scripts).some((script) => /\b(node|nodemon|tsx|ts-node|nest)\b/u.test(String(script)));
+}
+
+function inferRecipe({ hasSail, hasVite, hasNodeApi, composeFile }) {
   if (hasSail) {
     return 'laravel-sail';
   }
   if (hasVite && composeFile) {
     return 'node-vite';
+  }
+  if (hasNodeApi && composeFile) {
+    return 'node-api';
   }
   if (composeFile) {
     return 'generic-compose';
@@ -1348,7 +1787,7 @@ function inferRecipe({ hasSail, hasVite, composeFile }) {
   return 'unknown';
 }
 
-function inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite }) {
+function inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite, hasNodeApi }) {
   let score = 0;
   if (composeFile) {
     score += 0.4;
@@ -1363,6 +1802,9 @@ function inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite
     score += 0.15;
   }
   if (hasVite) {
+    score += 0.1;
+  }
+  if (hasNodeApi) {
     score += 0.1;
   }
   return Number(Math.min(1, score).toFixed(2));
@@ -1382,6 +1824,7 @@ function scanCapabilities({ recipe, composeFile, hasEnv, appService }) {
     ...(hasEnv ? ['env'] : []),
     ...(recipe === 'laravel-sail' ? ['vite', 'mailpit'] : []),
     ...(recipe === 'node-vite' ? ['vite', 'hmr'] : []),
+    ...(recipe === 'node-api' ? ['api'] : []),
   ];
 }
 
@@ -1694,10 +2137,7 @@ function verifyUrl(entry, options = {}) {
   }
   curlArgs.push(url);
 
-  const result = spawnSync('curl', curlArgs, {
-    cwd: options.cwd ?? ROOT_DIR,
-    encoding: 'utf8',
-  });
+  const result = runRawCommand('curl', curlArgs, options.cwd ?? ROOT_DIR);
   const [rawStatusCode, effectiveUrl, rawDuration] = (result.stdout ?? '').trim().split('\t');
   const statusCode = Number(rawStatusCode) || null;
   const durationMs = Number.isFinite(Number(rawDuration))
@@ -1888,7 +2328,7 @@ function readEnv(envPath) {
   return env;
 }
 
-function writeEnv(envPath, next) {
+function renderEnvContent(envPath, next) {
   const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : [];
   const seen = new Set();
   const output = existing.map((line) => {
@@ -1911,7 +2351,7 @@ function writeEnv(envPath, next) {
     }
   }
 
-  writeFileAtomic(envPath, `${output.join('\n').replace(/\n+$/u, '')}\n`);
+  return `${output.join('\n').replace(/\n+$/u, '')}\n`;
 }
 
 function generateTraefikCompose(project) {
@@ -1920,6 +2360,9 @@ function generateTraefikCompose(project) {
   }
   if (project.recipe === 'node-vite') {
     return generateNodeViteTraefikCompose(project);
+  }
+  if (project.recipe === 'node-api') {
+    return generateNodeApiTraefikCompose(project);
   }
   return generateGenericTraefikCompose(project);
 }
@@ -1930,6 +2373,9 @@ function generateLocalhostCompose(project) {
   }
   if (project.recipe === 'node-vite') {
     return generateNodeViteLocalhostCompose(project);
+  }
+  if (project.recipe === 'node-api') {
+    return generateNodeApiLocalhostCompose(project);
   }
   return generateGenericLocalhostCompose(project);
 }
@@ -2005,6 +2451,42 @@ function generateNodeViteLocalhostCompose(project) {
   ${project.appService}:
     ports:
       - "\${APP_PORT:-${appPort}}:${vitePort}"
+`;
+}
+
+function generateNodeApiTraefikCompose(project) {
+  const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
+  const router = project.id;
+  const webPort = project.webPort ?? 3000;
+
+  return `services:
+  ${project.appService}:
+    expose:
+      - "${webPort}"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=web"
+      - "traefik.http.routers.${router}.rule=Host(\`${host}\`)"
+      - "traefik.http.routers.${router}.entrypoints=web"
+      - "traefik.http.routers.${router}.service=${router}"
+      - "traefik.http.services.${router}.loadbalancer.server.port=${webPort}"
+    networks:
+      - web
+
+networks:
+  web:
+    external: true
+`;
+}
+
+function generateNodeApiLocalhostCompose(project) {
+  const appPort = project.localhostPorts?.app ?? 3000;
+  const webPort = project.webPort ?? 3000;
+
+  return `services:
+  ${project.appService}:
+    ports:
+      - "\${APP_PORT:-${appPort}}:${webPort}"
 `;
 }
 

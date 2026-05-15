@@ -15,6 +15,7 @@ import {
   listRecipes,
   logsProject,
   prepareProject,
+  previewProjectOnboarding,
   readRegistry,
   restartProject,
   ROOT_DIR,
@@ -423,6 +424,18 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (request.method === 'GET' && url.pathname === '/api/projects/scan') {
+    const payload = scanProject(url.searchParams.get('path'));
+    recordEvent('project.scan', {
+      id: payload.id,
+      path: payload.path,
+      needsReview: payload.needsReview,
+      warningCount: payload.warnings?.length ?? 0,
+    });
+    sendJson(response, 200, payload);
+    return;
+  }
+
   if (request.method === 'POST' && url.pathname === '/api/projects/scan') {
     const body = await readBody(request);
     const payload = scanProject(body.path);
@@ -431,6 +444,24 @@ async function handleApi(request, response, url) {
       path: payload.path,
       needsReview: payload.needsReview,
       warningCount: payload.warnings?.length ?? 0,
+    });
+    sendJson(response, 200, payload);
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/projects/preview') {
+    const payload = previewProjectOnboarding(url.searchParams.get('path'), {
+      id: url.searchParams.get('id') ?? undefined,
+      name: url.searchParams.get('name') ?? undefined,
+      mode: url.searchParams.get('mode') ?? 'traefik',
+      start: url.searchParams.get('start') !== '0',
+    });
+    recordEvent('project.preview', {
+      id: payload.project?.id ?? payload.scan?.id,
+      path: payload.scan?.path,
+      ready: payload.ready,
+      writeCount: payload.summary?.writeCount,
+      commandCount: payload.summary?.commandCount,
     });
     sendJson(response, 200, payload);
     return;
@@ -487,6 +518,7 @@ async function handleApi(request, response, url) {
             host: body.host,
             start: Boolean(body.start),
             stopFirst: Boolean(body.start || body.stopFirst),
+            dryRun: Boolean(body.dryRun),
           });
         }
         if (action === 'start') {

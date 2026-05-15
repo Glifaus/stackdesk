@@ -6,6 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import YAML from 'yaml';
+import {
+  createRecordingCommandRunner,
+  resetCommandRunnerForTests,
+  scanProject as scanProjectCore,
+  setCommandRunnerForTests,
+} from '../_dev/lib/devctl-core.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const devctl = path.join(repoRoot, 'devctl');
@@ -37,6 +43,13 @@ function copyGenericFixture(workspace) {
 function copyNodeViteFixture(workspace) {
   const source = path.join(repoRoot, 'examples', 'fixtures', 'node-vite');
   const target = path.join(workspace, 'node-vite');
+  fs.cpSync(source, target, { recursive: true });
+  return target;
+}
+
+function copyNodeApiFixture(workspace) {
+  const source = path.join(repoRoot, 'examples', 'fixtures', 'node-api');
+  const target = path.join(workspace, 'node-api');
   fs.cpSync(source, target, { recursive: true });
   return target;
 }
@@ -106,6 +119,21 @@ test('scan detects a node vite fixture', () => {
   assert.ok(scan.confidence >= 0.9);
   assert.ok(scan.capabilities.includes('vite'));
   assert.ok(scan.capabilities.includes('hmr'));
+  assert.equal(scan.needsReview, false);
+});
+
+test('scan detects a node api fixture and prefers api service over db', () => {
+  const fixture = path.join(repoRoot, 'examples', 'fixtures', 'node-api');
+  const output = runDevctl(['scan', fixture], { workspaceRoot: repoRoot });
+  const scan = JSON.parse(output);
+
+  assert.equal(scan.type, 'node-api');
+  assert.equal(scan.recipe, 'node-api');
+  assert.equal(scan.composeFile, 'compose.yaml');
+  assert.equal(scan.appService, 'api');
+  assert.equal(scan.hasNodeApi, true);
+  assert.ok(scan.confidence >= 0.9);
+  assert.ok(scan.capabilities.includes('api'));
   assert.equal(scan.needsReview, false);
 });
 
@@ -302,6 +330,72 @@ test('node vite prepare generates HMR-friendly modes and env without Laravel ass
   assert.doesNotMatch(traefikMode, /mailpit|sail/);
 });
 
+test('node api prepare generates API modes and env without frontend assumptions', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyNodeApiFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+  runDevctl(['switch', project.id, '--mode', 'traefik'], { workspaceRoot: workspace, stateDir });
+
+  const traefikMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml'), 'utf8');
+  const localhostMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.localhost.yaml'), 'utf8');
+  const env = fs.readFileSync(path.join(projectPath, '.env'), 'utf8');
+  const manifest = YAML.parse(fs.readFileSync(path.join(projectPath, 'dev.project.yaml'), 'utf8'));
+
+  assert.equal(project.recipe, 'node-api');
+  assert.equal(project.appService, 'api');
+  assert.equal(project.webPort, 3000);
+  assert.equal(project.localhostPorts.app, 3000);
+  assert.equal(manifest.recipe, 'node-api');
+  assert.match(traefikMode, /loadbalancer\.server\.port=3000/);
+  assert.match(localhostMode, /APP_PORT:-3000/);
+  assert.match(env, /APP_URL=http:\/\/node-api\.test/);
+  assert.match(env, /PORT=3000/);
+  assert.doesNotMatch(env, /VITE_|MAILPIT_HOST/);
+  assert.doesNotMatch(traefikMode, /vite-hmr|mailpit|sail/);
+});
+
+test('operation plans include after snapshots diffs and rollback metadata without raw content', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+  const plan = JSON.parse(runDevctl(['switch', project.id, '--mode', 'traefik', '--dry-run', '--start'], {
+    workspaceRoot: workspace,
+    stateDir,
+  }));
+  const envWrite = plan.writes.find((write) => write.path.endsWith('.env'));
+
+  assert.equal(plan.command, 'switch');
+  assert.equal(plan.summary.rollbackReady, true);
+  assert.ok(envWrite.after.sha256);
+  assert.equal(envWrite.rollback.strategy, 'restore-existing');
+  assert.equal(envWrite.diff.available, true);
+  assert.equal(envWrite.diff.redacted, true);
+  assert.equal(Object.hasOwn(envWrite, 'content'), false);
+  assert.ok(plan.backups.some((backup) => backup.strategy === 'snapshot-before-write'));
+});
+
+test('preview plans add prepare and switch before onboarding writes anything', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyNodeApiFixture(workspace);
+  const preview = JSON.parse(runDevctl(['preview', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(preview.command, 'preview-onboarding');
+  assert.equal(preview.ready, true);
+  assert.equal(preview.project.id, 'node-api');
+  assert.deepEqual(preview.plans.map((plan) => plan.command), ['add', 'prepare', 'switch']);
+  assert.ok(preview.summary.writeCount > 0);
+  assert.ok(preview.summary.commandCount > 0);
+  assert.ok(preview.plans.some((plan) => plan.commands.some((command) => command.includes('up'))));
+  assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+});
+
 test('registry rejects unsupported schemaVersion', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -389,6 +483,7 @@ test('recipes command lists supported recipes', () => {
   assert.ok(recipes.some((recipe) => recipe.id === 'generic-compose'));
   assert.ok(recipes.some((recipe) => recipe.id === 'laravel-sail'));
   assert.ok(recipes.some((recipe) => recipe.id === 'node-vite'));
+  assert.ok(recipes.some((recipe) => recipe.id === 'node-api'));
 });
 
 test('doctor reports stable check shape', () => {
@@ -401,6 +496,28 @@ test('doctor reports stable check shape', () => {
   assert.equal(Array.isArray(report.checks), true);
   assert.ok(report.checks.some((check) => check.id === 'workspace-root'));
   assert.ok(report.checks.some((check) => check.id === 'registry'));
+});
+
+test('command runner adapter can simulate Docker compose service discovery', () => {
+  const fixture = path.join(repoRoot, 'examples', 'fixtures', 'node-api');
+  const runner = createRecordingCommandRunner([{
+    command: 'docker',
+    args: ['compose', '-f', 'compose.yaml', 'config', '--services'],
+    status: 0,
+    stdout: 'db\napi\n',
+  }]);
+
+  setCommandRunnerForTests(runner);
+  try {
+    const scan = scanProjectCore(fixture);
+    assert.equal(scan.appService, 'api');
+    assert.equal(scan.recipe, 'node-api');
+  } finally {
+    resetCommandRunnerForTests();
+  }
+
+  assert.equal(runner.calls.length, 1);
+  assert.deepEqual(runner.calls[0].args, ['compose', '-f', 'compose.yaml', 'config', '--services']);
 });
 
 test('misconfigured fixture scans with review warnings and add does not write', () => {

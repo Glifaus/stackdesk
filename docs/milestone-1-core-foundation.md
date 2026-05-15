@@ -12,6 +12,9 @@ This milestone turns the extracted prototype into a safer OSS foundation.
 - Added `devctl init`.
 - Added `devctl doctor`.
 - Added lightweight `--dry-run` plans for `init`, `add`, `prepare`, `switch` and `infra-up`.
+- Added after snapshots, sanitized diffs and rollback metadata to operation plans.
+- Added `devctl preview` for combined `add + prepare + switch` onboarding previews.
+- Added injectable command runner coverage for deterministic Docker command tests.
 - Formalized `--json` for process-backed commands.
 - Made `modes.*.composeFile` the public contract while still accepting legacy `compose`.
 - Added root boundary checks with realpath/symlink escape protection.
@@ -23,6 +26,7 @@ This milestone turns the extracted prototype into a safer OSS foundation.
 - Added recovery hints to `devctl doctor`.
 - Added internal recipe metadata and `devctl recipes`.
 - Added conservative `generic-compose` mode generation that avoids Laravel/Sail/Mailpit assumptions.
+- Added `node-vite` and `node-api` fixtures and recipe coverage.
 - Added `modeStrategy` with backward-compatible `legacy-override` and new `compose-file-chain`.
 - Added persistent misconfigured fixture coverage.
 - Added CLI smoke tests and fixture isolation around generic Compose.
@@ -41,6 +45,11 @@ Current coverage:
 - Traefik/portal Compose config validation
 - empty workspace registry/status
 - generic Compose scan
+- Node/Vite scan and prepare
+- Node API scan and prepare
+- onboarding preview
+- operation plan diffs and rollback metadata
+- injectable command runner service discovery
 - init dry-run
 - init idempotency
 - YAML registry writing
@@ -61,9 +70,7 @@ Current coverage:
 
 ## Still Open
 
-- `OperationPlan` with diffs and rollback metadata.
 - Multi-file rollback if a later write fails after an earlier write succeeds.
-- Docker adapter injection for deterministic unit tests.
 - Laravel Sail recipe extraction.
 - Safer portal write mode and local token.
 - External recipe pack loading.

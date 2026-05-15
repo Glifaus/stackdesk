@@ -24,6 +24,7 @@ const state = {
   paused: false,
   loading: false,
   lastScan: null,
+  lastPreview: null,
   visibleUsers: new Set(),
 };
 
@@ -504,11 +505,12 @@ function renderChecks(checks) {
   `;
 }
 
-function renderScan(result) {
+function renderScan(result, preview = null) {
   state.lastScan = result;
+  state.lastPreview = preview;
   const existing = state.projects.find((project) => project.id === result.id || project.path === result.path);
   scanResult.classList.remove('is-hidden');
-  scanResult.textContent = JSON.stringify(result, null, 2);
+  scanResult.textContent = JSON.stringify(preview ?? result, null, 2);
   const scanSummary = `
     <div class="scan-summary">
       <span><strong>${escapeHtml(result.recipe ?? result.type)}</strong> receta</span>
@@ -535,12 +537,52 @@ function renderScan(result) {
   const warnings = result.warnings?.length
     ? `<span class="notice">${escapeHtml(result.warnings.join(' · '))}</span>`
     : '';
+  const planPreview = preview ? renderPlanPreview(preview) : '';
 
   scanActions.innerHTML = `
     ${scanSummary}
     ${warnings}
+    ${planPreview}
     <button class="button secondary" data-scan-action="register" type="button">Registrar</button>
     <button class="button primary" data-scan-action="prepare-start" type="button">Preparar y arrancar en Traefik</button>
+  `;
+}
+
+function renderPlanPreview(preview) {
+  if (!preview.ready) {
+    return `<div class="plan-card"><strong>Preview no disponible</strong><span>${escapeHtml(preview.reason ?? 'Requiere revision.')}</span></div>`;
+  }
+
+  const writes = preview.plans.flatMap((plan) => plan.writes.map((write) => ({
+    command: plan.command,
+    ...write,
+  })));
+  const commands = preview.plans.flatMap((plan) => plan.commands);
+  const changed = writes.filter((write) => write.diff?.available).length;
+
+  return `
+    <div class="plan-card">
+      <div class="plan-head">
+        <strong>Plan de onboarding</strong>
+        <span>${escapeHtml(preview.summary.writeCount)} escrituras · ${escapeHtml(preview.summary.commandCount)} comandos · riesgo ${escapeHtml(preview.summary.risk)}</span>
+      </div>
+      <div class="plan-steps">
+        ${preview.plans.map((plan) => `
+          <span>${escapeHtml(plan.command)} · ${escapeHtml(plan.summary.writeCount)} writes · ${escapeHtml(plan.risk)}</span>
+        `).join('')}
+      </div>
+      <div class="plan-writes">
+        ${writes.slice(0, 5).map((write) => `
+          <div class="plan-write">
+            <strong>${escapeHtml(write.action)} · ${escapeHtml(write.relativePath ?? write.path)}</strong>
+            <span>${escapeHtml(write.effect ?? (write.before?.exists ? 'update' : 'create'))} · rollback ${escapeHtml(write.rollback?.strategy ?? 'n/a')}</span>
+          </div>
+        `).join('')}
+        ${writes.length > 5 ? `<span class="project-meta">+${escapeHtml(writes.length - 5)} cambios mas</span>` : ''}
+      </div>
+      ${commands.length ? `<pre class="plan-command">${escapeHtml(commands.map((command) => command.join(' ')).join('\n'))}</pre>` : ''}
+      <span class="project-meta">${escapeHtml(changed)} diffs disponibles, secretos .env redacted.</span>
+    </div>
   `;
 }
 
@@ -588,10 +630,12 @@ scanForm.addEventListener('submit', async (event) => {
   scanResult.classList.add('is-hidden');
 
   try {
-    renderScan(await api('/api/projects/scan', {
-      method: 'POST',
-      body: JSON.stringify({ path: projectPath }),
-    }));
+    const scan = await api(`/api/projects/scan?path=${encodeURIComponent(projectPath)}`);
+    let preview = null;
+    if (!scan.needsReview && !state.projects.some((project) => project.id === scan.id || project.path === scan.path)) {
+      preview = await api(`/api/projects/preview?path=${encodeURIComponent(projectPath)}&mode=traefik&start=1`);
+    }
+    renderScan(scan, preview);
   } catch (error) {
     showToast('Scan fallido', error.message, 'error');
     scanResult.classList.remove('is-hidden');
@@ -639,6 +683,7 @@ scanActions.addEventListener('click', async (event) => {
 
     showToast('Proyecto registrado', project.id);
     state.lastScan = null;
+    state.lastPreview = null;
     scanActions.innerHTML = '';
     scanResult.classList.add('is-hidden');
     await refresh({ silent: true });
