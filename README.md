@@ -37,4 +37,5 @@ The `productization-plan` branch contains the first detailed extraction plan:
 
 - [Product Plan](docs/product-plan.md)
 - [GitHub Project Plan](docs/github-project-plan.md)
+- [Publish To GitHub](docs/publish-to-github.md)
 - [Project Manifest Example](examples/dev.project.yaml)
