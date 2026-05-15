@@ -1,0 +1,7 @@
+.dev-workspace/
+.dev-workspace-test/
+.state/
+.state-test/
+*/dev.project.yaml
+*/compose.modes/
+*/docker-compose.override.yml

@@ -1,0 +1,11 @@
+services:
+  api:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["node", "server.mjs"]
+    environment:
+      PORT: "${PORT:-3000}"
+    ports:
+      - "${APP_PORT:-3008}:${PORT:-3000}"
+    volumes:
+      - ./server.mjs:/app/server.mjs:ro

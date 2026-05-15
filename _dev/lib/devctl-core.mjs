@@ -925,6 +925,7 @@ export function scanProject(inputPath) {
   const files = new Set(fs.readdirSync(projectPath));
   const composeFile = ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml']
     .find((file) => files.has(file));
+  const env = readDotEnv(projectPath);
   const hasSail = fs.existsSync(path.join(projectPath, 'vendor', 'bin', 'sail'));
   const packageJson = readPackageJson(projectPath);
   const hasVite = Boolean(packageJson && detectVitePackage(packageJson));
@@ -938,6 +939,13 @@ export function scanProject(inputPath) {
     ? 'laravel.test'
     : composeServices.find((service) => ['app', 'api', 'web', 'server', 'backend', 'php', 'nginx'].includes(service)) ?? composeServices[0] ?? null;
   const recipe = inferRecipe({ hasSail, hasVite, hasNodeApi, composeFile });
+  const detectedPorts = detectProjectPorts({
+    projectPath,
+    composeFile,
+    appService,
+    recipe,
+    env,
+  });
   const confidence = inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite, hasNodeApi });
 
   return {
@@ -957,6 +965,7 @@ export function scanProject(inputPath) {
     hasVite,
     hasNodeApi,
     hasTraefikOverride,
+    detectedPorts,
     needsReview: !composeFile || !appService || !hasEnv,
     warnings: [
       !composeFile ? 'No compose file found.' : null,
@@ -1129,8 +1138,10 @@ function summarizeCombinedPlans(plans) {
 
 function buildProjectFromScan(scan, options = {}) {
   const recipe = scan.recipe;
-  const webPort = defaultWebPortForRecipe(recipe);
-  const appPort = defaultLocalhostPortForRecipe(recipe);
+  const webPort = Number(options.webPort ?? scan.detectedPorts?.app?.container ?? defaultWebPortForRecipe(recipe));
+  const appPort = Number(options.appPort ?? scan.detectedPorts?.app?.host ?? defaultLocalhostPortForRecipe(recipe));
+  const vitePort = Number(options.vitePort ?? scan.detectedPorts?.vite?.container ?? 5173);
+  const viteHostPort = Number(options.viteHostPort ?? scan.detectedPorts?.vite?.host ?? vitePort);
 
   return normalizeProject({
     id: options.id ?? scan.id,
@@ -1143,16 +1154,16 @@ function buildProjectFromScan(scan, options = {}) {
     appService: scan.appService ?? defaultAppServiceForRecipe(recipe),
     activeMode: options.mode ?? 'traefik',
     modeStrategy: options.modeStrategy ?? (recipe === 'laravel-sail' ? 'legacy-override' : 'compose-file-chain'),
-    webPort: Number(options.webPort ?? webPort),
-    vitePort: Number(options.vitePort ?? 5173),
+    webPort,
+    vitePort,
     urls: {
       traefik: `http://${scan.id}.test`,
-      localhost: `http://localhost:${options.appPort ?? appPort}`,
+      localhost: `http://localhost:${appPort}`,
       ...(recipe === 'laravel-sail' ? { mailpit: `http://${scan.id}-mail.test` } : {}),
     },
     localhostPorts: {
-      app: Number(options.appPort ?? appPort),
-      vite: Number(options.vitePort ?? 5173),
+      app: appPort,
+      vite: viteHostPort,
     },
   });
 }
@@ -1831,6 +1842,212 @@ function composeConfigServices(projectPath, composeFile) {
   }
 
   return result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
+function readDotEnv(projectPath) {
+  const envPath = path.join(projectPath, '.env');
+  if (!fs.existsSync(envPath)) {
+    return {};
+  }
+
+  const env = {};
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    const match = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/u);
+    if (!match) {
+      continue;
+    }
+
+    let value = match[2].trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    } else {
+      value = value.replace(/\s+#.*$/u, '').trim();
+    }
+    env[match[1]] = value;
+  }
+
+  return env;
+}
+
+function detectProjectPorts({ projectPath, composeFile, appService, recipe, env }) {
+  const ports = {};
+  const appMappings = composeFile && appService
+    ? detectServicePortMappings(projectPath, composeFile, appService, env)
+    : [];
+  const primaryAppMapping = appMappings.find((mapping) => mapping.container) ?? appMappings[0] ?? {};
+  const envAppHostPort = integerPortOrNull(env.APP_PORT);
+  const envAppContainerPort = recipe === 'node-api' ? integerPortOrNull(env.PORT) : null;
+
+  const appPort = compactObject({
+    host: envAppHostPort ?? primaryAppMapping.host,
+    container: primaryAppMapping.container ?? envAppContainerPort,
+    source: portDetectionSource(envAppHostPort ?? envAppContainerPort, primaryAppMapping),
+  });
+  if (Object.keys(appPort).length > 0) {
+    ports.app = appPort;
+  }
+
+  const envViteContainerPort = integerPortOrNull(env.VITE_PORT);
+  const envViteHostPort = integerPortOrNull(env.FORWARD_VITE_PORT) ?? envViteContainerPort;
+  if (envViteContainerPort || envViteHostPort || ['laravel-sail', 'node-vite'].includes(recipe)) {
+    const vitePort = compactObject({
+      host: envViteHostPort,
+      container: envViteContainerPort,
+      source: envViteHostPort || envViteContainerPort ? 'env' : null,
+    });
+    if (Object.keys(vitePort).length > 0) {
+      ports.vite = vitePort;
+    }
+  }
+
+  const mailSmtp = integerPortOrNull(env.FORWARD_MAILPIT_PORT);
+  const mailDashboard = integerPortOrNull(env.FORWARD_MAILPIT_DASHBOARD_PORT);
+  if (mailSmtp || mailDashboard) {
+    ports.mailpit = compactObject({
+      smtp: mailSmtp,
+      dashboard: mailDashboard,
+      source: 'env',
+    });
+  }
+
+  return ports;
+}
+
+function detectServicePortMappings(projectPath, composeFile, serviceName, env) {
+  const composePath = path.join(projectPath, composeFile);
+  let compose;
+  try {
+    compose = YAML.parse(fs.readFileSync(composePath, 'utf8'));
+  } catch {
+    return [];
+  }
+
+  const rawPorts = compose?.services?.[serviceName]?.ports;
+  if (!Array.isArray(rawPorts)) {
+    return [];
+  }
+
+  return rawPorts
+    .map((entry) => parseComposePortMapping(entry, env))
+    .filter((mapping) => mapping.host || mapping.container);
+}
+
+function parseComposePortMapping(entry, env) {
+  if (typeof entry === 'number') {
+    return { container: entry };
+  }
+
+  if (typeof entry === 'string') {
+    const withoutProtocol = entry.trim().replace(/\/(?:tcp|udp)$/u, '');
+    const parts = splitComposePortMapping(withoutProtocol);
+    if (parts.length === 1) {
+      return compactObject({ container: resolvePortExpression(parts[0], env) });
+    }
+
+    return compactObject({
+      host: resolvePortExpression(parts.at(-2), env),
+      container: resolvePortExpression(parts.at(-1), env),
+    });
+  }
+
+  if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+    return compactObject({
+      host: resolvePortExpression(entry.published ?? entry.host_port ?? entry.hostPort, env),
+      container: resolvePortExpression(entry.target ?? entry.container_port ?? entry.containerPort, env),
+    });
+  }
+
+  return {};
+}
+
+function splitComposePortMapping(value) {
+  const parts = [];
+  let current = '';
+  let envDepth = 0;
+  let bracketDepth = 0;
+
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    const next = value[index + 1];
+
+    if (char === '$' && next === '{') {
+      envDepth += 1;
+      current += '${';
+      index += 1;
+      continue;
+    }
+    if (char === '}' && envDepth > 0) {
+      envDepth -= 1;
+      current += char;
+      continue;
+    }
+    if (char === '[' && envDepth === 0) {
+      bracketDepth += 1;
+      current += char;
+      continue;
+    }
+    if (char === ']' && bracketDepth > 0 && envDepth === 0) {
+      bracketDepth -= 1;
+      current += char;
+      continue;
+    }
+    if (char === ':' && envDepth === 0 && bracketDepth === 0) {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+
+    current += char;
+  }
+
+  parts.push(current);
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+function resolvePortExpression(value, env) {
+  if (typeof value === 'number') {
+    return integerPortOrNull(value);
+  }
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const token = value.trim();
+  const variableMatch = token.match(/^\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(?::-|-)([^}]+))?\}$/u);
+  if (variableMatch) {
+    return integerPortOrNull(env[variableMatch[1]] ?? variableMatch[2]);
+  }
+
+  const simpleVariableMatch = token.match(/^\$([A-Za-z_][A-Za-z0-9_]*)$/u);
+  if (simpleVariableMatch) {
+    return integerPortOrNull(env[simpleVariableMatch[1]]);
+  }
+
+  return integerPortOrNull(token);
+}
+
+function integerPortOrNull(value) {
+  const number = Number(String(value ?? '').trim());
+  return Number.isInteger(number) && number > 0 && number <= 65535 ? number : null;
+}
+
+function portDetectionSource(envPort, mapping) {
+  if (envPort) {
+    return 'env';
+  }
+  if (mapping.host || mapping.container) {
+    return 'compose';
+  }
+  return null;
+}
+
+function compactObject(input) {
+  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== null && value !== undefined));
 }
 
 function readPackageJson(projectPath) {

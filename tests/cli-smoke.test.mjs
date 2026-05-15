@@ -158,6 +158,36 @@ test('scan detects a node api fixture and prefers api service over db', () => {
   assert.equal(scan.needsReview, false);
 });
 
+test('sample workspace scans runnable demos and detects non-default ports', () => {
+  const sampleRoot = path.join(repoRoot, 'examples', 'sample-workspace');
+  const web = JSON.parse(runDevctl(['scan', 'hello-web'], { workspaceRoot: sampleRoot }));
+  const api = JSON.parse(runDevctl(['scan', 'node-health-api'], { workspaceRoot: sampleRoot }));
+
+  assert.equal(web.recipe, 'generic-compose');
+  assert.equal(web.appService, 'web');
+  assert.equal(web.detectedPorts.app.host, 8088);
+  assert.equal(web.detectedPorts.app.container, 80);
+  assert.equal(web.needsReview, false);
+
+  assert.equal(api.recipe, 'node-api');
+  assert.equal(api.appService, 'api');
+  assert.equal(api.detectedPorts.app.host, 3008);
+  assert.equal(api.detectedPorts.app.container, 3000);
+  assert.equal(api.needsReview, false);
+});
+
+test('sample workspace preview preserves detected localhost ports without writing', () => {
+  const sampleRoot = path.join(repoRoot, 'examples', 'sample-workspace');
+  const preview = JSON.parse(runDevctl(['preview', 'node-health-api'], { workspaceRoot: sampleRoot }));
+
+  assert.equal(preview.ready, true);
+  assert.equal(preview.project.id, 'node-health-api');
+  assert.equal(preview.project.localhostPorts.app, 3008);
+  assert.equal(preview.project.webPort, 3000);
+  assert.equal(preview.project.urls.localhost, 'http://localhost:3008');
+  assert.equal(fs.existsSync(path.join(sampleRoot, 'node-health-api', 'dev.project.yaml')), false);
+});
+
 test('init dry-run does not write registry', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');

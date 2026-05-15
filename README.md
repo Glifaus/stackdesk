@@ -61,6 +61,16 @@ Useful read-only checks:
 ./devctl recipes
 ```
 
+Try the built-in sample workspace when you want a real no-risk demo:
+
+```sh
+make demo-init
+make demo-scan
+make demo-preview
+```
+
+See [Sample Workspace](docs/sample-workspace.md) for the full Traefik walkthrough.
+
 Optional local CLI:
 
 ```sh
@@ -169,6 +179,7 @@ The same harness runs in GitHub Actions for pushes and pull requests.
 
 - [Install](docs/install.md)
 - [Uninstall](docs/uninstall.md)
+- [Sample Workspace](docs/sample-workspace.md)
 - [Supply Chain Security](docs/supply-chain-security.md)
 - [Product Plan](docs/product-plan.md)
 - [OSS Roadmap](docs/roadmap-oss.md)

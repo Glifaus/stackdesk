@@ -35,6 +35,18 @@ Open:
 
 If `.test` names do not resolve on your machine yet, use the fallback URL and keep working. StackDesk can still scan, preview and manage projects through Docker.
 
+## Try The Sample Workspace
+
+Before connecting real projects, run the built-in demo workspace:
+
+```sh
+make demo-init
+make demo-scan
+make demo-preview
+```
+
+For the full Traefik walkthrough, see [Sample Workspace](sample-workspace.md).
+
 ## Optional Local CLI
 
 To add a stable command in `~/.local/bin`:

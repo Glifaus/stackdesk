@@ -3,6 +3,7 @@ DEV_WORKSPACE_ROOT ?= $(CURDIR)
 DEV_WORKSPACE_STATE_DIR ?= $(DEV_WORKSPACE_ROOT)/.dev-workspace
 DEV_WORKSPACE_SOURCE ?= $(DEV_WORKSPACE_ROOT)
 STACKDESK_SOURCE ?= $(CURDIR)
+DEMO_WORKSPACE_ROOT ?= $(CURDIR)/examples/sample-workspace
 DEV_UID ?= $(shell id -u)
 DEV_GID ?= $(shell id -g)
 
@@ -18,7 +19,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status verify verify-urls release-check install-local uninstall-local
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status verify verify-urls release-check install-local uninstall-local
 
 help:
 	@echo "StackDesk"
@@ -38,6 +39,9 @@ help:
 	@echo "make portal-up     Start the containerized portal"
 	@echo "make portal-down   Stop the containerized portal"
 	@echo "make verify-urls   Verify registered project URLs"
+	@echo "make demo-init     Initialize the sample workspace"
+	@echo "make demo-scan     Scan the sample workspace projects"
+	@echo "make demo-preview  Preview onboarding for the sample projects"
 
 up: infra-up portal-up
 
@@ -78,6 +82,20 @@ status: infra-status portal-status projects-status
 
 projects-status:
 	./devctl status
+
+demo-init:
+	DEV_WORKSPACE_ROOT="$(DEMO_WORKSPACE_ROOT)" DEV_WORKSPACE_STATE_DIR="$(DEMO_WORKSPACE_ROOT)/.dev-workspace" ./devctl init
+
+demo-scan:
+	DEV_WORKSPACE_ROOT="$(DEMO_WORKSPACE_ROOT)" DEV_WORKSPACE_STATE_DIR="$(DEMO_WORKSPACE_ROOT)/.dev-workspace" ./devctl scan hello-web
+	DEV_WORKSPACE_ROOT="$(DEMO_WORKSPACE_ROOT)" DEV_WORKSPACE_STATE_DIR="$(DEMO_WORKSPACE_ROOT)/.dev-workspace" ./devctl scan node-health-api
+
+demo-preview:
+	DEV_WORKSPACE_ROOT="$(DEMO_WORKSPACE_ROOT)" DEV_WORKSPACE_STATE_DIR="$(DEMO_WORKSPACE_ROOT)/.dev-workspace" ./devctl preview hello-web
+	DEV_WORKSPACE_ROOT="$(DEMO_WORKSPACE_ROOT)" DEV_WORKSPACE_STATE_DIR="$(DEMO_WORKSPACE_ROOT)/.dev-workspace" ./devctl preview node-health-api
+
+demo-status:
+	DEV_WORKSPACE_ROOT="$(DEMO_WORKSPACE_ROOT)" DEV_WORKSPACE_STATE_DIR="$(DEMO_WORKSPACE_ROOT)/.dev-workspace" ./devctl status
 
 verify:
 	pnpm run verify

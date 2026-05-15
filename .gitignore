@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 !examples/fixtures/**/.env
+!examples/sample-workspace/**/.env
 node_modules/
 .dev-workspace/
 _dev/projects.yaml

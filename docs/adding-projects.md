@@ -32,6 +32,8 @@ The first generic recipe expects:
 
 If any of those are missing, scan marks the project as `needsReview` and `add` refuses to write unless `--force` is used.
 
+When possible, scan also reads safe port metadata from `.env` and Compose. `APP_PORT`, `PORT`, `VITE_PORT`, `FORWARD_VITE_PORT`, `FORWARD_MAILPIT_PORT` and `FORWARD_MAILPIT_DASHBOARD_PORT` are used to preserve existing localhost workflows instead of falling back to generic defaults.
+
 ## Project Manifest
 
 Registration creates `dev.project.yaml` in the project folder. The manifest is intentionally small and portable:
