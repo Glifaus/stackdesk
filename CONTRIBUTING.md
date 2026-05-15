@@ -1,0 +1,60 @@
+# Contributing
+
+Thanks for helping make Dev Workspace Portal useful.
+
+This project is early, so the best contributions are the ones that make the core safer, more portable and easier to verify.
+
+## Local Checks
+
+Run:
+
+```sh
+npm run verify
+```
+
+This currently checks:
+
+- JavaScript syntax
+- Traefik and portal Compose configuration
+- CLI smoke tests with temporary workspaces
+
+## Contribution Areas
+
+Good first areas:
+
+- docs and troubleshooting notes
+- fixture projects
+- recipe detection improvements
+- UI empty states
+- accessibility fixes
+- tests for path safety and manifests
+
+Riskier areas:
+
+- Docker command execution
+- file writes
+- `.env` mutation
+- portal write APIs
+- Docker socket behavior
+
+Riskier areas need a clear test plan and safety review.
+
+## Change Expectations
+
+Every PR should explain:
+
+- what user problem it solves
+- what files or behavior it changes
+- what verification ran
+- any remaining risk
+
+For changes that write files or run Docker commands, include:
+
+- dry-run behavior or planned dry-run behavior
+- backup behavior
+- why the command is safe by default
+
+## Agent Workflow
+
+If using AI agents, follow [AGENTS.md](AGENTS.md). Agent output is evidence, not approval. The maintainer still owns final integration and verification.
+

@@ -19,6 +19,12 @@ make up
 ./devctl scan /path/to/project
 ```
 
+Local verification harness:
+
+```sh
+npm run verify
+```
+
 By default the workspace root is the repository directory. To manage another folder:
 
 ```sh
@@ -36,6 +42,19 @@ DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl status
 The `productization-plan` branch contains the first detailed extraction plan:
 
 - [Product Plan](docs/product-plan.md)
+- [OSS Roadmap](docs/roadmap-oss.md)
+- [Open Source Strategy](docs/open-source-strategy.md)
+- [Competitive Positioning](docs/competitive-positioning.md)
+- [Harness Engineering](docs/harness-engineering.md)
+- [Technical Architecture](docs/technical-architecture.md)
+- [UX Product Direction](docs/ux-product-direction.md)
+- [Release Quality Bar](docs/release-quality-bar.md)
 - [GitHub Project Plan](docs/github-project-plan.md)
 - [Publish To GitHub](docs/publish-to-github.md)
 - [Project Manifest Example](examples/dev.project.yaml)
+
+Community files:
+
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+- [Agent Operating Model](AGENTS.md)

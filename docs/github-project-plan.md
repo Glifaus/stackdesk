@@ -20,6 +20,7 @@ Alternative product names to evaluate later:
 
 - `main`: extracted prototype
 - `productization-plan`: planning branch
+- `oss-harness-roadmap`: OSS roadmap and harness operating model
 - `milestone-1-generic-workspace`: first implementation branch
 
 ## Labels
@@ -163,4 +164,3 @@ Success criteria:
 - a sample project can be scanned and registered
 - no code path depends on a private local folder
 - the portal can start with an empty registry
-
