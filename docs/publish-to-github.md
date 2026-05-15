@@ -14,7 +14,7 @@ Current local state:
 
 ## Current GitHub Setup
 
-- GitHub Actions runs `npm run verify` for pushes and pull requests.
+- GitHub Actions runs `pnpm run verify` for pushes and pull requests.
 - Labels, milestones and issue templates are configured.
 - Branch protection is tracked in issue `#1`.
 - Full branch protection is currently blocked by GitHub private-repo plan limits unless the repo is made public or upgraded.

@@ -4,20 +4,22 @@
   "private": true,
   "description": "Run, route and manage local development stacks from one dashboard.",
   "type": "module",
+  "packageManager": "pnpm@11.0.8",
   "bin": {
     "devctl": "./devctl"
   },
   "scripts": {
-    "check": "node --check _dev/devctl.mjs && node --check _dev/lib/command-runner.mjs && node --check _dev/lib/devctl-core.mjs && node --check dev-portal/server.mjs && node --check dev-portal/public/app.js",
+    "check": "node --check _dev/devctl.mjs && node --check _dev/lib/command-runner.mjs && node --check _dev/lib/devctl-core.mjs && node --check dev-portal/server.mjs && node --check dev-portal/public/app.js && node --check scripts/check-supply-chain.mjs",
+    "supply-chain:check": "node scripts/check-supply-chain.mjs",
     "compose:check": "docker compose -f _infra/traefik/compose.yaml config --quiet && docker compose -f dev-portal/compose.yaml config --quiet",
     "test": "node --test tests/*.test.mjs",
-    "verify": "npm run check && npm run compose:check && npm test"
+    "verify": "pnpm run check && pnpm run supply-chain:check && pnpm run compose:check && pnpm test"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "license": "Apache-2.0",
   "dependencies": {
-    "yaml": "^2.9.0"
+    "yaml": "2.8.4"
   }
 }

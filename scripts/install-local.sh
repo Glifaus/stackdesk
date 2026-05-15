@@ -22,26 +22,26 @@ if [ ! -f "$SOURCE" ]; then
 fi
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js was not found. Install Node.js >=22 before installing StackDesk." >&2
+  echo "Node.js was not found. Install Node.js >=22.13 before installing StackDesk." >&2
   exit 1
 fi
 
-NODE_MAJOR=$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)
-case "$NODE_MAJOR" in
-  "" | *[!0-9]*)
-    echo "Could not determine Node.js version. Install Node.js >=22." >&2
+NODE_VERSION=$(node -p "process.versions.node" 2>/dev/null || echo 0.0.0)
+case "$NODE_VERSION" in
+  "" | *[!0-9.]*)
+    echo "Could not determine Node.js version. Install Node.js >=22.13." >&2
     exit 1
     ;;
 esac
 
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  echo "Node.js >=22 is required. Current major version: $NODE_MAJOR" >&2
+if ! node -e "const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)" >/dev/null 2>&1; then
+  echo "Node.js >=22.13 is required. Current version: $NODE_VERSION" >&2
   exit 1
 fi
 
 if [ ! -d "$REPO_DIR/node_modules/yaml" ]; then
   echo "StackDesk dependencies are not installed." >&2
-  echo "Run: cd \"$REPO_DIR\" && npm ci" >&2
+  echo "Run: cd \"$REPO_DIR\" && pnpm install --frozen-lockfile" >&2
   exit 1
 fi
 

@@ -92,7 +92,7 @@ Goal: easy installation and contribution.
 Work:
 
 - publish Docker image
-- npm package or standalone binary wrapper
+- standalone binary wrapper, Homebrew tap, or package distribution after supply-chain review
 - install script
 - uninstall docs
 - sample workspace

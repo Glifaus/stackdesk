@@ -22,9 +22,10 @@ A stable OSS release means:
 Local static checks:
 
 ```sh
-npm run check
-npm run compose:check
-npm test
+pnpm run check
+pnpm run supply-chain:check
+pnpm run compose:check
+pnpm test
 ```
 
 Core CLI smoke checks:
@@ -105,6 +106,7 @@ Do not release if:
 - localhost mode overwrites Traefik config without backup
 - dashboard state disagrees with Docker state
 - install docs are stale
+- supply-chain policy is weakened or bypassed
 
 ## Release Evidence
 

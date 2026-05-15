@@ -80,13 +80,13 @@ projects-status:
 	./devctl status
 
 verify:
-	npm run verify
+	pnpm run verify
 
 verify-urls:
 	./devctl verify
 
 release-check:
-	npm run verify
+	pnpm run verify
 	./devctl doctor
 	./devctl preview examples/fixtures/node-api
 

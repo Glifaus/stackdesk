@@ -27,7 +27,8 @@ This repository is an early open-source foundation, not a stable release yet. Th
 
 ## Requirements
 
-- Node.js `>=22`
+- Node.js `>=22.13`
+- Corepack and pnpm `11.0.8`
 - Docker with the Compose plugin
 - `make`
 - `curl`
@@ -37,7 +38,9 @@ This repository is an early open-source foundation, not a stable release yet. Th
 ## Quickstart
 
 ```sh
-npm ci
+corepack enable
+corepack prepare pnpm@11.0.8 --activate
+pnpm install --frozen-lockfile
 ./devctl init
 ./devctl doctor
 make up
@@ -155,10 +158,10 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 ## Verification
 
 ```sh
-npm run verify
+pnpm run verify
 ```
 
-The harness checks JavaScript syntax, Compose config, registry safety, project scanning, dry runs, schema validation, path boundaries, recipes and mode switching behavior.
+The harness checks JavaScript syntax, supply-chain policy, Compose config, registry safety, project scanning, dry runs, schema validation, path boundaries, recipes and mode switching behavior.
 
 The same harness runs in GitHub Actions for pushes and pull requests.
 
@@ -166,6 +169,7 @@ The same harness runs in GitHub Actions for pushes and pull requests.
 
 - [Install](docs/install.md)
 - [Uninstall](docs/uninstall.md)
+- [Supply Chain Security](docs/supply-chain-security.md)
 - [Product Plan](docs/product-plan.md)
 - [OSS Roadmap](docs/roadmap-oss.md)
 - [Open Source Strategy](docs/open-source-strategy.md)

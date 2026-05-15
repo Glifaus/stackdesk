@@ -179,7 +179,7 @@ Already extracted into this repository:
 
 Important prototype characteristics:
 
-- the core is Node.js with no package manager yet
+- the core is Node.js with pinned pnpm and supply-chain guardrails
 - manifests currently use a JSON parser even though the extension is `.yaml`
 - the portal is static HTML/CSS/JS with a Node HTTP server
 - Docker commands are whitelisted in core functions
@@ -398,7 +398,7 @@ Phase 1 packaging:
 
 Phase 2 packaging:
 
-- npm package: `npm install -g stackdesk`
+- published CLI package only after supply-chain review
 - `devctl init` scaffolds workspace files
 - published Docker image for portal
 - Homebrew tap for macOS
@@ -548,7 +548,7 @@ Goal: make it easy to try.
 Tasks:
 
 - publish Docker image
-- add npm package
+- add package distribution only after supply-chain review
 - add install script
 - add upgrade path
 - add sample workspace

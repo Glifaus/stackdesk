@@ -116,7 +116,7 @@ Goal: make installation simple.
 Issues:
 
 1. Publish portal Docker image.
-2. Add npm global package.
+2. Add package distribution only after supply-chain review.
 3. Add install docs.
 4. Add upgrade command.
 5. Add uninstall docs.

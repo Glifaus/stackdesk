@@ -38,7 +38,7 @@ This milestone turns the extracted prototype into a safer OSS foundation.
 Run:
 
 ```sh
-npm run verify
+pnpm run verify
 ```
 
 Current coverage:

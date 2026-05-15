@@ -4,7 +4,9 @@ StackDesk is currently installed from a cloned repository. This keeps the privat
 
 ## Requirements
 
-- Node.js `>=22`
+- Node.js `>=22.13`
+- Corepack
+- pnpm `11.0.8` through Corepack
 - Docker with the Compose plugin
 - `make`
 - `curl`
@@ -17,7 +19,9 @@ On some Linux/rootless Docker setups, binding port `80` may require an extra hos
 ```sh
 git clone git@github.com:Glifaus/stackdesk.git
 cd stackdesk
-npm ci
+corepack enable
+corepack prepare pnpm@11.0.8 --activate
+pnpm install --frozen-lockfile
 ./devctl init
 ./devctl doctor
 make up
@@ -83,7 +87,9 @@ The preview shows planned writes, commands, diffs and rollback metadata. StackDe
 
 ```sh
 git pull
-npm ci
+corepack enable
+corepack prepare pnpm@11.0.8 --activate
+pnpm install --frozen-lockfile
 make release-check
 make restart
 ```
@@ -93,13 +99,16 @@ For private release tags:
 ```sh
 git fetch --tags
 git checkout v0.1.0-private
-npm ci
+corepack enable
+corepack prepare pnpm@11.0.8 --activate
+pnpm install --frozen-lockfile
 make release-check
 ```
 
 ## Troubleshooting
 
 - `stackdesk-devctl` is not found: add `~/.local/bin` to your `PATH`, or run `./devctl` from the repo.
+- `pnpm install` rejects a new dependency: StackDesk delays newly published packages and blocks unapproved install scripts by design.
 - Docker is not responding: open Docker Desktop and run `docker compose version`.
 - Port `80` is busy: stop the other local reverse proxy, or use `http://127.0.0.1:7777`.
 - A portal action asks for a token: read the token path with `make portal-token`.

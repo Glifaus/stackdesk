@@ -4,7 +4,7 @@
 
 ## Harness
 
-- [ ] `npm run verify`
+- [ ] `pnpm run verify`
 - [ ] Secret/safety scan considered
 - [ ] Docs updated, if behavior changed
 - [ ] Portal screenshots attached, if UI changed

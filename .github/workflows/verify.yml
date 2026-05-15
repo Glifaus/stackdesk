@@ -28,11 +28,25 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 22
-          cache: npm
+          node-version: 22.13.0
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.0.8 --activate
+          pnpm --version
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
+
+      - name: Safety scan
+        run: |
+          if grep -RInE "down -v|migrate:fresh|db:wipe|DROP DATABASE" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs .; then
+            exit 1
+          fi
+          if grep -RInE "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=pnpm-lock.yaml .; then
+            exit 1
+          fi
 
       - name: Show Docker versions
         run: |
@@ -40,13 +54,4 @@ jobs:
           docker compose version
 
       - name: Verify
-        run: npm run verify
-
-      - name: Safety scan
-        run: |
-          if grep -RInE "down -v|migrate:fresh|db:wipe|DROP DATABASE" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs .; then
-            exit 1
-          fi
-          if grep -RInE "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=package-lock.json .; then
-            exit 1
-          fi
+        run: pnpm run verify

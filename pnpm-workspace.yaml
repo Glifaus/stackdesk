@@ -1,0 +1,18 @@
+packages:
+  - .
+
+minimumReleaseAge: 10080
+minimumReleaseAgeStrict: true
+minimumReleaseAgeIgnoreMissingTime: false
+trustPolicy: no-downgrade
+trustPolicyIgnoreAfter: 525600
+blockExoticSubdeps: true
+strictDepBuilds: true
+dangerouslyAllowAllBuilds: false
+allowBuilds: {}
+resolutionMode: time-based
+savePrefix: ""
+engineStrict: true
+nodeVersion: 22.13.0
+verifyDepsBeforeRun: error
+pmOnFail: error

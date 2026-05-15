@@ -39,7 +39,7 @@ Excluded:
 Run locally:
 
 ```sh
-npm run verify
+pnpm run verify
 ./devctl doctor
 ./devctl preview examples/fixtures/node-api
 ```
@@ -53,7 +53,7 @@ gh issue list --repo Glifaus/stackdesk --state open
 
 Required evidence:
 
-- local `npm run verify` passes
+- local `pnpm run verify` passes
 - latest GitHub Actions `Verify` passes on the commit that will be tagged
 - README screenshots exist and do not expose secrets
 - open issues are understood and not release-blocking
@@ -64,6 +64,7 @@ Required evidence:
 - Branch protection is tracked in GitHub issue `#1` and is blocked by private repository plan limits.
 - README screenshots currently use fixture/demo workspaces.
 - Installation is repo-clone based, with `make install-local` for an optional local command.
+- Dependency install uses pinned pnpm with supply-chain guardrails.
 - Portal write UX still uses a local token prompt.
 
 ## Tagging
