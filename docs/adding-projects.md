@@ -7,6 +7,7 @@ StackDesk is designed around existing projects. A project does not need to be re
 ```sh
 ./devctl scan /path/to/project
 ./devctl preview /path/to/project
+./devctl onboard /path/to/project --mode traefik --start
 ./devctl add /path/to/project --dry-run
 ./devctl add /path/to/project
 ./devctl prepare <id> --dry-run
@@ -18,6 +19,8 @@ StackDesk is designed around existing projects. A project does not need to be re
 Use the same commands with `DEV_WORKSPACE_ROOT=/path/to/workspace` when the project lives outside this repository.
 
 `preview` combines the first onboarding path before anything is written: `add`, `prepare` and `switch --mode traefik --start`. It returns the planned writes, commands, sanitized diffs, before/after snapshots and rollback metadata that the dashboard shows before confirmation.
+
+`onboard` applies that same path in one operation. StackDesk takes a backup, holds the workspace lock once, and rolls back already-applied file writes if a later file write fails.
 
 ## What Scan Needs
 
@@ -80,4 +83,4 @@ Project IDs are unique inside a workspace. Adding a different folder with an exi
 
 ## Safety
 
-`add`, `prepare` and `switch` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement and a workspace lock. Dry-runs include rollback metadata and redact `.env` secret-like values from diffs.
+`add`, `prepare`, `switch` and `onboard` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement, rollback-on-write-failure and a workspace lock. Dry-runs include rollback metadata and redact `.env` secret-like values from diffs.

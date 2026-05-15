@@ -3,6 +3,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   addProject,
@@ -14,6 +15,7 @@ import {
   listProjectsWithStatus,
   listRecipes,
   logsProject,
+  onboardProject,
   prepareProject,
   previewProjectOnboarding,
   readRegistry,
@@ -259,6 +261,36 @@ function clampInteger(value, min, max, fallback) {
   return Math.min(max, Math.max(min, number));
 }
 
+function addProjectOptions(body) {
+  return pickOptions(body, [
+    'id',
+    'name',
+    'composeProject',
+    'mode',
+    'modeStrategy',
+    'webPort',
+    'appPort',
+    'vitePort',
+    'force',
+    'forceUpdate',
+    'replace',
+  ]);
+}
+
+function switchProjectOptions(body) {
+  return {
+    ...pickOptions(body, ['host', 'dryRun']),
+    start: Boolean(body.start),
+    stopFirst: Boolean(body.start || body.stopFirst),
+  };
+}
+
+function pickOptions(body, allowedKeys) {
+  return Object.fromEntries(allowedKeys
+    .filter((key) => body[key] !== undefined)
+    .map((key) => [key, body[key]]));
+}
+
 export function verifyPortalWriteToken(providedToken, expectedToken) {
   if (!providedToken || !expectedToken) {
     return false;
@@ -467,6 +499,23 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (request.method === 'POST' && url.pathname === '/api/projects/onboard') {
+    const body = await readBody(request);
+    const payload = onboardProject(body.path, {
+      ...addProjectOptions(body),
+      mode: body.mode ?? 'traefik',
+      start: body.start !== false,
+    });
+    recordEvent('project.onboard', {
+      id: payload.id,
+      path: payload.path,
+      mode: payload.activeMode,
+      start: body.start !== false,
+    });
+    sendJson(response, 201, payload);
+    return;
+  }
+
   if (request.method === 'POST' && url.pathname === '/api/projects') {
     const body = await readBody(request);
     const existing = readRegistry().projects.find((project) => project.id === body.id || project.path === body.path);
@@ -475,7 +524,7 @@ async function handleApi(request, response, url) {
       error.status = 409;
       throw error;
     }
-    const payload = addProject(body.path, body);
+    const payload = addProject(body.path, addProjectOptions(body));
     recordEvent('project.add', { id: payload.id, path: payload.path });
     sendJson(response, 201, payload);
     return;
@@ -514,12 +563,7 @@ async function handleApi(request, response, url) {
           return prepareProject(projectId, body);
         }
         if (action === 'switch') {
-          return switchProject(projectId, body.mode, {
-            host: body.host,
-            start: Boolean(body.start),
-            stopFirst: Boolean(body.start || body.stopFirst),
-            dryRun: Boolean(body.dryRun),
-          });
+          return switchProject(projectId, body.mode, switchProjectOptions(body));
         }
         if (action === 'start') {
           return startProject(projectId);
@@ -545,6 +589,42 @@ async function handleApi(request, response, url) {
   }
 
   sendJson(response, 404, { error: 'Not found' });
+}
+
+export async function handleApiForTests(method, rawPath, headers = {}, body = null) {
+  const response = {
+    status: null,
+    headers: {},
+    body: '',
+    writeHead(status, nextHeaders) {
+      this.status = status;
+      this.headers = nextHeaders;
+    },
+    end(value) {
+      this.body = String(value ?? '');
+    },
+  };
+  const request = body === null
+    ? { method, headers }
+    : Object.assign(Readable.from([Buffer.from(JSON.stringify(body), 'utf8')]), {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          ...headers,
+        },
+      });
+
+  await handleApi(
+    request,
+    response,
+    new URL(rawPath, `http://${HOST}:${PORT}`),
+  );
+
+  return {
+    status: response.status,
+    headers: response.headers,
+    body: response.body ? JSON.parse(response.body) : null,
+  };
 }
 
 function serveStatic(response, pathname) {

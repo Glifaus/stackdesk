@@ -546,6 +546,98 @@ function writeFileAtomic(filePath, content) {
   }
 }
 
+function executePlannedWrites(writes, options = {}) {
+  const applied = [];
+  const failAfterWrites = options.failAfterWrites ?? process.env.STACKDESK_FAIL_AFTER_WRITES;
+  let writeCount = 0;
+
+  try {
+    for (const write of writes) {
+      const before = captureRollbackState(write.path);
+      const content = plannedWriteContent(write);
+      const targetExists = fs.existsSync(write.path);
+      const shouldSkip = write.action === 'create-if-missing' && targetExists;
+
+      if (!shouldSkip) {
+        if (content === null) {
+          throw new Error(`Planned write is missing content: ${write.path}`);
+        }
+        writeFileAtomic(write.path, content);
+        writeCount += 1;
+        applied.push({ path: write.path, before });
+      }
+
+      if (failAfterWrites && writeCount >= Number(failAfterWrites)) {
+        throw new Error(`Injected write failure after ${writeCount} write(s)`);
+      }
+    }
+
+    return {
+      status: 'applied',
+      appliedWrites: applied.length,
+    };
+  } catch (error) {
+    const rollbackErrors = rollbackAppliedWrites(applied);
+    if (rollbackErrors.length) {
+      error.message = `${error.message}. Rollback also failed: ${rollbackErrors.map((item) => item.message).join('; ')}`;
+      error.rollbackErrors = rollbackErrors;
+    }
+    throw error;
+  }
+}
+
+function captureRollbackState(filePath) {
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    return {
+      exists: false,
+      content: null,
+      mode: null,
+    };
+  }
+
+  const stat = fs.statSync(filePath);
+  return {
+    exists: true,
+    content: fs.readFileSync(filePath),
+    mode: stat.mode,
+  };
+}
+
+function rollbackAppliedWrites(applied) {
+  const errors = [];
+  for (const item of applied.toReversed()) {
+    try {
+      if (item.before.exists) {
+        writeFileAtomic(item.path, item.before.content);
+        fs.chmodSync(item.path, item.before.mode);
+      } else {
+        fs.rmSync(item.path, { force: true });
+        removeEmptyParentsUntil(item.path, ROOT_DIR);
+      }
+    } catch (error) {
+      errors.push({ path: item.path, message: error.message });
+    }
+  }
+  return errors;
+}
+
+function removeEmptyParentsUntil(filePath, boundary) {
+  let current = path.resolve(path.dirname(filePath));
+  const stop = path.resolve(boundary);
+  while (current !== stop) {
+    const relative = path.relative(stop, current);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      return;
+    }
+    try {
+      fs.rmdirSync(current);
+    } catch {
+      return;
+    }
+    current = path.dirname(current);
+  }
+}
+
 function withWorkspaceLock(action) {
   ensureStatePathsSafe();
   const locksDir = path.join(STATE_DIR, 'locks');
@@ -720,7 +812,11 @@ export function initWorkspace(options = {}) {
       };
     }
 
-    writeRegistry(defaultRegistry());
+    executePlannedWrites([{
+      action: 'create',
+      path: REGISTRY_PATH,
+      content: registryYamlContent(defaultRegistry()),
+    }], options);
     return {
       status: 'initialized',
       root: ROOT_DIR,
@@ -884,10 +980,7 @@ export function addProject(inputPath, options = {}) {
   }
 
   return withWorkspaceLock(() => {
-    const registry = registryWithProject(project, { replace: options.replace });
-
-    writeProjectManifest(project.path, project);
-    writeRegistry(registry);
+    executePlannedWrites(planAddProjectWrites(project, { replace: options.replace }), options);
     return project;
   });
 }
@@ -960,6 +1053,56 @@ export function previewProjectOnboarding(inputPath, options = {}) {
     plans,
     summary: summarizeCombinedPlans(plans),
   };
+}
+
+export function onboardProject(inputPath, options = {}) {
+  if (isDryRun(options)) {
+    return previewProjectOnboarding(inputPath, options);
+  }
+
+  const scan = scanProject(inputPath);
+  if (scan.needsReview && !options.force) {
+    throw new Error(`Project needs review before onboarding: ${scan.warnings.join(' ')}`);
+  }
+
+  const existing = readRegistry().projects.find((project) => project.id === (options.id ?? scan.id) || project.path === scan.path);
+  if (existing && !options.forceUpdate) {
+    throw new Error(`Project is already registered: ${existing.id}`);
+  }
+
+  const project = buildProjectFromScan(scan, options);
+  const mode = options.mode ?? 'traefik';
+  if (!['traefik', 'localhost'].includes(mode)) {
+    throw new Error(`Unsupported mode: ${mode}`);
+  }
+  const host = options.host ? normalizeDevHost(options.host) : null;
+  const switchedProject = normalizeProject({
+    ...project,
+    activeMode: mode,
+    urls: {
+      ...project.urls,
+      traefik: host ? `http://${host}` : project.urls.traefik,
+    },
+  });
+
+  return withWorkspaceLock(() => {
+    backupProject(switchedProject, 'onboard');
+    executePlannedWrites([
+      ...planAddProjectWrites(project, { replace: options.replace || options.forceUpdate }),
+      ...planPrepareWrites(switchedProject),
+      ...planSwitchWrites(switchedProject, mode, {
+        ...options,
+        host,
+        replace: options.replace || options.forceUpdate,
+      }),
+    ], options);
+
+    if (options.start) {
+      startProject(switchedProject.id);
+    }
+
+    return switchedProject;
+  });
 }
 
 function summarizeCombinedPlans(plans) {
@@ -1075,22 +1218,26 @@ function updateRegistryProjectInMemory(registry, project) {
 
 function planAddProject(project, options = {}) {
   return createOperationPlan('add', {
-    writes: [
-      {
-        action: 'upsert',
-        path: REGISTRY_PATH,
-        exists: fs.existsSync(REGISTRY_PATH),
-        content: registryYamlContent(registryWithProject(project, { replace: options.replace })),
-      },
-      {
-        action: 'write',
-        path: path.join(project.path, 'dev.project.yaml'),
-        exists: fs.existsSync(path.join(project.path, 'dev.project.yaml')),
-        content: manifestYamlContent(project),
-      },
-    ],
+    writes: planAddProjectWrites(project, { replace: options.replace }),
     warnings: options.warnings ?? [],
   });
+}
+
+function planAddProjectWrites(project, options = {}) {
+  return [
+    {
+      action: 'upsert',
+      path: REGISTRY_PATH,
+      exists: fs.existsSync(REGISTRY_PATH),
+      content: registryYamlContent(registryWithProject(project, { replace: options.replace })),
+    },
+    {
+      action: 'write',
+      path: path.join(project.path, 'dev.project.yaml'),
+      exists: fs.existsSync(path.join(project.path, 'dev.project.yaml')),
+      content: manifestYamlContent(project),
+    },
+  ];
 }
 
 export function backupProject(project, label = 'backup') {
@@ -1158,8 +1305,7 @@ export function prepareProject(projectId, options = {}) {
   return withWorkspaceLock(() => {
     const { project } = loadProject(projectId);
     backupProject(project, 'prepare');
-    ensureModeFiles(project);
-    writeProjectManifest(project.path, project);
+    executePlannedWrites(planPrepareWrites(project), options);
     return project;
   });
 }
@@ -1176,7 +1322,7 @@ export function switchProject(projectId, mode, options = {}) {
   }
 
   return withWorkspaceLock(() => {
-    const { registry, project } = loadProject(projectId);
+    const { project } = loadProject(projectId);
     const nextProject = normalizeProject({
       ...project,
       activeMode: mode,
@@ -1192,10 +1338,7 @@ export function switchProject(projectId, mode, options = {}) {
     }
 
     backupProject(nextProject, `switch-${mode}`);
-    ensureModeFiles(nextProject);
-    applyModeFiles(nextProject, mode, { ...options, host, modeInputs });
-    updateRegistryProject(registry, nextProject);
-    writeProjectManifest(nextProject.path, nextProject);
+    executePlannedWrites(planSwitchWrites(nextProject, mode, { ...options, host, modeInputs }), options);
 
     if (options.start) {
       startProject(nextProject.id);
@@ -1214,31 +1357,36 @@ function planSwitchProject(project, mode, options = {}) {
       traefik: options.host ? `http://${options.host}` : project.urls.traefik,
     },
   });
-  const modeInputs = validateModeInputs(nextProject, mode);
-  const envPlan = buildEnvForMode(nextProject, mode, modeInputs.modeConfig.envTemplate, { host: options.host });
 
   return createOperationPlan('switch', {
-    writes: [
-      ...planPrepareWrites(nextProject),
-      ...planModeApplyWrites(nextProject, mode, modeInputs),
-      {
-        action: 'update',
-        path: envPlan.path,
-        exists: fs.existsSync(envPlan.path),
-        content: envPlan.content,
-      },
-      {
-        action: 'upsert',
-        path: REGISTRY_PATH,
-        exists: fs.existsSync(REGISTRY_PATH),
-        content: registryYamlContent(registryWithProject(nextProject, { replace: options.replace })),
-      },
-    ],
+    writes: planSwitchWrites(nextProject, mode, options),
     commands: [
       ...(options.stopFirst ? [composeCommandDisplay(nextProject, ['stop'])] : []),
       ...(options.start ? [composeCommandDisplay(nextProject, ['up', '-d'])] : []),
     ],
   });
+}
+
+function planSwitchWrites(project, mode, options = {}) {
+  const modeInputs = options.modeInputs ?? validateModeInputs(project, mode);
+  const envPlan = buildEnvForMode(project, mode, modeInputs.modeConfig.envTemplate, { host: options.host });
+
+  return [
+    ...planPrepareWrites(project),
+    ...planModeApplyWrites(project, mode, modeInputs),
+    {
+      action: 'update',
+      path: envPlan.path,
+      exists: fs.existsSync(envPlan.path),
+      content: envPlan.content,
+    },
+    {
+      action: 'upsert',
+      path: REGISTRY_PATH,
+      exists: fs.existsSync(REGISTRY_PATH),
+      content: registryYamlContent(registryWithProject(project, { replace: options.replace })),
+    },
+  ];
 }
 
 export function startProject(projectId) {
@@ -1430,47 +1578,6 @@ export function infraUp(options = {}) {
     'up',
     '-d',
   ], REPO_DIR);
-}
-
-function updateRegistryProject(registry, project) {
-  updateRegistryProjectInMemory(registry, project);
-  writeRegistry(registry);
-}
-
-function ensureModeFiles(project) {
-  const modesDir = path.join(project.path, 'compose.modes');
-  fs.mkdirSync(modesDir, { recursive: true });
-
-  const traefikFile = path.join(modesDir, 'compose.traefik.yaml');
-  const localhostFile = path.join(modesDir, 'compose.localhost.yaml');
-
-  if (!fs.existsSync(traefikFile)) {
-    writeFileAtomic(traefikFile, generateTraefikCompose(project));
-  }
-
-  if (!fs.existsSync(localhostFile)) {
-    writeFileAtomic(localhostFile, generateLocalhostCompose(project));
-  }
-}
-
-function applyModeFiles(project, mode, options = {}) {
-  const modeInputs = options.modeInputs ?? validateModeInputs(project, mode);
-  const { modeConfig, composeSource } = modeInputs;
-  const composeTarget = path.join(project.path, 'docker-compose.override.yml');
-
-  if (!fs.existsSync(composeSource)) {
-    throw new Error(`Compose mode file does not exist: ${composeSource}`);
-  }
-
-  if (project.modeStrategy === 'legacy-override') {
-    writeFileAtomic(composeTarget, fs.readFileSync(composeSource, 'utf8'));
-  }
-  applyEnv(project, mode, modeConfig.envTemplate, options);
-}
-
-function applyEnv(project, mode, envTemplate, options = {}) {
-  const envPlan = buildEnvForMode(project, mode, envTemplate, options);
-  writeFileAtomic(envPlan.path, envPlan.content);
 }
 
 function buildEnvForMode(project, mode, envTemplate, options = {}) {

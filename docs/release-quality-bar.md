@@ -11,6 +11,7 @@ A stable OSS release means:
 - manages an empty workspace gracefully
 - scans common projects without writing files first
 - previews risky changes before applying them
+- applies onboarding as one operation with rollback for partial file-write failures
 - starts/stops projects without deleting data
 - reports state accurately
 - verifies URLs consistently

@@ -63,6 +63,7 @@ Start with a dry run:
 ```sh
 ./devctl scan /path/to/project
 ./devctl preview /path/to/project
+./devctl onboard /path/to/project --mode traefik --start
 ./devctl add /path/to/project --dry-run
 ./devctl add /path/to/project
 ./devctl prepare <id> --dry-run
@@ -93,7 +94,7 @@ See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) fo
   - `compose-file-chain` runs Docker Compose with `-f base -f mode` and avoids writing `docker-compose.override.yml`
 - `.env` may be updated during mode switches, preserving known secret keys.
 
-Use `preview` or `--dry-run` before `add`, `prepare`, `switch` and `infra-up` when you want planned writes, commands, diffs, snapshots and rollback metadata without applying them.
+Use `preview` or `--dry-run` before `add`, `prepare`, `switch`, `onboard` and `infra-up` when you want planned writes, commands, diffs, snapshots and rollback metadata without applying them.
 
 ## Safety Model
 
@@ -107,6 +108,7 @@ Current safeguards:
 - shell commands are not user-provided
 - destructive Docker/database commands are not part of the default flow
 - writes use backups, atomic file replacement and a workspace lock
+- multi-file writes roll back already-applied file changes if a later file write fails
 - dry-run plans include sanitized diffs and rollback metadata
 - portal write actions require a local token from `DEV_PORTAL_WRITE_TOKEN` or `.dev-workspace/portal-write-token`
 - demo user passwords are redacted from API/status output

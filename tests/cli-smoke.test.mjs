@@ -75,6 +75,27 @@ function runDevctlResult(args, options = {}) {
   });
 }
 
+async function importCoreForWorkspace(workspace, stateDir = path.join(workspace, '.state')) {
+  const previousRoot = process.env.DEV_WORKSPACE_ROOT;
+  const previousState = process.env.DEV_WORKSPACE_STATE_DIR;
+  process.env.DEV_WORKSPACE_ROOT = workspace;
+  process.env.DEV_WORKSPACE_STATE_DIR = stateDir;
+  try {
+    return await import(`../_dev/lib/devctl-core.mjs?workspace=${Date.now()}-${Math.random()}`);
+  } finally {
+    restoreEnv('DEV_WORKSPACE_ROOT', previousRoot);
+    restoreEnv('DEV_WORKSPACE_STATE_DIR', previousState);
+  }
+}
+
+function restoreEnv(name, value) {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+}
+
 test('registry starts empty in a fresh workspace', () => {
   const workspace = tempWorkspace();
   const output = runDevctl(['registry'], { workspaceRoot: workspace });
@@ -394,6 +415,48 @@ test('preview plans add prepare and switch before onboarding writes anything', (
   assert.ok(preview.plans.some((plan) => plan.commands.some((command) => command.includes('up'))));
   assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
   assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+});
+
+test('add rolls back registry if a later onboarding write fails', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const core = await importCoreForWorkspace(workspace, stateDir);
+
+  assert.throws(() => core.addProject(projectPath, { failAfterWrites: 1 }), /Injected write failure/);
+  assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+});
+
+test('switch rolls back env and manifest if a later write fails', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const core = await importCoreForWorkspace(workspace, stateDir);
+
+  const project = core.addProject(projectPath);
+  core.prepareProject(project.id);
+  const envPath = path.join(projectPath, '.env');
+  const manifestPath = path.join(projectPath, 'dev.project.yaml');
+  const beforeEnv = fs.readFileSync(envPath, 'utf8');
+  const beforeManifest = fs.readFileSync(manifestPath, 'utf8');
+
+  assert.throws(() => core.switchProject(project.id, 'localhost', { failAfterWrites: 2 }), /Injected write failure/);
+  assert.equal(fs.readFileSync(envPath, 'utf8'), beforeEnv);
+  assert.equal(fs.readFileSync(manifestPath, 'utf8'), beforeManifest);
+});
+
+test('onboard rolls back combined add prepare and switch writes on failure', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyNodeApiFixture(workspace);
+  const core = await importCoreForWorkspace(workspace, stateDir);
+
+  assert.throws(() => core.onboardProject(projectPath, { start: false, failAfterWrites: 3 }), /Injected write failure/);
+  assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml')), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'compose.modes', 'compose.localhost.yaml')), false);
 });
 
 test('registry rejects unsupported schemaVersion', () => {

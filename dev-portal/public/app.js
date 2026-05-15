@@ -661,23 +661,26 @@ scanActions.addEventListener('click', async (event) => {
 
   button.disabled = true;
   try {
-    const project = await api('/api/projects', {
-      method: 'POST',
-      body: JSON.stringify({
-        path: state.lastScan.path,
-        id: state.lastScan.id,
-        name: state.lastScan.name,
-      }),
-    });
-
+    let project;
     if (button.dataset.scanAction === 'prepare-start') {
-      await api(`/api/projects/${encodeURIComponent(project.id)}/prepare`, {
+      project = await api('/api/projects/onboard', {
         method: 'POST',
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          path: state.lastScan.path,
+          id: state.lastScan.id,
+          name: state.lastScan.name,
+          mode: 'traefik',
+          start: true,
+        }),
       });
-      await api(`/api/projects/${encodeURIComponent(project.id)}/switch`, {
+    } else {
+      project = await api('/api/projects', {
         method: 'POST',
-        body: JSON.stringify({ mode: 'traefik', start: true }),
+        body: JSON.stringify({
+          path: state.lastScan.path,
+          id: state.lastScan.id,
+          name: state.lastScan.name,
+        }),
       });
     }
 

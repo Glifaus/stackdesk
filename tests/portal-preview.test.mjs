@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+
+function tempWorkspace() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'stackdesk-portal-preview-'));
+}
+
+async function importPortalForWorkspace(workspace, stateDir = path.join(workspace, '.state')) {
+  const previousRoot = process.env.DEV_WORKSPACE_ROOT;
+  const previousState = process.env.DEV_WORKSPACE_STATE_DIR;
+  process.env.DEV_WORKSPACE_ROOT = workspace;
+  process.env.DEV_WORKSPACE_STATE_DIR = stateDir;
+  try {
+    return await import(`../dev-portal/server.mjs?workspace=${Date.now()}-${Math.random()}`);
+  } finally {
+    restoreEnv('DEV_WORKSPACE_ROOT', previousRoot);
+    restoreEnv('DEV_WORKSPACE_STATE_DIR', previousState);
+  }
+}
+
+function restoreEnv(name, value) {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+}
+
+const portalWorkspace = tempWorkspace();
+const portalStateDir = path.join(portalWorkspace, '.state');
+const portalModule = importPortalForWorkspace(portalWorkspace, portalStateDir);
+
+function copyNodeApiFixture(name) {
+  const source = path.join(repoRoot, 'examples', 'fixtures', 'node-api');
+  const projectPath = path.join(portalWorkspace, name);
+  fs.cpSync(source, projectPath, { recursive: true });
+  return projectPath;
+}
+
+test('portal preview endpoint returns onboarding plan without writing or requiring a token', async () => {
+  const projectPath = copyNodeApiFixture('node-api-preview');
+  const { handleApiForTests } = await portalModule;
+
+  const response = await handleApiForTests(
+    'GET',
+    `/api/projects/preview?path=${encodeURIComponent(projectPath)}&mode=traefik&start=1`,
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ready, true);
+  assert.equal(response.body.command, 'preview-onboarding');
+  assert.deepEqual(response.body.plans.map((plan) => plan.command), ['add', 'prepare', 'switch']);
+  assert.ok(response.body.summary.writeCount > 0);
+  assert.ok(response.body.summary.commandCount > 0);
+  assert.equal(fs.existsSync(path.join(portalStateDir, 'projects.yaml')), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+});
+
+test('portal onboard endpoint applies add prepare and switch through one write action', async () => {
+  const projectPath = copyNodeApiFixture('node-api-onboard');
+  const { handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const response = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { path: projectPath, id: 'node-api-onboard', name: 'Node Api Onboard', mode: 'traefik', start: false },
+    );
+
+    assert.equal(response.status, 201);
+    assert.equal(response.body.id, 'node-api-onboard');
+    assert.equal(response.body.activeMode, 'traefik');
+    assert.equal(fs.existsSync(path.join(portalStateDir, 'projects.yaml')), true);
+    assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), true);
+    assert.equal(fs.existsSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml')), true);
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
+});

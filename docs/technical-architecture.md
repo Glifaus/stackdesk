@@ -84,6 +84,7 @@ Current foundation status:
 
 - dry-run plans include `before`, `after`, sanitized `diff`, `rollback` and planned backup metadata
 - `devctl preview <path>` combines `add`, `prepare` and `switch --start` before onboarding writes anything
+- `devctl onboard <path>` applies the combined onboarding path with one workspace lock and rollback for file-write failures
 - command execution goes through an injectable command runner so tests can simulate Docker and curl behavior
 
 ## Manifest And Registry Split
@@ -127,7 +128,7 @@ Initial recipes:
 3. Add `schemaVersion` to manifests.
 4. Keep `modes.*.composeFile` as the public contract and accept legacy `modes.*.compose`.
 5. Add `OperationPlan` with diffs and rollback metadata.
-6. Add atomic writes and file locks.
+6. Add atomic writes, file locks and rollback for multi-file write failures.
 7. Add Docker/command adapter injection for tests.
 8. Stop using `docker-compose.override.yml` as the default mutation target.
 9. Add `devctl init`, `doctor`, `--json`, `--dry-run`.

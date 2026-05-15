@@ -7,6 +7,7 @@ import {
   listRecipes,
   listProjectsWithStatus,
   logsProject,
+  onboardProject,
   prepareProject,
   previewProjectOnboarding,
   readRegistry,
@@ -96,6 +97,9 @@ async function main() {
     case 'preview':
       print(previewProjectOnboarding(positional[0], options));
       break;
+    case 'onboard':
+      print(onboardProject(positional[0], options));
+      break;
     case 'prepare':
       print(prepareProject(positional[0], options));
       break;
@@ -143,6 +147,7 @@ async function main() {
   ./devctl scan <path>
   ./devctl add <path> [--id id] [--name name] [--dry-run]
   ./devctl preview <path> [--mode traefik|localhost]
+  ./devctl onboard <path> [--mode traefik|localhost] [--start]
   ./devctl prepare <id> [--dry-run]
   ./devctl switch <id> --mode traefik|localhost [--host host.test] [--start] [--dry-run]
   ./devctl start|stop|restart|status|logs|verify <id>

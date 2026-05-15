@@ -14,6 +14,8 @@ This milestone turns the extracted prototype into a safer OSS foundation.
 - Added lightweight `--dry-run` plans for `init`, `add`, `prepare`, `switch` and `infra-up`.
 - Added after snapshots, sanitized diffs and rollback metadata to operation plans.
 - Added `devctl preview` for combined `add + prepare + switch` onboarding previews.
+- Added `devctl onboard` and portal onboarding as one write operation instead of three separate POST calls.
+- Added multi-file rollback for file write failures in `init`, `add`, `prepare`, `switch` and `onboard`.
 - Added injectable command runner coverage for deterministic Docker command tests.
 - Formalized `--json` for process-backed commands.
 - Made `modes.*.composeFile` the public contract while still accepting legacy `compose`.
@@ -48,7 +50,9 @@ Current coverage:
 - Node/Vite scan and prepare
 - Node API scan and prepare
 - onboarding preview
+- onboarding endpoint execution
 - operation plan diffs and rollback metadata
+- rollback after injected write failures
 - injectable command runner service discovery
 - init dry-run
 - init idempotency
@@ -70,7 +74,6 @@ Current coverage:
 
 ## Still Open
 
-- Multi-file rollback if a later write fails after an earlier write succeeds.
 - Laravel Sail recipe extraction.
 - Safer portal write mode and local token.
 - External recipe pack loading.
