@@ -48,6 +48,7 @@ The `productization-plan` branch contains the first detailed extraction plan:
 - [Harness Engineering](docs/harness-engineering.md)
 - [Technical Architecture](docs/technical-architecture.md)
 - [UX Product Direction](docs/ux-product-direction.md)
+- [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
 - [GitHub Project Plan](docs/github-project-plan.md)
 - [Publish To GitHub](docs/publish-to-github.md)

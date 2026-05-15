@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import YAML from 'yaml';
 
 const CORE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_DIR = path.resolve(CORE_DIR, '..', '..');
@@ -36,19 +37,139 @@ const MAX_SHORT_TEXT_LENGTH = 240;
 const TRAEFIK_COMPOSE_FILE = path.join(REPO_DIR, '_infra', 'traefik', 'compose.yaml');
 const TRAEFIK_PROJECT = process.env.TRAEFIK_PROJECT ?? 'dev-workspace-traefik';
 const TRAEFIK_DASHBOARD_URL = process.env.TRAEFIK_DASHBOARD_URL ?? 'http://traefik.test/dashboard/';
+const CURRENT_SCHEMA_VERSION = 1;
 
 function ensureInsideRoot(candidatePath) {
   const resolved = path.resolve(ROOT_DIR, candidatePath);
-  const relative = path.relative(ROOT_DIR, resolved);
-
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new Error(`Path must stay inside ${ROOT_DIR}: ${candidatePath}`);
-  }
+  assertPathInsideBase(resolved, ROOT_DIR, `Path must stay inside ${ROOT_DIR}: ${candidatePath}`);
+  assertRealPathInsideBase(resolved, ROOT_DIR, `Path resolves outside ${ROOT_DIR}: ${candidatePath}`);
 
   return resolved;
 }
 
-function readJsonYaml(filePath, fallback) {
+function assertPathInsideBase(candidatePath, basePath, message) {
+  const resolved = path.resolve(candidatePath);
+  const base = path.resolve(basePath);
+  const relative = path.relative(base, resolved);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(message);
+  }
+  return resolved;
+}
+
+function assertRealPathInsideBase(candidatePath, basePath, message) {
+  const existing = nearestExistingPath(candidatePath);
+  if (!existing) {
+    return;
+  }
+
+  const realExisting = fs.realpathSync(existing);
+  const realBase = fs.realpathSync(basePath);
+  assertPathInsideBase(realExisting, realBase, message);
+}
+
+function nearestExistingPath(candidatePath) {
+  let current = path.resolve(candidatePath);
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
+  }
+  return current;
+}
+
+function ensureStatePathsSafe() {
+  if (!fs.existsSync(ROOT_DIR) || !fs.statSync(ROOT_DIR).isDirectory()) {
+    throw new Error(`Workspace root does not exist: ${ROOT_DIR}`);
+  }
+  assertPathInsideBase(STATE_DIR, ROOT_DIR, `State directory must stay inside ${ROOT_DIR}: ${STATE_DIR}`);
+  assertPathInsideBase(REGISTRY_PATH, ROOT_DIR, `Registry path must stay inside ${ROOT_DIR}: ${REGISTRY_PATH}`);
+  assertRealPathInsideBase(STATE_DIR, ROOT_DIR, `State directory resolves outside ${ROOT_DIR}: ${STATE_DIR}`);
+  assertRealPathInsideBase(REGISTRY_PATH, ROOT_DIR, `Registry path resolves outside ${ROOT_DIR}: ${REGISTRY_PATH}`);
+}
+
+function defaultRegistry() {
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    root: ROOT_DIR,
+    projects: [],
+  };
+}
+
+function normalizeManifestForWrite(project) {
+  const { path: _path, modeStatus: _modeStatus, services: _services, serviceSummary: _serviceSummary, ...portable } = project;
+  return {
+    ...portable,
+    schemaVersion: project.schemaVersion ?? CURRENT_SCHEMA_VERSION,
+    modes: normalizeModesForWrite(project.modes ?? {}),
+  };
+}
+
+function normalizeModesForWrite(modes) {
+  return Object.fromEntries(Object.entries(modes).map(([mode, config]) => [
+    mode,
+    normalizeModeConfig(config),
+  ]));
+}
+
+function normalizeModeConfig(config = {}) {
+  if (!config || typeof config !== 'object') {
+    return {};
+  }
+
+  const { compose, composeFile, ...rest } = config;
+  return {
+    ...rest,
+    ...(composeFile || compose ? { composeFile: composeFile ?? compose } : {}),
+  };
+}
+
+function validateSchemaVersion(schemaVersion, label) {
+  const version = schemaVersion ?? CURRENT_SCHEMA_VERSION;
+  if (!Number.isInteger(Number(version)) || Number(version) < 1 || Number(version) > CURRENT_SCHEMA_VERSION) {
+    throw new Error(`${label} schemaVersion is not supported: ${schemaVersion}`);
+  }
+}
+
+function validateProjectId(id) {
+  if (!/^[a-z0-9][a-z0-9-]*$/u.test(id)) {
+    throw new Error(`Project id must use lowercase letters, numbers and dashes: ${id}`);
+  }
+}
+
+function isDryRun(options = {}) {
+  return options.dryRun === true || options.dryRun === 'true';
+}
+
+function createOperationPlan(command, details = {}) {
+  return {
+    dryRun: true,
+    command,
+    root: ROOT_DIR,
+    stateDir: STATE_DIR,
+    writes: details.writes ?? [],
+    commands: details.commands ?? [],
+    warnings: details.warnings ?? [],
+  };
+}
+
+function addCommandCheck(checks, id, successMessage, command, args) {
+  const result = runCommand(command, args, REPO_DIR, { allowFailure: true });
+  checks.push({
+    id,
+    ok: result.status === 0,
+    severity: 'error',
+    message: result.status === 0 ? successMessage : `${successMessage} failed`,
+    details: {
+      command: [command, ...args].join(' '),
+      output: compactText(result.stdout || result.stderr, MAX_OUTPUT_LENGTH),
+    },
+  });
+}
+
+function readYamlFile(filePath, fallback) {
   if (!fs.existsSync(filePath)) {
     return fallback;
   }
@@ -58,29 +179,59 @@ function readJsonYaml(filePath, fallback) {
     return fallback;
   }
 
-  return JSON.parse(raw);
+  try {
+    return YAML.parse(raw);
+  } catch (error) {
+    throw new Error(`Invalid YAML in ${filePath}: ${error.message}`);
+  }
 }
 
-function writeJsonYaml(filePath, value) {
+function writeYamlFile(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
+  fs.writeFileSync(filePath, YAML.stringify(value, { lineWidth: 120 }));
 }
 
 export function readRegistry() {
-  return readJsonYaml(REGISTRY_PATH, { root: ROOT_DIR, projects: [] });
+  ensureStatePathsSafe();
+  const registry = readYamlFile(REGISTRY_PATH, defaultRegistry());
+  if (!registry || typeof registry !== 'object' || Array.isArray(registry)) {
+    throw new Error(`Registry must be a YAML object: ${REGISTRY_PATH}`);
+  }
+  validateSchemaVersion(registry.schemaVersion, 'Registry');
+  if (registry.projects !== undefined && !Array.isArray(registry.projects)) {
+    throw new Error(`Registry projects must be an array: ${REGISTRY_PATH}`);
+  }
+
+  return {
+    schemaVersion: registry.schemaVersion ?? CURRENT_SCHEMA_VERSION,
+    root: registry.root ?? ROOT_DIR,
+    projects: registry.projects ?? [],
+  };
 }
 
 export function writeRegistry(registry) {
-  writeJsonYaml(REGISTRY_PATH, registry);
+  ensureStatePathsSafe();
+  writeYamlFile(REGISTRY_PATH, {
+    schemaVersion: registry.schemaVersion ?? CURRENT_SCHEMA_VERSION,
+    root: registry.root ?? ROOT_DIR,
+    projects: registry.projects ?? [],
+  });
 }
 
 export function readProjectManifest(projectPath) {
   const manifestPath = path.join(projectPath, 'dev.project.yaml');
-  return readJsonYaml(manifestPath, null);
+  const manifest = readYamlFile(manifestPath, null);
+  if (manifest !== null && (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))) {
+    throw new Error(`Project manifest must be a YAML object: ${manifestPath}`);
+  }
+  if (manifest) {
+    validateSchemaVersion(manifest.schemaVersion, 'Project manifest');
+  }
+  return manifest;
 }
 
 export function writeProjectManifest(projectPath, project) {
-  writeJsonYaml(path.join(projectPath, 'dev.project.yaml'), project);
+  writeYamlFile(path.join(projectPath, 'dev.project.yaml'), normalizeManifestForWrite(project));
 }
 
 export function resolveProjectPath(inputPath) {
@@ -112,6 +263,7 @@ export function loadProject(idOrPath) {
 export function normalizeProject(project) {
   const projectPath = resolveProjectPath(project.path);
   const id = project.id ?? slugify(path.basename(projectPath));
+  validateProjectId(id);
   const composeProject = project.composeProject ?? id;
   const appService = project.appService ?? 'laravel.test';
   const webPort = Number(project.webPort ?? 80);
@@ -119,6 +271,7 @@ export function normalizeProject(project) {
 
   return {
     ...project,
+    schemaVersion: project.schemaVersion ?? CURRENT_SCHEMA_VERSION,
     id,
     name: project.name ?? titleCase(id),
     type: project.type ?? 'docker-compose',
@@ -133,6 +286,125 @@ export function normalizeProject(project) {
     urls: project.urls ?? {},
     localhostPorts: project.localhostPorts ?? {},
     demoUsers: project.demoUsers ?? [],
+  };
+}
+
+export function initWorkspace(options = {}) {
+  ensureStatePathsSafe();
+  const dryRun = isDryRun(options);
+  const registryExists = fs.existsSync(REGISTRY_PATH);
+  const writes = registryExists
+    ? []
+    : [{ action: 'create', path: REGISTRY_PATH, exists: false }];
+
+  if (dryRun) {
+    return createOperationPlan('init', { writes });
+  }
+
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  if (registryExists) {
+    readRegistry();
+    return {
+      status: 'already-initialized',
+      root: ROOT_DIR,
+      stateDir: STATE_DIR,
+      registryPath: REGISTRY_PATH,
+    };
+  }
+
+  writeRegistry(defaultRegistry());
+  return {
+    status: 'initialized',
+    root: ROOT_DIR,
+    stateDir: STATE_DIR,
+    registryPath: REGISTRY_PATH,
+  };
+}
+
+export function doctorWorkspace() {
+  const checks = [];
+  const add = (id, ok, message, details = {}, severity = 'error') => {
+    checks.push({
+      id,
+      ok: Boolean(ok),
+      severity,
+      message,
+      details,
+    });
+  };
+
+  add('workspace-root', fs.existsSync(ROOT_DIR) && fs.statSync(ROOT_DIR).isDirectory(), `Workspace root: ${ROOT_DIR}`, {
+    root: ROOT_DIR,
+  });
+
+  try {
+    ensureStatePathsSafe();
+    add('state-paths', true, 'State paths stay inside the workspace root', {
+      stateDir: STATE_DIR,
+      registryPath: REGISTRY_PATH,
+    });
+  } catch (error) {
+    add('state-paths', false, error.message, {
+      stateDir: STATE_DIR,
+      registryPath: REGISTRY_PATH,
+    });
+  }
+
+  let registry = null;
+  try {
+    registry = readRegistry();
+    add('registry', true, fs.existsSync(REGISTRY_PATH) ? 'Registry is readable' : 'Registry is not initialized yet', {
+      registryPath: REGISTRY_PATH,
+      projectCount: registry.projects.length,
+    }, fs.existsSync(REGISTRY_PATH) ? 'error' : 'warning');
+  } catch (error) {
+    add('registry', false, error.message, { registryPath: REGISTRY_PATH });
+  }
+
+  addCommandCheck(checks, 'docker-cli', 'Docker CLI is available', 'docker', ['--version']);
+  addCommandCheck(checks, 'docker-compose', 'Docker Compose plugin is available', 'docker', ['compose', 'version']);
+  addCommandCheck(checks, 'curl', 'curl is available', 'curl', ['--version']);
+
+  add('traefik-compose', fs.existsSync(TRAEFIK_COMPOSE_FILE), `Traefik compose file: ${TRAEFIK_COMPOSE_FILE}`, {
+    composeFile: TRAEFIK_COMPOSE_FILE,
+  });
+
+  const network = spawnSync('docker', ['network', 'inspect', 'web'], { encoding: 'utf8' });
+  add('docker-network-web', network.status === 0, 'Docker network web exists', {
+    network: 'web',
+    error: network.status === 0 ? null : compactText(network.stderr || network.error?.message, MAX_OUTPUT_LENGTH),
+  }, 'warning');
+
+  if (registry) {
+    for (const projectEntry of registry.projects) {
+      try {
+        const project = normalizeProject(projectEntry);
+        add(`project:${project.id}:path`, fs.existsSync(project.path), `Project path exists: ${project.id}`, {
+          path: project.path,
+        });
+        const expectedModeFile = modeComposePath(project, project.activeMode ?? 'traefik');
+        add(`project:${project.id}:mode`, fs.existsSync(expectedModeFile), `Active mode file exists: ${project.id}`, {
+          mode: project.activeMode,
+          modeFile: expectedModeFile,
+        }, 'warning');
+        const modeStatus = detectModeStatus(project);
+        add(`project:${project.id}:mode-status`, modeStatus.matches, `Mode status: ${project.id}`, modeStatus, 'warning');
+      } catch (error) {
+        add(`project:${projectEntry.id ?? 'unknown'}`, false, error.message, { project: projectEntry });
+      }
+    }
+  }
+
+  const failedErrors = checks.filter((check) => !check.ok && check.severity === 'error').length;
+  const failedWarnings = checks.filter((check) => !check.ok && check.severity === 'warning').length;
+  return {
+    ok: failedErrors === 0,
+    summary: {
+      total: checks.length,
+      failedErrors,
+      failedWarnings,
+    },
+    checks,
   };
 }
 
@@ -202,6 +474,16 @@ export function addProject(inputPath, options = {}) {
     },
   });
 
+  if (isDryRun(options)) {
+    return createOperationPlan('add', {
+      writes: [
+        { action: 'upsert', path: REGISTRY_PATH, exists: fs.existsSync(REGISTRY_PATH) },
+        { action: 'write', path: path.join(project.path, 'dev.project.yaml'), exists: fs.existsSync(path.join(project.path, 'dev.project.yaml')) },
+      ],
+      warnings: scan.warnings,
+    });
+  }
+
   const existing = registry.projects.findIndex((item) => item.id === project.id);
   if (existing >= 0) {
     registry.projects[existing] = project;
@@ -241,8 +523,34 @@ export function backupProject(project, label = 'backup') {
   return backupPath;
 }
 
+function planPrepareWrites(project) {
+  return [
+    {
+      action: 'create-if-missing',
+      path: path.join(project.path, 'compose.modes', 'compose.traefik.yaml'),
+      exists: fs.existsSync(path.join(project.path, 'compose.modes', 'compose.traefik.yaml')),
+    },
+    {
+      action: 'create-if-missing',
+      path: path.join(project.path, 'compose.modes', 'compose.localhost.yaml'),
+      exists: fs.existsSync(path.join(project.path, 'compose.modes', 'compose.localhost.yaml')),
+    },
+    {
+      action: 'write',
+      path: path.join(project.path, 'dev.project.yaml'),
+      exists: fs.existsSync(path.join(project.path, 'dev.project.yaml')),
+    },
+  ];
+}
+
 export function prepareProject(projectId, options = {}) {
   const { project } = loadProject(projectId);
+  if (isDryRun(options)) {
+    return createOperationPlan('prepare', {
+      writes: planPrepareWrites(project),
+    });
+  }
+
   backupProject(project, 'prepare');
   ensureModeFiles(project);
   writeProjectManifest(project.path, project);
@@ -264,6 +572,21 @@ export function switchProject(projectId, mode, options = {}) {
       traefik: host ? `http://${host}` : project.urls.traefik,
     },
   });
+
+  if (isDryRun(options)) {
+    return createOperationPlan('switch', {
+      writes: [
+        ...planPrepareWrites(nextProject),
+        { action: 'copy', path: path.join(nextProject.path, 'docker-compose.override.yml'), source: modeComposePath(nextProject, mode), exists: fs.existsSync(path.join(nextProject.path, 'docker-compose.override.yml')) },
+        { action: 'update', path: path.join(nextProject.path, '.env'), exists: fs.existsSync(path.join(nextProject.path, '.env')) },
+        { action: 'upsert', path: REGISTRY_PATH, exists: fs.existsSync(REGISTRY_PATH) },
+      ],
+      commands: [
+        ...(options.stopFirst ? [['docker', 'compose', 'stop']] : []),
+        ...(options.start ? [['docker', 'compose', 'up', '-d']] : []),
+      ],
+    });
+  }
 
   if (options.stopFirst) {
     stopProject(project.id);
@@ -445,8 +768,16 @@ export function verifyUrls(urls, options = {}) {
     .map((entry) => verifyUrl(entry, options));
 }
 
-export function infraUp() {
+export function infraUp(options = {}) {
   const network = spawnSync('docker', ['network', 'inspect', 'web'], { encoding: 'utf8' });
+  if (isDryRun(options)) {
+    return createOperationPlan('infra-up', {
+      commands: [
+        ...(network.status === 0 ? [] : [['docker', 'network', 'create', 'web']]),
+        ['docker', 'compose', '-p', TRAEFIK_PROJECT, '-f', TRAEFIK_COMPOSE_FILE, 'up', '-d'],
+      ],
+    });
+  }
   if (network.status !== 0) {
     runCommand('docker', ['network', 'create', 'web'], REPO_DIR);
   }
@@ -490,7 +821,7 @@ function ensureModeFiles(project) {
 
 function applyModeFiles(project, mode, options = {}) {
   const modeConfig = project.modes?.[mode] ?? {};
-  const composeSource = path.join(project.path, modeConfig.compose ?? `compose.modes/compose.${mode}.yaml`);
+  const composeSource = modeComposePath(project, mode);
   const composeTarget = path.join(project.path, 'docker-compose.override.yml');
 
   if (!fs.existsSync(composeSource)) {
@@ -504,7 +835,7 @@ function applyModeFiles(project, mode, options = {}) {
 function applyEnv(project, mode, envTemplate, options = {}) {
   const envPath = path.join(project.path, '.env');
   const previous = fs.existsSync(envPath) ? readEnv(envPath) : {};
-  const templatePath = envTemplate ? path.join(project.path, envTemplate) : null;
+  const templatePath = envTemplate ? resolveProjectFile(project, envTemplate, 'envTemplate') : null;
   const base = templatePath && fs.existsSync(templatePath) ? readEnv(templatePath) : previous;
   const preserved = {};
 
@@ -554,6 +885,23 @@ function applyEnv(project, mode, envTemplate, options = {}) {
   };
 
   writeEnv(envPath, next);
+}
+
+function modeComposePath(project, mode) {
+  const modeConfig = project.modes?.[mode] ?? {};
+  const configured = modeConfig.composeFile ?? modeConfig.compose ?? `compose.modes/compose.${mode}.yaml`;
+  return resolveProjectFile(project, configured, `modes.${mode}.composeFile`);
+}
+
+function resolveProjectFile(project, relativePath, label) {
+  if (path.isAbsolute(relativePath)) {
+    throw new Error(`${label} must be relative to the project path: ${relativePath}`);
+  }
+
+  const resolved = path.resolve(project.path, relativePath);
+  assertPathInsideBase(resolved, project.path, `${label} must stay inside the project path: ${relativePath}`);
+  assertRealPathInsideBase(resolved, project.path, `${label} resolves outside the project path: ${relativePath}`);
+  return resolved;
 }
 
 function runCompose(project, args, options = {}) {
@@ -677,10 +1025,7 @@ function projectApiDetails(project) {
 function detectModeStatus(project) {
   const activeMode = project.activeMode ?? 'traefik';
   const overridePath = path.join(project.path, 'docker-compose.override.yml');
-  const configuredPath = path.join(
-    project.path,
-    project.modes?.[activeMode]?.compose ?? `compose.modes/compose.${activeMode}.yaml`,
-  );
+  const configuredPath = modeComposePath(project, activeMode);
 
   const result = {
     activeMode,
@@ -706,7 +1051,7 @@ function detectModeStatus(project) {
   }
 
   for (const mode of ['traefik', 'localhost']) {
-    const modePath = path.join(project.path, project.modes?.[mode]?.compose ?? `compose.modes/compose.${mode}.yaml`);
+    const modePath = modeComposePath(project, mode);
     if (fs.existsSync(modePath) && override === normalizeComposeText(fs.readFileSync(modePath, 'utf8'))) {
       return {
         ...result,

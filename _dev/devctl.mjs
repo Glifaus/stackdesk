@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import {
   addProject,
+  doctorWorkspace,
   infraUp,
+  initWorkspace,
   listProjectsWithStatus,
   logsProject,
   prepareProject,
@@ -55,7 +57,12 @@ function print(value) {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
-function printCommandResult(result) {
+function printCommandResult(result, asJson = false) {
+  if (asJson) {
+    print(result);
+    return;
+  }
+
   if (result.stdout) {
     process.stdout.write(result.stdout);
   }
@@ -69,6 +76,15 @@ async function main() {
   const { options, positional } = parseOptions(args);
 
   switch (command) {
+    case 'init':
+      print(initWorkspace(options));
+      break;
+    case 'doctor': {
+      const result = doctorWorkspace(options);
+      print(result);
+      process.exitCode = result.ok ? 0 : 1;
+      break;
+    }
     case 'scan':
       print(scanProject(positional[0]));
       break;
@@ -85,19 +101,19 @@ async function main() {
       }));
       break;
     case 'start':
-      printCommandResult(startProject(positional[0]));
+      printCommandResult(startProject(positional[0]), options.json);
       break;
     case 'stop':
-      printCommandResult(stopProject(positional[0]));
+      printCommandResult(stopProject(positional[0]), options.json);
       break;
     case 'restart':
-      printCommandResult(restartProject(positional[0]));
+      printCommandResult(restartProject(positional[0]), options.json);
       break;
     case 'status':
       print(positional[0] ? statusProject(positional[0]) : listProjectsWithStatus());
       break;
     case 'logs':
-      printCommandResult(logsProject(positional[0], options.service, options.tail ?? 200));
+      printCommandResult(logsProject(positional[0], options.service, options.tail ?? 200), options.json);
       break;
     case 'verify':
       print(positional[0] ? verifyProject(positional[0]) : readRegistry().projects.map((project) => ({
@@ -106,7 +122,7 @@ async function main() {
       })));
       break;
     case 'infra-up':
-      printCommandResult(infraUp());
+      printCommandResult(infraUp(options), options.json);
       break;
     case 'registry':
       print(readRegistry());
@@ -114,12 +130,18 @@ async function main() {
     case 'help':
     case undefined:
       print(`Usage:
+  ./devctl init [--dry-run]
+  ./devctl doctor
   ./devctl scan <path>
-  ./devctl add <path> [--id id] [--name name]
-  ./devctl prepare <id>
-  ./devctl switch <id> --mode traefik|localhost [--host host.test] [--start]
+  ./devctl add <path> [--id id] [--name name] [--dry-run]
+  ./devctl prepare <id> [--dry-run]
+  ./devctl switch <id> --mode traefik|localhost [--host host.test] [--start] [--dry-run]
   ./devctl start|stop|restart|status|logs|verify <id>
-  ./devctl infra-up`);
+  ./devctl infra-up [--dry-run]
+
+Global:
+  --json       Print command result objects for process-backed commands.
+  --dry-run    Return the planned writes/commands without applying supported write actions.`);
       break;
     default:
       throw new Error(`Unknown command: ${command}`);

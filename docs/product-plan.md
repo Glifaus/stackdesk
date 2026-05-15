@@ -251,6 +251,7 @@ Recipe responsibilities:
 Target format:
 
 ```yaml
+schemaVersion: 1
 id: my-app
 name: My App
 type: laravel-sail

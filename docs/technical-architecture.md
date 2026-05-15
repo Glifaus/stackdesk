@@ -119,7 +119,7 @@ Initial recipes:
 1. Add package/test foundation.
 2. Add real YAML parsing and schema validation.
 3. Add `schemaVersion` to manifests.
-4. Fix `modes.*.composeFile` vs implementation mismatch.
+4. Keep `modes.*.composeFile` as the public contract and accept legacy `modes.*.compose`.
 5. Add `OperationPlan`.
 6. Add atomic writes and file locks.
 7. Add Docker adapter injection for tests.
@@ -142,4 +142,3 @@ Default OSS modes:
 - CLI mode: runs Docker from the host, no portal socket required.
 - Portal read-only mode: dashboard can inspect state but not mutate.
 - Portal write mode: explicit local token plus helper process/socket proxy.
-
