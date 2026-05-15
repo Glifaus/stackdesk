@@ -1,6 +1,6 @@
 # GitHub Project Plan
 
-This document is the proposed GitHub Project board once the repository is pushed.
+This document is the GitHub planning seed for labels, milestones and issues.
 
 ## Repository
 
@@ -18,10 +18,10 @@ Alternative product names to evaluate later:
 
 ## Branches
 
-- `main`: extracted prototype
+- `main`: current integrated development line
 - `productization-plan`: planning branch
 - `oss-harness-roadmap`: OSS roadmap and harness operating model
-- `milestone-1-generic-workspace`: first implementation branch
+- `milestone-1-core-foundation`: first implementation branch
 
 ## Labels
 

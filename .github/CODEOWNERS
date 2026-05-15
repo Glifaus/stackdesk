@@ -1,0 +1,8 @@
+* @Glifaus
+
+# High-risk local control surfaces
+/_dev/lib/devctl-core.mjs @Glifaus
+/dev-portal/server.mjs @Glifaus
+/dev-portal/compose.yaml @Glifaus
+/_infra/traefik/** @Glifaus
+/.github/workflows/** @Glifaus

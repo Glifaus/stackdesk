@@ -1,0 +1,26 @@
+name: Regression
+description: Track behavior that used to work and is now broken.
+title: "[Regression]: "
+labels: ["type:bug", "type:test"]
+body:
+  - type: textarea
+    id: previous
+    attributes:
+      label: Previously Working Behavior
+      description: What worked before?
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current Behavior
+      description: What changed?
+    validations:
+      required: true
+  - type: textarea
+    id: harness-gap
+    attributes:
+      label: Harness Gap
+      description: What test or fixture should have caught this?
+    validations:
+      required: true
