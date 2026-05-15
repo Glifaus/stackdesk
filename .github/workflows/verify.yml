@@ -1,0 +1,45 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - milestone-*
+      - productization-plan
+      - oss-harness-roadmap
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Show Docker versions
+        run: |
+          docker --version
+          docker compose version
+
+      - name: Verify
+        run: npm run verify
+
+      - name: Safety scan
+        run: |
+          ! rg -n "down -v|migrate:fresh|db:wipe|DROP DATABASE" .
+          ! rg -n "sk-|xox|ghp_|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --glob '!docs/release-quality-bar.md' .

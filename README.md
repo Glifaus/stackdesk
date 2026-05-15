@@ -120,6 +120,8 @@ npm run verify
 
 The harness checks JavaScript syntax, Compose config, registry safety, project scanning, dry runs, schema validation, path boundaries, recipes and mode switching behavior.
 
+The same harness runs in GitHub Actions for pushes and pull requests.
+
 ## Project Docs
 
 - [Product Plan](docs/product-plan.md)

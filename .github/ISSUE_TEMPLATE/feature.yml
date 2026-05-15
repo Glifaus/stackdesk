@@ -1,0 +1,24 @@
+name: Feature
+description: Propose a product, CLI, portal, recipe or packaging improvement.
+title: "[Feature]: "
+labels: ["type:feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What user problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should StackDesk do?
+    validations:
+      required: true
+  - type: textarea
+    id: harness
+    attributes:
+      label: Harness
+      description: What tests, fixtures or checks should prove this works?

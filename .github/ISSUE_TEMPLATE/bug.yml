@@ -1,0 +1,31 @@
+name: Bug
+description: Report incorrect behavior, broken state detection, unsafe writes or UI regressions.
+title: "[Bug]: "
+labels: ["type:bug"]
+body:
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction
+      description: Include commands, project type, mode and relevant logs.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety Impact
+      description: Did this touch files, Docker, secrets, ports or project state?
