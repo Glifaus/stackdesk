@@ -40,6 +40,13 @@ function copyGenericFixture(workspace) {
   return target;
 }
 
+function copyLaravelSailFixture(workspace) {
+  const source = path.join(repoRoot, 'examples', 'fixtures', 'laravel-sail');
+  const target = path.join(workspace, 'laravel-sail');
+  fs.cpSync(source, target, { recursive: true });
+  return target;
+}
+
 function copyNodeViteFixture(workspace) {
   const source = path.join(repoRoot, 'examples', 'fixtures', 'node-vite');
   const target = path.join(workspace, 'node-vite');
@@ -107,6 +114,34 @@ function composeConfig(projectPath, composeProject, files) {
   });
 
   return YAML.parse(output);
+}
+
+function servicePorts(config, serviceName) {
+  return config.services?.[serviceName]?.ports ?? [];
+}
+
+function serviceExpose(config, serviceName) {
+  return (config.services?.[serviceName]?.expose ?? []).map(String);
+}
+
+function normalizedPublishedPorts(ports) {
+  return ports
+    .map((port) => ({
+      published: Number(port.published),
+      target: Number(port.target),
+      protocol: port.protocol ?? 'tcp',
+    }))
+    .sort((left, right) => left.target - right.target || left.published - right.published || left.protocol.localeCompare(right.protocol));
+}
+
+function expectedPublishedPorts(ports) {
+  return ports
+    .map((port) => ({
+      published: port.published,
+      target: port.target,
+      protocol: port.protocol ?? 'tcp',
+    }))
+    .sort((left, right) => left.target - right.target || left.published - right.published || left.protocol.localeCompare(right.protocol));
 }
 
 async function importCoreForWorkspace(workspace, stateDir = path.join(workspace, '.state')) {
@@ -189,6 +224,26 @@ test('scan detects a node api fixture and prefers api service over db', () => {
   assert.equal(scan.hasNodeApi, true);
   assert.ok(scan.confidence >= 0.9);
   assert.ok(scan.capabilities.includes('api'));
+  assert.equal(scan.needsReview, false);
+});
+
+test('scan detects a Laravel Sail fixture with Vite and Mailpit ports', () => {
+  const fixture = path.join(repoRoot, 'examples', 'fixtures', 'laravel-sail');
+  const output = runDevctl(['scan', fixture], { workspaceRoot: repoRoot });
+  const scan = JSON.parse(output);
+
+  assert.equal(scan.type, 'laravel-sail');
+  assert.equal(scan.recipe, 'laravel-sail');
+  assert.equal(scan.composeFile, 'compose.yaml');
+  assert.equal(scan.appService, 'laravel.test');
+  assert.equal(scan.detectedPorts.app.host, 8080);
+  assert.equal(scan.detectedPorts.app.container, 80);
+  assert.equal(scan.detectedPorts.vite.host, 5173);
+  assert.equal(scan.detectedPorts.vite.container, 5173);
+  assert.equal(scan.detectedPorts.mailpit.smtp, 1025);
+  assert.equal(scan.detectedPorts.mailpit.dashboard, 8025);
+  assert.ok(scan.capabilities.includes('vite'));
+  assert.ok(scan.capabilities.includes('mailpit'));
   assert.equal(scan.needsReview, false);
 });
 
@@ -381,29 +436,129 @@ test('generic compose prepare uses conservative modes without Sail or Mailpit as
   assert.doesNotMatch(localhostMode, /mailpit|sail/);
 });
 
-test('traefik compose merge resets inherited app ports semantically', () => {
+for (const fixture of [
+  {
+    id: 'generic-compose',
+    copy: copyGenericFixture,
+    recipe: 'generic-compose',
+    service: 'web',
+    expose: ['80'],
+    localhostPorts: [{ published: 8080, target: 80 }],
+  },
+  {
+    id: 'node-vite',
+    copy: copyNodeViteFixture,
+    recipe: 'node-vite',
+    service: 'app',
+    expose: ['5173'],
+    localhostPorts: [{ published: 5173, target: 5173 }],
+    labelFragments: ['vite-hmr', '@react-refresh'],
+  },
+  {
+    id: 'node-api',
+    copy: copyNodeApiFixture,
+    recipe: 'node-api',
+    service: 'api',
+    expose: ['3000'],
+    localhostPorts: [{ published: 3000, target: 3000 }],
+    untouchedServices: ['db'],
+  },
+  {
+    id: 'python-api',
+    copy: copyPythonApiFixture,
+    recipe: 'python-api',
+    service: 'api',
+    expose: ['8000'],
+    localhostPorts: [{ published: 8008, target: 8000 }],
+  },
+  {
+    id: 'go-api',
+    copy: copyGoApiFixture,
+    recipe: 'go-api',
+    service: 'api',
+    expose: ['8080'],
+    localhostPorts: [{ published: 8098, target: 8080 }],
+  },
+  {
+    id: 'laravel-sail',
+    copy: copyLaravelSailFixture,
+    recipe: 'laravel-sail',
+    service: 'laravel.test',
+    expose: ['80', '5173'],
+    localhostPorts: [
+      { published: 8080, target: 80 },
+      { published: 5173, target: 5173 },
+    ],
+    mailpit: true,
+    untouchedServices: ['mysql', 'redis'],
+    labelFragments: ['vite-hmr', 'mailpit'],
+  },
+]) {
+  test(`traefik compose merge resets inherited app ports semantically for ${fixture.id}`, () => {
+    const workspace = tempWorkspace();
+    const stateDir = path.join(workspace, '.state');
+    const projectPath = fixture.copy(workspace);
+    const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+
+    runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+
+    const traefikConfig = composeConfig(projectPath, `semantic-reset-${fixture.id}`, [
+      'compose.yaml',
+      'compose.modes/compose.traefik.yaml',
+    ]);
+    const localhostConfig = composeConfig(projectPath, `semantic-localhost-${fixture.id}`, [
+      'compose.yaml',
+      'compose.modes/compose.localhost.yaml',
+    ]);
+    const appLabels = traefikConfig.services[fixture.service].labels ?? {};
+    const traefikMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml'), 'utf8');
+    const localhostPorts = servicePorts(localhostConfig, fixture.service);
+
+    assert.equal(project.recipe, fixture.recipe);
+    assert.deepEqual(servicePorts(traefikConfig, fixture.service), []);
+    assert.ok(traefikConfig.networks.web.external);
+    assert.equal(Object.hasOwn(traefikConfig.services[fixture.service].networks ?? {}, 'web'), true);
+    assert.equal(appLabels['traefik.enable'], 'true');
+    assert.equal(appLabels[`traefik.http.services.${project.id}.loadbalancer.server.port`], String(project.webPort));
+    for (const exposedPort of fixture.expose) {
+      assert.ok(serviceExpose(traefikConfig, fixture.service).includes(exposedPort));
+    }
+    assert.deepEqual(normalizedPublishedPorts(localhostPorts), expectedPublishedPorts(fixture.localhostPorts));
+    for (const labelFragment of fixture.labelFragments ?? []) {
+      assert.match(traefikMode, new RegExp(labelFragment));
+    }
+    if (fixture.mailpit) {
+      assert.deepEqual(servicePorts(traefikConfig, 'mailpit'), []);
+      assert.ok(serviceExpose(traefikConfig, 'mailpit').includes('8025'));
+      assert.deepEqual(normalizedPublishedPorts(servicePorts(localhostConfig, 'mailpit')), expectedPublishedPorts([
+        { published: 1025, target: 1025 },
+        { published: 8025, target: 8025 },
+      ]));
+    }
+    for (const serviceName of fixture.untouchedServices ?? []) {
+      assert.ok(traefikConfig.services[serviceName]);
+      assert.deepEqual(servicePorts(traefikConfig, serviceName), []);
+      assert.deepEqual(servicePorts(localhostConfig, serviceName), []);
+    }
+  });
+}
+
+test('laravel sail switch applies legacy override without starting services', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
-  const projectPath = copyGenericFixture(workspace);
+  const projectPath = copyLaravelSailFixture(workspace);
   const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
 
   runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+  runDevctl(['switch', project.id, '--mode', 'traefik'], { workspaceRoot: workspace, stateDir });
 
-  const traefikConfig = composeConfig(projectPath, 'semantic-reset-generic', [
-    'compose.yaml',
-    'compose.modes/compose.traefik.yaml',
-  ]);
-  const localhostConfig = composeConfig(projectPath, 'semantic-localhost-generic', [
-    'compose.yaml',
-    'compose.modes/compose.localhost.yaml',
-  ]);
-  const traefikPorts = traefikConfig.services.web.ports ?? [];
-  const localhostPorts = localhostConfig.services.web.ports ?? [];
+  const overridePath = path.join(projectPath, 'docker-compose.override.yml');
+  const override = fs.readFileSync(overridePath, 'utf8');
 
-  assert.deepEqual(traefikPorts, []);
-  assert.ok(traefikConfig.services.web.expose.includes('80'));
-  assert.equal(localhostPorts[0].published, '8080');
-  assert.equal(localhostPorts[0].target, 80);
+  assert.equal(project.modeStrategy, 'legacy-override');
+  assert.match(override, /ports: !reset \[\]/);
+  assert.match(override, /mailpit/);
+  assert.equal(override, fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml'), 'utf8'));
 });
 
 test('compose-file-chain mode does not write docker-compose.override.yml', () => {

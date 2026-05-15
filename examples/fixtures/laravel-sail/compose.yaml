@@ -1,0 +1,36 @@
+services:
+  laravel.test:
+    image: nginx:1.27-alpine
+    ports:
+      - "${APP_PORT:-8080}:80"
+      - "${FORWARD_VITE_PORT:-5173}:${VITE_PORT:-5173}"
+    networks:
+      - sail
+
+  mailpit:
+    image: alpine:3.20
+    command: ["sleep", "infinity"]
+    ports:
+      - "${FORWARD_MAILPIT_PORT:-1025}:1025"
+      - "${FORWARD_MAILPIT_DASHBOARD_PORT:-8025}:8025"
+    networks:
+      - sail
+
+  mysql:
+    image: alpine:3.20
+    command: ["sleep", "infinity"]
+    environment:
+      MYSQL_ROOT_PASSWORD: stackdesk
+      MYSQL_DATABASE: stackdesk
+    networks:
+      - sail
+
+  redis:
+    image: alpine:3.20
+    command: ["sleep", "infinity"]
+    networks:
+      - sail
+
+networks:
+  sail:
+    driver: bridge

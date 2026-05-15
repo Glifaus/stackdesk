@@ -37,6 +37,14 @@ Core CLI smoke checks:
 ./devctl preview examples/fixtures/node-api
 ```
 
+Semantic Compose checks:
+
+- generated Traefik mode resets inherited app `ports`
+- generated Traefik mode attaches the routed service to external network `web`
+- generated Traefik labels point at the expected internal service port
+- generated localhost mode preserves the expected direct host port
+- generated mode files pass `docker compose -f <base> -f <mode> config`
+
 Portal smoke checks:
 
 ```sh
@@ -65,18 +73,55 @@ Current README evidence:
 - `docs/assets/screenshots/dashboard.png`
 - `docs/assets/screenshots/onboarding-preview.png`
 
+## Semantic Recipe Contract
+
+Every supported recipe needs a fixture-level check for the observable Compose contract:
+
+| Recipe | Required Semantics |
+| --- | --- |
+| generic-compose | app service routes through Traefik, inherited host ports reset, no Laravel/Sail/Mailpit assumptions |
+| node-vite | Vite port `5173`, HMR/assets labels, inherited host ports reset in Traefik, localhost mode preserves direct Vite access |
+| node-api | API service selected over database services, internal port `3000`, `APP_URL`/`PORT` env updates, inherited host ports reset |
+| python-api | Python hints detected, internal port `8000`, host port preserved from `.env`, no install/migration commands |
+| go-api | Go hints detected, internal port `8080`, host port preserved from `.env`, no `go mod tidy` or codegen |
+| laravel-sail | Sail service `laravel.test`, Vite/HMR and Mailpit routes, legacy override compatibility, app/Mailpit host ports reset in Traefik |
+| misconfigured | warnings are surfaced and no files are written without an explicit force path |
+
 ## Fixture Matrix
 
-The harness should include fixtures for:
+Current fixtures:
 
 | Fixture | Purpose | Required Mode |
 | --- | --- | --- |
 | generic-compose | plain web service with Compose | Traefik and localhost |
 | node-vite | frontend dev server and HMR | Traefik and localhost |
 | node-api | API service with Compose and framework dependency detection | Traefik and localhost |
+| python-api | Python HTTP API service | Traefik and localhost |
+| go-api | Go HTTP API service | Traefik and localhost |
 | laravel-sail | Sail style app service, DB, Redis, Mailpit | Traefik and localhost |
-| multi-service | app plus worker plus database | Traefik |
 | misconfigured | validates warnings and safe failure | none |
+
+Planned fixtures:
+
+| Fixture | Purpose | Required Mode |
+| --- | --- | --- |
+| multi-service | app plus worker plus database | Traefik |
+
+## Dogfooding Lane
+
+Before a public release, run at least one real local walkthrough:
+
+```sh
+make demo-init
+make demo-preview
+DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl onboard hello-web --mode traefik --start
+DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl onboard node-health-api --mode traefik --start
+DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl status
+DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl verify
+curl -fsS http://127.0.0.1:7777/api/overview
+```
+
+Evidence should note whether Traefik-routed services avoid direct inherited host port publishing.
 
 ## Regression Rules
 
