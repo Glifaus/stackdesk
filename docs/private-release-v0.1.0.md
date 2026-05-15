@@ -23,6 +23,7 @@ Included:
 - Recipes: `generic-compose`, `laravel-sail`, `node-vite`, `node-api`
 - Safety: workspace path boundaries, symlink protection, local write token, sanitized diffs, backups, rollback on file-write failure
 - Harness: syntax checks, Compose config checks, CLI smoke tests, portal API tests, GitHub Actions
+- Install path: repo-clone install docs, local CLI symlink installer and conservative uninstaller
 
 Excluded:
 
@@ -53,7 +54,7 @@ gh issue list --repo Glifaus/stackdesk --state open
 Required evidence:
 
 - local `npm run verify` passes
-- latest GitHub Actions `Verify` passes
+- latest GitHub Actions `Verify` passes on the commit that will be tagged
 - README screenshots exist and do not expose secrets
 - open issues are understood and not release-blocking
 - `SECURITY.md` reflects the current portal write-token model
@@ -62,7 +63,7 @@ Required evidence:
 
 - Branch protection is tracked in GitHub issue `#1` and is blocked by private repository plan limits.
 - README screenshots currently use fixture/demo workspaces.
-- Installation is still repo-clone based, not package based.
+- Installation is repo-clone based, with `make install-local` for an optional local command.
 - Portal write UX still uses a local token prompt.
 
 ## Tagging
@@ -70,8 +71,10 @@ Required evidence:
 When the gate passes:
 
 ```sh
+gh run list --repo Glifaus/stackdesk --branch main --limit 3
 git tag -a v0.1.0-private -m "StackDesk v0.1.0 private release candidate"
 git push origin v0.1.0-private
+gh release create v0.1.0-private --repo Glifaus/stackdesk --title "StackDesk v0.1.0 private release candidate" --notes-file docs/releases/v0.1.0-private.md
 ```
 
 Do not create a public `v0.1.0` tag until install and package docs are complete.

@@ -37,7 +37,7 @@ This repository is an early open-source foundation, not a stable release yet. Th
 ## Quickstart
 
 ```sh
-npm install
+npm ci
 ./devctl init
 ./devctl doctor
 make up
@@ -58,6 +58,13 @@ Useful read-only checks:
 ./devctl recipes
 ```
 
+Optional local CLI:
+
+```sh
+make install-local
+stackdesk-devctl doctor
+```
+
 ## Managing Another Workspace
 
 By default, the workspace root is this repository. To manage projects in another folder:
@@ -68,10 +75,10 @@ DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl doctor
 DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl scan /path/to/workspace/my-app
 ```
 
-For the dashboard against another workspace, run the portal with the same root:
+For the dashboard against another workspace, run StackDesk with the same root:
 
 ```sh
-DEV_WORKSPACE_ROOT=/path/to/workspace make portal
+DEV_WORKSPACE_ROOT=/path/to/workspace make up
 ```
 
 ## Adding A Project
@@ -157,6 +164,8 @@ The same harness runs in GitHub Actions for pushes and pull requests.
 
 ## Project Docs
 
+- [Install](docs/install.md)
+- [Uninstall](docs/uninstall.md)
 - [Product Plan](docs/product-plan.md)
 - [OSS Roadmap](docs/roadmap-oss.md)
 - [Open Source Strategy](docs/open-source-strategy.md)
@@ -168,6 +177,7 @@ The same harness runs in GitHub Actions for pushes and pull requests.
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
 - [Private Release v0.1.0](docs/private-release-v0.1.0.md)
+- [Release Notes v0.1.0 Private](docs/releases/v0.1.0-private.md)
 - [GitHub Project Plan](docs/github-project-plan.md)
 - [Publish To GitHub](docs/publish-to-github.md)
 - [Project Manifest Example](examples/dev.project.yaml)

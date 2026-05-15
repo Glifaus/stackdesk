@@ -1,11 +1,15 @@
 COMPOSE ?= docker compose
 DEV_WORKSPACE_ROOT ?= $(CURDIR)
+DEV_WORKSPACE_STATE_DIR ?= $(DEV_WORKSPACE_ROOT)/.dev-workspace
 DEV_WORKSPACE_SOURCE ?= $(DEV_WORKSPACE_ROOT)
+STACKDESK_SOURCE ?= $(CURDIR)
 DEV_UID ?= $(shell id -u)
 DEV_GID ?= $(shell id -g)
 
 export DEV_WORKSPACE_ROOT
+export DEV_WORKSPACE_STATE_DIR
 export DEV_WORKSPACE_SOURCE
+export STACKDESK_SOURCE
 export DEV_UID
 export DEV_GID
 
@@ -14,7 +18,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status verify verify-urls release-check
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status verify verify-urls release-check install-local uninstall-local
 
 help:
 	@echo "StackDesk"
@@ -25,6 +29,8 @@ help:
 	@echo "make status        Show infra, portal, and registered project status"
 	@echo "make verify        Run the local harness"
 	@echo "make release-check Run the private release quality gate"
+	@echo "make install-local Install the stackdesk-devctl symlink"
+	@echo "make uninstall-local Remove the stackdesk-devctl symlink"
 	@echo "make infra-up      Start Traefik"
 	@echo "make infra-down    Stop Traefik"
 	@echo "make portal        Start the portal locally in the foreground"
@@ -83,3 +89,9 @@ release-check:
 	npm run verify
 	./devctl doctor
 	./devctl preview examples/fixtures/node-api
+
+install-local:
+	sh scripts/install-local.sh
+
+uninstall-local:
+	sh scripts/uninstall-local.sh
