@@ -1069,13 +1069,7 @@ function clampInteger(value, min, max, fallback) {
 }
 
 function inferProjectId(name) {
-  const id = slugify(name);
-  const known = {
-    'contracts-api': 'contract-api',
-    'merge-lane': 'mergelane',
-  };
-
-  return known[id] ?? id;
+  return slugify(name);
 }
 
 function readEnv(envPath) {

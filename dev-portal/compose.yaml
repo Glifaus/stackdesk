@@ -40,7 +40,7 @@ services:
       - /tmp
     volumes:
       - type: bind
-        source: "${DEV_WORKSPACE_SOURCE:-.}"
+        source: "${DEV_WORKSPACE_SOURCE:-..}"
         target: /workspace
       - type: bind
         source: /var/run/docker.sock

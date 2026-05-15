@@ -33,4 +33,8 @@ DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl status
 
 ## Productization
 
-See `docs/product-plan.md` on the productization branch for the full plan.
+The `productization-plan` branch contains the first detailed extraction plan:
+
+- [Product Plan](docs/product-plan.md)
+- [GitHub Project Plan](docs/github-project-plan.md)
+- [Project Manifest Example](examples/dev.project.yaml)
