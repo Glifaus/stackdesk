@@ -144,6 +144,9 @@ function checkWorkflows() {
     if (!/\bnode-version\s*:\s*22\.13\.0\b/u.test(text)) {
       fail(`${relativePath} must run CI with Node.js 22.13.0.`);
     }
+    if (!/pnpm\/action-setup@[0-9a-f]{40}/u.test(text)) {
+      fail(`${relativePath} must pin pnpm/action-setup to a commit SHA.`);
+    }
     if (safetyScanIndex === -1 || verifyIndex === -1 || safetyScanIndex > verifyIndex) {
       fail(`${relativePath} must run Safety scan before Verify.`);
     }

@@ -15,6 +15,7 @@ StackDesk uses pnpm as its internal package manager because pnpm 11 gives us use
 - `strictDepBuilds` is enabled and `allowBuilds` is empty; dependency install scripts are not approved by default.
 - `dangerouslyAllowAllBuilds` is explicitly disabled.
 - `trustPolicy` is set to `no-downgrade`.
+- CI installs pnpm with `pnpm/action-setup` pinned to a commit SHA.
 - CI does not use `pull_request_target`, npm publish tokens, or `id-token: write`.
 
 ## Why This Exists
