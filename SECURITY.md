@@ -20,6 +20,7 @@ Core safety expectations:
 - path writes are restricted to configured workspace/project roots
 - destructive Docker/database actions are not available by default
 - secrets are redacted from API summaries, events and screenshots
+- portal write requests require a local token in `Authorization: Bearer <token>` or `X-StackDesk-Write-Token`
 - write actions should have backups and eventually dry-run previews
 
 ## Docker Socket Warning
@@ -32,6 +33,20 @@ Long-term safer directions:
 - host CLI mode for writes
 - privileged helper with a narrow API
 - Docker socket proxy with minimal endpoints
-- local token for write requests
 - audit log for all write actions
 
+## Portal Write Token
+
+StackDesk accepts read requests without a token, but every `POST`, `PUT`, `PATCH` or `DELETE` request needs a local write token.
+
+Token sources:
+
+- `DEV_PORTAL_WRITE_TOKEN`, if set.
+- `.dev-workspace/portal-write-token`, generated automatically with `0600` permissions.
+
+Accepted headers:
+
+- `Authorization: Bearer <token>`
+- `X-StackDesk-Write-Token: <token>`
+
+The browser dashboard stores the token only in `sessionStorage` after a local unlock prompt. The token is not returned by `/api/overview`, `/api/system`, events or logs.

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   addProject,
   compactProjectStatus,
@@ -19,6 +20,7 @@ import {
   ROOT_DIR,
   scanProject,
   startProject,
+  STATE_DIR,
   statusProject,
   stopProject,
   switchProject,
@@ -33,12 +35,17 @@ const PUBLIC_FALLBACK_URL = process.env.PUBLIC_FALLBACK_URL
   ?? `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, 'public');
+const WRITE_TOKEN_HEADER = 'x-stackdesk-write-token';
+const WRITE_TOKEN_FILE = process.env.DEV_PORTAL_WRITE_TOKEN_FILE
+  ? path.resolve(process.env.DEV_PORTAL_WRITE_TOKEN_FILE)
+  : path.join(STATE_DIR, 'portal-write-token');
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_EVENTS = 100;
 const SERVER_STARTED_AT = new Date();
 const locks = new Set();
 const events = [];
 let nextEventId = 1;
+let cachedWriteToken = null;
 
 function sendJson(response, status, payload) {
   response.writeHead(status, {
@@ -119,7 +126,7 @@ function listEvents(limit = 50) {
   return events.slice(0, safeLimit);
 }
 
-function sanitizeEventDetails(value) {
+export function sanitizeEventDetails(value) {
   if (value === null || value === undefined) {
     return value;
   }
@@ -128,12 +135,58 @@ function sanitizeEventDetails(value) {
   }
   if (typeof value === 'object') {
     return Object.fromEntries(Object.entries(value)
-      .filter(([key]) => !['password', 'token', 'secret'].some((blocked) => key.toLowerCase().includes(blocked)))
+      .filter(([key]) => !['password', 'token', 'secret', 'authorization'].some((blocked) => key.toLowerCase().includes(blocked)))
       .slice(0, 30)
       .map(([key, item]) => [key, sanitizeEventDetails(item)]));
   }
   const text = String(value).replace(/\s+/gu, ' ').trim();
   return text.length > 240 ? `${text.slice(0, 237)}...` : text;
+}
+
+export function ensurePortalWriteToken(options = {}) {
+  const envToken = options.envToken ?? process.env.DEV_PORTAL_WRITE_TOKEN;
+  if (envToken) {
+    return {
+      token: String(envToken),
+      source: 'env',
+      tokenFile: null,
+    };
+  }
+
+  const tokenFile = path.resolve(options.tokenFile ?? WRITE_TOKEN_FILE);
+  fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+
+  if (fs.existsSync(tokenFile)) {
+    const token = fs.readFileSync(tokenFile, 'utf8').trim();
+    if (!token) {
+      throw new Error(`Portal write token file is empty: ${tokenFile}`);
+    }
+    if (process.platform !== 'win32') {
+      fs.chmodSync(tokenFile, 0o600);
+    }
+    return {
+      token,
+      source: 'file',
+      tokenFile,
+    };
+  }
+
+  const token = crypto.randomBytes(32).toString('base64url');
+  fs.writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
+  if (process.platform !== 'win32') {
+    fs.chmodSync(tokenFile, 0o600);
+  }
+
+  return {
+    token,
+    source: 'file',
+    tokenFile,
+  };
+}
+
+function portalWriteToken() {
+  cachedWriteToken ??= ensurePortalWriteToken();
+  return cachedWriteToken;
 }
 
 function portalStatus() {
@@ -151,6 +204,12 @@ function portalStatus() {
       pid: process.pid,
       host: HOST,
       port: PORT,
+    },
+    security: {
+      writeTokenRequired: true,
+      writeTokenSource: portalWriteToken().source,
+      writeTokenFile: portalWriteToken().source === 'file' ? portalWriteToken().tokenFile : null,
+      writeTokenHeader: 'X-StackDesk-Write-Token',
     },
   };
 }
@@ -199,33 +258,72 @@ function clampInteger(value, min, max, fallback) {
   return Math.min(max, Math.max(min, number));
 }
 
-function assertSafeWriteRequest(request) {
+export function verifyPortalWriteToken(providedToken, expectedToken) {
+  if (!providedToken || !expectedToken) {
+    return false;
+  }
+
+  const providedHash = crypto.createHash('sha256').update(String(providedToken)).digest();
+  const expectedHash = crypto.createHash('sha256').update(String(expectedToken)).digest();
+  return crypto.timingSafeEqual(providedHash, expectedHash);
+}
+
+function getHeader(headers, name) {
+  const lowerName = name.toLowerCase();
+  if (typeof headers.get === 'function') {
+    return headers.get(name) ?? headers.get(lowerName);
+  }
+  return headers[name] ?? headers[lowerName];
+}
+
+function extractProvidedWriteToken(request) {
+  const authorization = getHeader(request.headers, 'authorization');
+  if (authorization?.startsWith('Bearer ')) {
+    return authorization.slice('Bearer '.length).trim();
+  }
+  return getHeader(request.headers, WRITE_TOKEN_HEADER);
+}
+
+export function assertSafeWriteRequest(request, options = {}) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method ?? '')) {
     return;
   }
 
-  const origin = request.headers.origin;
-  if (!origin) {
-    return;
-  }
+  const origin = getHeader(request.headers, 'origin');
 
   let hostname;
-  try {
-    hostname = new URL(origin).hostname.toLowerCase();
-  } catch {
-    const error = new Error('Invalid Origin header');
-    error.status = 403;
+  if (origin) {
+    try {
+      hostname = new URL(origin).hostname.toLowerCase();
+    } catch {
+      const error = new Error('Invalid Origin header');
+      error.status = 403;
+      throw error;
+    }
+
+    const allowedHosts = new Set([
+      new URL(PORTAL_TRAEFIK_URL).hostname.toLowerCase(),
+      'localhost',
+      '127.0.0.1',
+    ]);
+
+    if (!allowedHosts.has(hostname)) {
+      const error = new Error('Origin is not allowed');
+      error.status = 403;
+      throw error;
+    }
+  }
+
+  const expectedToken = options.tokenDetails?.token ?? portalWriteToken().token;
+  const providedToken = extractProvidedWriteToken(request);
+  if (!providedToken) {
+    const error = new Error('Write token is required');
+    error.status = 401;
     throw error;
   }
 
-  const allowedHosts = new Set([
-    new URL(PORTAL_TRAEFIK_URL).hostname.toLowerCase(),
-    'localhost',
-    '127.0.0.1',
-  ]);
-
-  if (!allowedHosts.has(hostname)) {
-    const error = new Error(`Origin is not allowed: ${origin}`);
+  if (!verifyPortalWriteToken(providedToken, expectedToken)) {
+    const error = new Error('Write token is invalid');
     error.status = 403;
     throw error;
   }
@@ -445,22 +543,30 @@ function serveStatic(response, pathname) {
   sendText(response, 200, fs.readFileSync(resolved), type);
 }
 
-const server = http.createServer(async (request, response) => {
-  try {
-    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? `${HOST}:${PORT}`}`);
-    if (url.pathname.startsWith('/api/')) {
-      await handleApi(request, response, url);
-      return;
+export function createStackDeskServer() {
+  return http.createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? `${HOST}:${PORT}`}`);
+      if (url.pathname.startsWith('/api/')) {
+        await handleApi(request, response, url);
+        return;
+      }
+
+      serveStatic(response, decodeURIComponent(url.pathname));
+    } catch (error) {
+      sendJson(response, error.status ?? 500, {
+        error: error.message,
+      });
     }
+  });
+}
 
-    serveStatic(response, decodeURIComponent(url.pathname));
-  } catch (error) {
-    sendJson(response, error.status ?? 500, {
-      error: error.message,
-    });
-  }
-});
+const server = createStackDeskServer();
+const isEntrypoint = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
-server.listen(PORT, HOST, () => {
-  process.stdout.write(`Dev portal listening on http://${HOST}:${PORT}\n`);
-});
+if (isEntrypoint) {
+  ensurePortalWriteToken();
+  server.listen(PORT, HOST, () => {
+    process.stdout.write(`StackDesk listening on http://${HOST}:${PORT}\n`);
+  });
+}

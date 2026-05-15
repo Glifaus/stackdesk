@@ -14,7 +14,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-up portal-down portal-restart portal-status status projects-status verify-urls
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status verify-urls
 
 help:
 	@echo "StackDesk"
@@ -26,6 +26,7 @@ help:
 	@echo "make infra-up      Start Traefik"
 	@echo "make infra-down    Stop Traefik"
 	@echo "make portal        Start the portal locally in the foreground"
+	@echo "make portal-token  Print the local portal write token path"
 	@echo "make portal-up     Start the containerized portal"
 	@echo "make portal-down   Stop the containerized portal"
 	@echo "make verify-urls   Verify registered project URLs"
@@ -50,6 +51,9 @@ infra-status:
 
 portal:
 	node dev-portal/server.mjs
+
+portal-token:
+	@echo "$(DEV_WORKSPACE_ROOT)/.dev-workspace/portal-write-token"
 
 portal-up:
 	$(COMPOSE) -p $(PORTAL_PROJECT) -f $(PORTAL_COMPOSE) up -d --build

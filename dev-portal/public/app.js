@@ -30,15 +30,42 @@ const state = {
 let refreshTimer = null;
 
 async function api(path, options = {}) {
+  const method = String(options.method ?? 'GET').toUpperCase();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers ?? {}),
+  };
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    headers['X-StackDesk-Write-Token'] = getWriteToken();
+  }
+
   const response = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    method,
+    headers,
   });
   const body = await response.json();
   if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      sessionStorage.removeItem('stackdesk.writeToken');
+    }
     throw new Error(body.error ?? 'Request failed');
   }
   return body;
+}
+
+function getWriteToken() {
+  const existing = sessionStorage.getItem('stackdesk.writeToken');
+  if (existing) {
+    return existing;
+  }
+
+  const token = window.prompt('Introduce el token local de escritura de StackDesk. Puedes verlo en .dev-workspace/portal-write-token.');
+  if (!token) {
+    throw new Error('Token de escritura requerido para esta accion.');
+  }
+  sessionStorage.setItem('stackdesk.writeToken', token.trim());
+  return token.trim();
 }
 
 function escapeHtml(value) {

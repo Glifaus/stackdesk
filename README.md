@@ -97,6 +97,7 @@ Current safeguards:
 - shell commands are not user-provided
 - destructive Docker/database commands are not part of the default flow
 - writes use backups, atomic file replacement and a workspace lock
+- portal write actions require a local token from `DEV_PORTAL_WRITE_TOKEN` or `.dev-workspace/portal-write-token`
 - demo user passwords are redacted from API/status output
 
 Read [Security](SECURITY.md) before using the dashboard on a shared machine.
@@ -110,6 +111,7 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 - `scan` rejects a path: set `DEV_WORKSPACE_ROOT` to the parent workspace folder.
 - `scan` returns `needsReview`: the project is missing a compose file, `.env`, or a detectable app service.
 - A mode file is missing: run `./devctl prepare <id>`.
+- A portal action asks for a token: use `cat .dev-workspace/portal-write-token` from the active workspace, or set `DEV_PORTAL_WRITE_TOKEN`.
 - A project looks out of sync: run `./devctl doctor`.
 
 ## Verification
