@@ -125,7 +125,7 @@ function renderSystem() {
     </div>
     <div class="system-links">
       ${systemLink('Traefik', traefik.urls?.dashboard ?? 'http://traefik.test/dashboard/')}
-      ${systemLink('Portal', portal.urls?.traefik ?? 'http://dev-portal.test')}
+      ${systemLink('Portal', portal.urls?.traefik ?? 'http://stackdesk.test')}
       ${systemLink('Fallback', portal.urls?.fallback ?? portal.urls?.localhost ?? 'http://127.0.0.1:7777')}
     </div>
     <div class="metric-foot">

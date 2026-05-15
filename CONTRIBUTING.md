@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping make Dev Workspace Portal useful.
+Thanks for helping make StackDesk useful.
 
 This project is early, so the best contributions are the ones that make the core safer, more portable and easier to verify.
 

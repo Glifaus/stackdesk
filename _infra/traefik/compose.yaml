@@ -1,7 +1,7 @@
 services:
   traefik:
     image: traefik:v3.6
-    container_name: ${TRAEFIK_CONTAINER_NAME:-dev-workspace-traefik}
+    container_name: ${TRAEFIK_CONTAINER_NAME:-stackdesk-traefik}
     command:
       - "--api.dashboard=true"
       - "--providers.docker=true"

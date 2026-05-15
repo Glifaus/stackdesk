@@ -6,7 +6,7 @@ This document is the proposed GitHub Project board once the repository is pushed
 
 Working repository name:
 
-- `dev-workspace-portal`
+- `stackdesk`
 
 Alternative product names to evaluate later:
 

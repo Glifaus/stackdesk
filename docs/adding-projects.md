@@ -1,6 +1,6 @@
 # Adding Projects
 
-Dev Workspace Portal is designed around existing projects. A project does not need to be rewritten to join the workspace. It needs to be detectable, registered and prepared.
+StackDesk is designed around existing projects. A project does not need to be rewritten to join the workspace. It needs to be detectable, registered and prepared.
 
 ## Recommended Flow
 

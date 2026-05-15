@@ -1,6 +1,6 @@
-# Dev Workspace Portal
+# StackDesk
 
-Dev Workspace Portal is a local control center for Docker Compose development workspaces.
+Run, route and manage local development stacks from one dashboard.
 
 It scans existing projects, registers them with a small manifest, prepares Traefik `.test` URLs, shows project state, and keeps common local actions behind a safer CLI and dashboard.
 
@@ -29,7 +29,7 @@ make up
 Open:
 
 - Portal fallback: `http://127.0.0.1:7777`
-- Portal through Traefik: `http://dev-portal.test`
+- Portal through Traefik: `http://stackdesk.test`
 - Traefik dashboard: `http://traefik.test/dashboard/`
 
 Useful read-only checks:
@@ -103,7 +103,7 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 
 ## Troubleshooting
 
-- `dev-portal.test` does not open: use `http://127.0.0.1:7777` and check `.test` DNS/hosts.
+- `stackdesk.test` does not open: use `http://127.0.0.1:7777` and check `.test` DNS/hosts.
 - Port `80` is busy: stop the other web proxy, or use the local portal fallback.
 - Docker does not respond: open Docker Desktop and run `docker compose version`.
 - Network `web` is missing: run `./devctl infra-up`.
@@ -129,6 +129,7 @@ The harness checks JavaScript syntax, Compose config, registry safety, project s
 - [Harness Engineering](docs/harness-engineering.md)
 - [Technical Architecture](docs/technical-architecture.md)
 - [UX Product Direction](docs/ux-product-direction.md)
+- [Brand System](docs/brand.md)
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
 - [GitHub Project Plan](docs/github-project-plan.md)

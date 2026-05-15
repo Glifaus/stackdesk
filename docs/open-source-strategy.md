@@ -1,6 +1,6 @@
 # Open Source Strategy
 
-Dev Workspace Portal should first become a genuinely useful open-source tool, not a thin demo for a paid product.
+StackDesk should first become a genuinely useful open-source tool, not a thin demo for a paid product.
 
 The open-source version must solve a real pain:
 
@@ -34,27 +34,27 @@ The product should not compete head-on with DDEV or Lando as a full environment 
 Compared with DDEV:
 
 - DDEV is excellent for supported PHP/CMS stacks and writes Compose details for you.
-- Dev Workspace Portal should preserve existing Compose projects and make many heterogeneous projects visible together.
+- StackDesk should preserve existing Compose projects and make many heterogeneous projects visible together.
 
 Compared with Lando:
 
 - Lando gives a cross-platform Docker development abstraction with project config.
-- Dev Workspace Portal should be lighter to adopt for existing projects and more dashboard/onboarding oriented.
+- StackDesk should be lighter to adopt for existing projects and more dashboard/onboarding oriented.
 
 Compared with Laravel Herd:
 
 - Herd is polished and Laravel/PHP focused.
-- Dev Workspace Portal should be Docker Compose and multi-stack focused.
+- StackDesk should be Docker Compose and multi-stack focused.
 
 Compared with Portainer:
 
 - Portainer is a broad container management UI.
-- Dev Workspace Portal should understand projects, recipes, URLs, demo users, local modes and developer workflows.
+- StackDesk should understand projects, recipes, URLs, demo users, local modes and developer workflows.
 
 Compared with Dockge:
 
 - Dockge is close to the Compose-manager space and is therefore the most direct product-shape risk.
-- Dev Workspace Portal should avoid becoming a raw stack editor and instead own the local developer workspace: project discovery, `.test` URLs, recipes, safe mode switching, onboarding metadata and health checks.
+- StackDesk should avoid becoming a raw stack editor and instead own the local developer workspace: project discovery, `.test` URLs, recipes, safe mode switching, onboarding metadata and health checks.
 
 ## First-Class Project Types
 

@@ -1,8 +1,8 @@
 {
-  "name": "dev-workspace-portal",
+  "name": "stackdesk",
   "version": "0.1.0",
   "private": true,
-  "description": "Local dashboard and CLI for Docker Compose development workspaces.",
+  "description": "Run, route and manage local development stacks from one dashboard.",
   "type": "module",
   "bin": {
     "devctl": "./devctl"

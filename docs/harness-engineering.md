@@ -1,6 +1,6 @@
 # Harness Engineering
 
-This document defines how we will use harness engineering for Dev Workspace Portal and how the same operating model could later become a separate project.
+This document defines how we will use harness engineering for StackDesk and how the same operating model could later become a separate project.
 
 ## Working Definition
 
@@ -173,5 +173,5 @@ If this operating model proves useful, it can become a separate project:
 - self-evaluation reports
 - trace-to-checklist conversion
 
-That future product should remain independent from Dev Workspace Portal. For now, this repository is the proving ground.
+That future product should remain independent from StackDesk. For now, this repository is the proving ground.
 

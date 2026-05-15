@@ -9,15 +9,15 @@ export DEV_WORKSPACE_SOURCE
 export DEV_UID
 export DEV_GID
 
-TRAEFIK_PROJECT ?= dev-workspace-traefik
+TRAEFIK_PROJECT ?= stackdesk-traefik
 TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
-PORTAL_PROJECT ?= dev-workspace-portal
+PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
 .PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-up portal-down portal-restart portal-status status projects-status verify-urls
 
 help:
-	@echo "Dev Workspace Portal"
+	@echo "StackDesk"
 	@echo ""
 	@echo "make up            Start Traefik and the containerized portal"
 	@echo "make down          Stop the containerized portal and Traefik"

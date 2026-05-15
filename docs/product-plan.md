@@ -1,8 +1,8 @@
-# Product Plan: Dev Workspace Portal
+# Product Plan: StackDesk
 
 ## 1. Product Thesis
 
-Dev Workspace Portal should become a local control plane for real development projects that already use Docker Compose, Laravel Sail or similar tooling.
+StackDesk should become a local control plane for real development projects that already use Docker Compose, Laravel Sail or similar tooling.
 
 The product is not trying to replace DDEV, Lando, Herd, Portainer or Docker Desktop. Its angle is different:
 
@@ -141,7 +141,7 @@ The first exportable MVP should include:
 - `devctl prepare <id> --mode traefik|localhost`
 - `devctl switch <id> --mode traefik|localhost`
 - `devctl start|stop|restart|status|logs|verify <id>`
-- dashboard at `dev-portal.test` and `127.0.0.1:7777`
+- dashboard at `stackdesk.test` and `127.0.0.1:7777`
 - Traefik baseline with Docker provider
 - `.test` domain support
 - Laravel Sail recipe
@@ -192,7 +192,7 @@ Important prototype characteristics:
 Suggested modules:
 
 ```text
-dev-workspace-portal/
+stackdesk/
   bin/
     devctl
   packages/
@@ -398,7 +398,7 @@ Phase 1 packaging:
 
 Phase 2 packaging:
 
-- npm package: `npm install -g dev-workspace-portal`
+- npm package: `npm install -g stackdesk`
 - `devctl init` scaffolds workspace files
 - published Docker image for portal
 - Homebrew tap for macOS

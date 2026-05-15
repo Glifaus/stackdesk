@@ -1,7 +1,7 @@
 http:
   routers:
     dev-portal:
-      rule: "Host(`dev-portal.test`)"
+      rule: "Host(`stackdesk.test`)"
       entryPoints:
         - web
       service: dev-portal

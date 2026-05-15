@@ -3,8 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: dev-workspace-portal:local
-    container_name: dev-workspace-portal
+    image: stackdesk:local
+    container_name: stackdesk
     user: "${DEV_UID:-501}:${DEV_GID:-20}"
     group_add:
       - "0"
@@ -22,13 +22,13 @@ services:
       PORT: "7777"
       DEV_WORKSPACE_ROOT: "/workspace"
       DEV_WORKSPACE_STATE_DIR: "/workspace/.dev-workspace"
-      DEV_PORTAL_TRAEFIK_URL: "${DEV_PORTAL_TRAEFIK_URL:-http://dev-portal.test}"
+      DEV_PORTAL_TRAEFIK_URL: "${DEV_PORTAL_TRAEFIK_URL:-http://stackdesk.test}"
       TRAEFIK_DASHBOARD_URL: "${TRAEFIK_DASHBOARD_URL:-http://traefik.test/dashboard/}"
-      TRAEFIK_PROJECT: "${TRAEFIK_PROJECT:-dev-workspace-traefik}"
+      TRAEFIK_PROJECT: "${TRAEFIK_PROJECT:-stackdesk-traefik}"
       PUBLIC_FALLBACK_URL: "http://127.0.0.1:7777"
       HOME: "/tmp"
       DOCKER_CONFIG: "/tmp/.docker"
-      DEV_PORTAL_HTTP_RESOLVE_HOST: "${TRAEFIK_CONTAINER_NAME:-dev-workspace-traefik}"
+      DEV_PORTAL_HTTP_RESOLVE_HOST: "${TRAEFIK_CONTAINER_NAME:-stackdesk-traefik}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

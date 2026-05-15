@@ -28,7 +28,7 @@ import {
 
 const PORT = Number(process.env.PORT ?? 7777);
 const HOST = process.env.HOST ?? '127.0.0.1';
-const PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'http://dev-portal.test';
+const PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'http://stackdesk.test';
 const PUBLIC_FALLBACK_URL = process.env.PUBLIC_FALLBACK_URL
   ?? `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -139,7 +139,7 @@ function sanitizeEventDetails(value) {
 function portalStatus() {
   return {
     id: 'dev-portal',
-    name: 'Dev Portal',
+    name: 'StackDesk',
     state: 'running',
     startedAt: SERVER_STARTED_AT.toISOString(),
     uptimeSeconds: Math.round(process.uptime()),

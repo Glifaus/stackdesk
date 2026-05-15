@@ -4,7 +4,7 @@ The local repository is ready. GitHub publishing is blocked until authentication
 
 Current local state:
 
-- repository path: `/Users/glifaus/Code/dev-workspace-portal`
+- repository path: `/Users/glifaus/Code/stackdesk`
 - base branch: `main`
 - planning branch: `productization-plan`
 
@@ -20,7 +20,7 @@ Private first:
 
 ```sh
 git switch main
-gh repo create dev-workspace-portal --private --source=. --remote=origin --push
+gh repo create stackdesk --private --source=. --remote=origin --push
 git push -u origin productization-plan
 git switch productization-plan
 ```
@@ -29,7 +29,7 @@ Public/open-source:
 
 ```sh
 git switch main
-gh repo create dev-workspace-portal --public --source=. --remote=origin --push
+gh repo create stackdesk --public --source=. --remote=origin --push
 git push -u origin productization-plan
 git switch productization-plan
 ```
@@ -38,7 +38,7 @@ git switch productization-plan
 
 After the repository exists:
 
-1. Create a GitHub Project named `Dev Workspace Portal`.
+1. Create a GitHub Project named `StackDesk`.
 2. Add board columns from `docs/github-project-plan.md`.
 3. Create labels from `docs/github-project-plan.md`.
 4. Create milestones `M0` to `M5`.

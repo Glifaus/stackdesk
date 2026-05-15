@@ -1,6 +1,6 @@
 # Competitive Positioning
 
-Dev Workspace Portal should avoid the trap of pitching itself as a replacement for mature local development platforms.
+StackDesk should avoid the trap of pitching itself as a replacement for mature local development platforms.
 
 The strongest position is:
 
@@ -36,7 +36,7 @@ Best first wedge:
 4. The team wants one place to see what is running.
 5. They do not want to migrate every project to a new dev framework.
 
-Dev Workspace Portal should win this exact moment.
+StackDesk should win this exact moment.
 
 ## Sources
 

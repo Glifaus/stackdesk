@@ -10,7 +10,7 @@ Working product name:
 
 Repository/package name can stay descriptive:
 
-- `dev-workspace-portal`
+- `stackdesk`
 
 Positioning line:
 

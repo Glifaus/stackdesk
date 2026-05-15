@@ -1,6 +1,6 @@
 # Security Policy
 
-Dev Workspace Portal is a local development tool that can interact with Docker and project files. Treat it as powerful local software.
+StackDesk is a local development tool that can interact with Docker and project files. Treat it as powerful local software.
 
 ## Supported Versions
 
