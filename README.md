@@ -1,45 +1,126 @@
 # Dev Workspace Portal
 
-Dev Workspace Portal is an early prototype for managing local Docker Compose projects from one place.
+Dev Workspace Portal is a local control center for Docker Compose development workspaces.
 
-It provides:
+It scans existing projects, registers them with a small manifest, prepares Traefik `.test` URLs, shows project state, and keeps common local actions behind a safer CLI and dashboard.
 
-- a `devctl` CLI for scanning, registering, starting, stopping, switching and verifying projects
-- a small local dashboard for project state, URLs, logs and demo users
-- a Traefik baseline for comfortable `.test` URLs
-- a manifest-first model through `dev.project.yaml`
+## Status
 
-This repository was extracted from a working local setup and is intentionally still marked as prototype code. The next branch focuses on turning it into an exportable product.
+This repository is an early open-source foundation, not a stable release yet. The core CLI, registry format, safety checks, generic Docker Compose recipe and Traefik baseline are now covered by a local harness.
 
-## Current Prototype
+## Requirements
+
+- Node.js `>=22`
+- Docker with the Compose plugin
+- `make`
+- `curl`
+- Port `80` available for Traefik `.test` URLs
+- Local DNS or hosts support for `.test` names, or the fallback portal URL below
+
+## Quickstart
 
 ```sh
+npm install
+./devctl init
+./devctl doctor
 make up
-./devctl status
-./devctl scan /path/to/project
 ```
 
-Local verification harness:
+Open:
+
+- Portal fallback: `http://127.0.0.1:7777`
+- Portal through Traefik: `http://dev-portal.test`
+- Traefik dashboard: `http://traefik.test/dashboard/`
+
+Useful read-only checks:
+
+```sh
+./devctl status
+./devctl scan examples/fixtures/generic-compose
+./devctl recipes
+```
+
+## Managing Another Workspace
+
+By default, the workspace root is this repository. To manage projects in another folder:
+
+```sh
+DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl init
+DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl doctor
+DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl scan /path/to/workspace/my-app
+```
+
+For the dashboard against another workspace, run the portal with the same root:
+
+```sh
+DEV_WORKSPACE_ROOT=/path/to/workspace make portal
+```
+
+## Adding A Project
+
+Start with a dry run:
+
+```sh
+./devctl scan /path/to/project
+./devctl add /path/to/project --dry-run
+./devctl add /path/to/project
+./devctl prepare <id> --dry-run
+./devctl prepare <id>
+./devctl switch <id> --mode traefik --dry-run
+./devctl switch <id> --mode traefik --start
+```
+
+See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) for the project contract.
+
+## What Gets Written
+
+- Workspace registry: `.dev-workspace/projects.yaml`
+- Project manifest: `dev.project.yaml`
+- Mode files: `compose.modes/compose.traefik.yaml` and `compose.modes/compose.localhost.yaml`
+- Backups: `.dev-workspace/backups`
+- Mode switch:
+  - `legacy-override` copies the active mode into `docker-compose.override.yml`
+  - `compose-file-chain` runs Docker Compose with `-f base -f mode` and avoids writing `docker-compose.override.yml`
+- `.env` may be updated during mode switches, preserving known secret keys.
+
+Use `--dry-run` before `add`, `prepare`, `switch` and `infra-up` when you want the planned writes and commands without applying them.
+
+## Safety Model
+
+This is a powerful local tool. The dashboard can control Docker, and the containerized portal mounts the Docker socket. Do not expose it to public networks.
+
+Current safeguards:
+
+- project paths must stay under `DEV_WORKSPACE_ROOT`
+- symlink escapes are rejected
+- mode files and env templates must be project-relative
+- shell commands are not user-provided
+- destructive Docker/database commands are not part of the default flow
+- writes use backups, atomic file replacement and a workspace lock
+- demo user passwords are redacted from API/status output
+
+Read [Security](SECURITY.md) before using the dashboard on a shared machine.
+
+## Troubleshooting
+
+- `dev-portal.test` does not open: use `http://127.0.0.1:7777` and check `.test` DNS/hosts.
+- Port `80` is busy: stop the other web proxy, or use the local portal fallback.
+- Docker does not respond: open Docker Desktop and run `docker compose version`.
+- Network `web` is missing: run `./devctl infra-up`.
+- `scan` rejects a path: set `DEV_WORKSPACE_ROOT` to the parent workspace folder.
+- `scan` returns `needsReview`: the project is missing a compose file, `.env`, or a detectable app service.
+- A mode file is missing: run `./devctl prepare <id>`.
+- A project looks out of sync: run `./devctl doctor`.
+
+## Verification
 
 ```sh
 npm run verify
 ```
 
-By default the workspace root is the repository directory. To manage another folder:
+The harness checks JavaScript syntax, Compose config, registry safety, project scanning, dry runs, schema validation, path boundaries, recipes and mode switching behavior.
 
-```sh
-DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl status
-```
-
-## Local URLs
-
-- Portal: `http://dev-portal.test`
-- Portal fallback: `http://127.0.0.1:7777`
-- Traefik dashboard: `http://traefik.test/dashboard/`
-
-## Productization
-
-The `productization-plan` branch contains the first detailed extraction plan:
+## Project Docs
 
 - [Product Plan](docs/product-plan.md)
 - [OSS Roadmap](docs/roadmap-oss.md)
@@ -53,9 +134,6 @@ The `productization-plan` branch contains the first detailed extraction plan:
 - [GitHub Project Plan](docs/github-project-plan.md)
 - [Publish To GitHub](docs/publish-to-github.md)
 - [Project Manifest Example](examples/dev.project.yaml)
-
-Community files:
-
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 - [Agent Operating Model](AGENTS.md)

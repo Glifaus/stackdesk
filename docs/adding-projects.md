@@ -1,0 +1,80 @@
+# Adding Projects
+
+Dev Workspace Portal is designed around existing projects. A project does not need to be rewritten to join the workspace. It needs to be detectable, registered and prepared.
+
+## Recommended Flow
+
+```sh
+./devctl scan /path/to/project
+./devctl add /path/to/project --dry-run
+./devctl add /path/to/project
+./devctl prepare <id> --dry-run
+./devctl prepare <id>
+./devctl switch <id> --mode traefik --dry-run
+./devctl switch <id> --mode traefik --start
+```
+
+Use the same commands with `DEV_WORKSPACE_ROOT=/path/to/workspace` when the project lives outside this repository.
+
+## What Scan Needs
+
+The first generic recipe expects:
+
+- a Docker Compose file: `compose.yaml`, `compose.yml`, `docker-compose.yml` or `docker-compose.yaml`
+- an application service that can be detected from Compose
+- a `.env` file
+
+If any of those are missing, scan marks the project as `needsReview` and `add` refuses to write unless `--force` is used.
+
+## Project Manifest
+
+Registration creates `dev.project.yaml` in the project folder. The manifest is intentionally small and portable:
+
+```yaml
+schemaVersion: 1
+id: my-app
+name: My App
+type: docker-compose
+recipe: generic-compose
+composeFile: compose.yaml
+composeProject: my-app
+appService: web
+activeMode: traefik
+modeStrategy: compose-file-chain
+urls:
+  traefik: http://my-app.test
+  localhost: http://localhost:8080
+modes:
+  traefik:
+    composeFile: compose.modes/compose.traefik.yaml
+  localhost:
+    composeFile: compose.modes/compose.localhost.yaml
+```
+
+Do not include machine-specific absolute paths in the manifest. The central registry stores local paths.
+
+## Modes
+
+`traefik` mode adds labels and connects the app service to the external `web` Docker network.
+
+`localhost` mode keeps a direct local workflow available. For generic Compose projects it is conservative and may be a no-op because the base project may already publish ports.
+
+## Mode Strategies
+
+`legacy-override` copies the selected mode into `docker-compose.override.yml`. This is compatible with tools such as Laravel Sail that automatically load the override file.
+
+`compose-file-chain` avoids mutating `docker-compose.override.yml`. Commands run as:
+
+```sh
+docker compose -p <composeProject> -f <composeFile> -f <modeComposeFile> <command>
+```
+
+New generic Compose projects use `compose-file-chain` by default. Existing projects without a strategy keep `legacy-override` for compatibility.
+
+## Duplicate IDs
+
+Project IDs are unique inside a workspace. Adding a different folder with an existing ID fails unless `--replace` is passed intentionally.
+
+## Safety
+
+`add`, `prepare` and `switch` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement and a workspace lock.

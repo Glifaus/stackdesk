@@ -34,6 +34,13 @@ function copyGenericFixture(workspace) {
   return target;
 }
 
+function createMisconfiguredFixture(workspace) {
+  const source = path.join(repoRoot, 'examples', 'fixtures', 'misconfigured');
+  const target = path.join(workspace, 'misconfigured');
+  fs.cpSync(source, target, { recursive: true });
+  return target;
+}
+
 function runDevctlResult(args, options = {}) {
   const workspaceRoot = options.workspaceRoot ?? repoRoot;
   return spawnSync(devctl, args, {
@@ -70,6 +77,9 @@ test('scan detects a generic compose fixture', () => {
   const scan = JSON.parse(output);
 
   assert.equal(scan.type, 'docker-compose');
+  assert.equal(scan.recipe, 'generic-compose');
+  assert.ok(scan.confidence >= 0.8);
+  assert.ok(scan.capabilities.includes('traefik'));
   assert.equal(scan.composeFile, 'compose.yaml');
   assert.equal(scan.appService, 'web');
   assert.equal(scan.hasEnv, true);
@@ -116,8 +126,12 @@ test('add writes YAML registry and portable project manifest', () => {
   assert.equal(project.id, 'generic-compose');
   assert.equal(registry.schemaVersion, 1);
   assert.equal(registry.projects[0].path, projectPath);
+  assert.equal(registry.projects[0].recipe, 'generic-compose');
+  assert.equal(registry.projects[0].modeStrategy, 'compose-file-chain');
   assert.equal(manifest.schemaVersion, 1);
   assert.equal(manifest.id, 'generic-compose');
+  assert.equal(manifest.recipe, 'generic-compose');
+  assert.equal(manifest.modeStrategy, 'compose-file-chain');
   assert.equal(Object.hasOwn(manifest, 'path'), false);
 });
 
@@ -187,6 +201,57 @@ test('switch dry-run honors modes composeFile contract', () => {
   assert.equal(fs.existsSync(path.join(projectPath, 'docker-compose.override.yml')), false);
 });
 
+test('generic compose prepare uses conservative modes without Sail or Mailpit assumptions', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+
+  const traefikMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml'), 'utf8');
+  const localhostMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.localhost.yaml'), 'utf8');
+
+  assert.match(traefikMode, /traefik\.enable=true/);
+  assert.doesNotMatch(traefikMode, /mailpit|sail/);
+  assert.doesNotMatch(localhostMode, /mailpit|sail/);
+});
+
+test('compose-file-chain mode does not write docker-compose.override.yml', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+  const plan = JSON.parse(runDevctl(['switch', project.id, '--mode', 'traefik', '--dry-run', '--start'], {
+    workspaceRoot: workspace,
+    stateDir,
+  }));
+
+  assert.equal(project.modeStrategy, 'compose-file-chain');
+  assert.equal(plan.writes.some((write) => write.path.endsWith('docker-compose.override.yml')), false);
+  assert.ok(plan.commands.some((command) => command.includes('-f') && command.includes('up')));
+  assert.equal(fs.existsSync(path.join(projectPath, 'docker-compose.override.yml')), false);
+});
+
+test('generic compose switch updates env conservatively and preserves env file permissions', { skip: process.platform === 'win32' }, () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const envPath = path.join(projectPath, '.env');
+  fs.chmodSync(envPath, 0o600);
+
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+  runDevctl(['switch', project.id, '--mode', 'traefik'], { workspaceRoot: workspace, stateDir });
+
+  const env = fs.readFileSync(envPath, 'utf8');
+  const mode = fs.statSync(envPath).mode & 0o777;
+
+  assert.match(env, /APP_URL=http:\/\/generic-compose\.test/);
+  assert.doesNotMatch(env, /VITE_|MAILPIT_HOST/);
+  assert.equal(mode, 0o600);
+});
+
 test('registry rejects unsupported schemaVersion', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -196,6 +261,83 @@ test('registry rejects unsupported schemaVersion', () => {
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /schemaVersion/);
+});
+
+test('registry rejects duplicate project ids', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [
+      { id: 'generic-compose', path: projectPath },
+      { id: 'generic-compose', path: projectPath },
+    ],
+  }));
+  const result = runDevctlResult(['registry'], { workspaceRoot: workspace, stateDir });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /duplicate/);
+});
+
+test('registry rejects invalid ids', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{ id: 'bad/name', path: projectPath }],
+  }));
+  const result = runDevctlResult(['registry'], { workspaceRoot: workspace, stateDir });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Project id/);
+});
+
+test('registry rejects invalid ports independently', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{ id: 'generic-compose', path: projectPath, webPort: 99999 }],
+  }));
+  const result = runDevctlResult(['registry'], { workspaceRoot: workspace, stateDir });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /webPort/);
+});
+
+test('add rejects duplicate id for a different path without writing the second manifest', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const firstPath = copyGenericFixture(workspace);
+  const secondPath = path.join(workspace, 'second-compose');
+  fs.cpSync(firstPath, secondPath, { recursive: true });
+
+  JSON.parse(runDevctl(['add', firstPath, '--id', 'shared-id'], { workspaceRoot: workspace, stateDir }));
+  const result = runDevctlResult(['add', secondPath, '--id', 'shared-id'], { workspaceRoot: workspace, stateDir });
+  const registry = YAML.parse(fs.readFileSync(path.join(stateDir, 'projects.yaml'), 'utf8'));
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /already exists/);
+  assert.equal(registry.projects.length, 1);
+  assert.equal(registry.projects[0].path, firstPath);
+  assert.equal(fs.existsSync(path.join(secondPath, 'dev.project.yaml')), false);
+});
+
+test('recipes command lists supported recipes', () => {
+  const workspace = tempWorkspace();
+  const recipes = JSON.parse(runDevctl(['recipes'], { workspaceRoot: workspace }));
+
+  assert.ok(recipes.some((recipe) => recipe.id === 'generic-compose'));
+  assert.ok(recipes.some((recipe) => recipe.id === 'laravel-sail'));
 });
 
 test('doctor reports stable check shape', () => {
@@ -208,4 +350,47 @@ test('doctor reports stable check shape', () => {
   assert.equal(Array.isArray(report.checks), true);
   assert.ok(report.checks.some((check) => check.id === 'workspace-root'));
   assert.ok(report.checks.some((check) => check.id === 'registry'));
+});
+
+test('misconfigured fixture scans with review warnings and add does not write', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = createMisconfiguredFixture(workspace);
+  const scan = JSON.parse(runDevctl(['scan', projectPath], { workspaceRoot: workspace, stateDir }));
+  const add = runDevctlResult(['add', projectPath], { workspaceRoot: workspace, stateDir });
+
+  assert.equal(scan.needsReview, true);
+  assert.ok(scan.warnings.some((warning) => warning.includes('compose')));
+  assert.notEqual(add.status, 0);
+  assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+});
+
+test('switch rejects unsafe composeFile and envTemplate paths before writing', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'generic-compose',
+      path: projectPath,
+      modes: {
+        traefik: {
+          composeFile: '../secret.yaml',
+          envTemplate: '../../.env',
+        },
+      },
+    }],
+  }));
+  const result = runDevctlResult(['switch', 'generic-compose', '--mode', 'traefik'], {
+    workspaceRoot: workspace,
+    stateDir,
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /project path|relative/);
+  assert.equal(fs.existsSync(path.join(projectPath, 'docker-compose.override.yml')), false);
 });

@@ -16,6 +16,15 @@ This milestone turns the extracted prototype into a safer OSS foundation.
 - Made `modes.*.composeFile` the public contract while still accepting legacy `compose`.
 - Added root boundary checks with realpath/symlink escape protection.
 - Added project-relative safety for mode and env template paths.
+- Added duplicate project id validation.
+- Added project id, compose project, app service, mode strategy and port validation.
+- Added atomic file replacement for registry, manifest, env and generated mode writes.
+- Added a workspace write lock for mutating commands.
+- Added recovery hints to `devctl doctor`.
+- Added internal recipe metadata and `devctl recipes`.
+- Added conservative `generic-compose` mode generation that avoids Laravel/Sail/Mailpit assumptions.
+- Added `modeStrategy` with backward-compatible `legacy-override` and new `compose-file-chain`.
+- Added persistent misconfigured fixture coverage.
 - Added CLI smoke tests and fixture isolation around generic Compose.
 
 ## Current Harness
@@ -40,23 +49,25 @@ Current coverage:
 - symlink escape rejection
 - `composeFile` mode contract
 - unsupported schema rejection
+- duplicate id rejection
+- invalid port rejection
+- duplicate add rejection
+- recipe listing
+- conservative generic Compose mode generation
+- `compose-file-chain` dry-run behavior
+- unsafe mode path rejection before writes
+- misconfigured fixture write refusal
 - doctor output shape
 
 ## Still Open
 
-- Full manifest schema validation.
-- Duplicate project id validation.
-- Port type/range validation.
-- `devctl doctor` recovery hints.
-- Atomic writes and file locks.
 - `OperationPlan` with diffs and rollback metadata.
+- Multi-file rollback if a later write fails after an earlier write succeeds.
 - Docker adapter injection for deterministic unit tests.
-- Generic Compose recipe extraction.
 - Laravel Sail recipe extraction.
 - Safer portal write mode and local token.
-- Avoiding `docker-compose.override.yml` as the default mutation target.
+- External recipe pack loading.
 
 ## Manager Note
 
 This branch intentionally avoids a large package refactor. It creates the contract layer first so future refactors have tests and public behavior to preserve.
-

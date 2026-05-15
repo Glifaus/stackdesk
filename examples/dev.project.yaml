@@ -2,11 +2,14 @@ schemaVersion: 1
 id: example-app
 name: Example App
 type: laravel-sail
+recipe: laravel-sail
+composeFile: compose.yaml
 composeProject: example-app
 appService: laravel.test
 webPort: 80
 vitePort: 5173
 activeMode: traefik
+modeStrategy: legacy-override
 urls:
   traefik: http://example-app.test
   localhost: http://localhost:8080

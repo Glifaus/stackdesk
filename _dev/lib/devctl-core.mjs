@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,23 @@ const TRAEFIK_COMPOSE_FILE = path.join(REPO_DIR, '_infra', 'traefik', 'compose.y
 const TRAEFIK_PROJECT = process.env.TRAEFIK_PROJECT ?? 'dev-workspace-traefik';
 const TRAEFIK_DASHBOARD_URL = process.env.TRAEFIK_DASHBOARD_URL ?? 'http://traefik.test/dashboard/';
 const CURRENT_SCHEMA_VERSION = 1;
+const MODE_STRATEGIES = new Set(['legacy-override', 'compose-file-chain']);
+const RECIPE_DEFINITIONS = [
+  {
+    id: 'generic-compose',
+    name: 'Generic Docker Compose',
+    type: 'docker-compose',
+    description: 'Works with existing Docker Compose projects and adds conservative Traefik/local mode files.',
+    capabilities: ['scan', 'prepare', 'traefik', 'localhost'],
+  },
+  {
+    id: 'laravel-sail',
+    name: 'Laravel Sail',
+    type: 'laravel-sail',
+    description: 'Keeps Sail-style app, Vite and Mailpit conventions available without forcing them on generic projects.',
+    capabilities: ['scan', 'prepare', 'traefik', 'localhost', 'vite', 'mailpit'],
+  },
+];
 
 function ensureInsideRoot(candidatePath) {
   const resolved = path.resolve(ROOT_DIR, candidatePath);
@@ -139,23 +157,150 @@ function validateProjectId(id) {
   }
 }
 
+function validateComposeProjectName(name) {
+  if (!/^[a-z0-9][a-z0-9_.-]*$/u.test(name)) {
+    throw new Error(`Compose project name must use lowercase letters, numbers, dots, underscores and dashes: ${name}`);
+  }
+}
+
+function validatePortNumber(value, label) {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1 || number > 65535) {
+    throw new Error(`${label} must be an integer port between 1 and 65535: ${value}`);
+  }
+  return number;
+}
+
+function validateProjectShape(project, label = 'Project') {
+  if (!project || typeof project !== 'object' || Array.isArray(project)) {
+    throw new Error(`${label} must be an object`);
+  }
+  if (project.id !== undefined) {
+    validateProjectId(project.id);
+  }
+  if (project.composeProject !== undefined) {
+    validateComposeProjectName(project.composeProject);
+  }
+  if (project.recipe !== undefined && !/^[a-z0-9][a-z0-9_.-]*$/u.test(project.recipe)) {
+    throw new Error(`${label} recipe must use lowercase letters, numbers, dots, underscores and dashes: ${project.recipe}`);
+  }
+  if (project.composeFile !== undefined) {
+    if (typeof project.composeFile !== 'string' || path.isAbsolute(project.composeFile)) {
+      throw new Error(`${label} composeFile must be a relative path string`);
+    }
+  }
+  if (project.appService !== undefined) {
+    normalizeComposeServiceName(project.appService);
+  }
+  if (project.activeMode !== undefined && !['traefik', 'localhost'].includes(project.activeMode)) {
+    throw new Error(`${label} activeMode must be traefik or localhost: ${project.activeMode}`);
+  }
+  if (project.modeStrategy !== undefined && !MODE_STRATEGIES.has(project.modeStrategy)) {
+    throw new Error(`${label} modeStrategy must be one of ${[...MODE_STRATEGIES].join(', ')}: ${project.modeStrategy}`);
+  }
+  if (project.webPort !== undefined) {
+    validatePortNumber(project.webPort, `${label} webPort`);
+  }
+  if (project.vitePort !== undefined) {
+    validatePortNumber(project.vitePort, `${label} vitePort`);
+  }
+  for (const [key, value] of Object.entries(project.localhostPorts ?? {})) {
+    validatePortNumber(value, `${label} localhostPorts.${key}`);
+  }
+  if (project.urls !== undefined && (!project.urls || typeof project.urls !== 'object' || Array.isArray(project.urls))) {
+    throw new Error(`${label} urls must be an object`);
+  }
+  if (project.modes !== undefined && (!project.modes || typeof project.modes !== 'object' || Array.isArray(project.modes))) {
+    throw new Error(`${label} modes must be an object`);
+  }
+  for (const [mode, config] of Object.entries(project.modes ?? {})) {
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new Error(`${label} modes.${mode} must be an object`);
+    }
+    for (const key of ['composeFile', 'compose', 'envTemplate']) {
+      if (config[key] !== undefined && typeof config[key] !== 'string') {
+        throw new Error(`${label} modes.${mode}.${key} must be a relative path string`);
+      }
+      if (typeof config[key] === 'string' && path.isAbsolute(config[key])) {
+        throw new Error(`${label} modes.${mode}.${key} must be relative to the project path: ${config[key]}`);
+      }
+    }
+  }
+}
+
+function validateRegistryProjects(projects) {
+  const seen = new Set();
+  for (const [index, project] of projects.entries()) {
+    validateProjectShape(project, `Registry project ${index + 1}`);
+    if (!project.id) {
+      throw new Error(`Registry project ${index + 1} is missing id`);
+    }
+    if (seen.has(project.id)) {
+      throw new Error(`Registry contains duplicate project id: ${project.id}`);
+    }
+    seen.add(project.id);
+  }
+}
+
 function isDryRun(options = {}) {
   return options.dryRun === true || options.dryRun === 'true';
 }
 
 function createOperationPlan(command, details = {}) {
+  const writes = enrichPlannedWrites(details.writes ?? []);
+  const commands = details.commands ?? [];
   return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     dryRun: true,
     command,
     root: ROOT_DIR,
     stateDir: STATE_DIR,
-    writes: details.writes ?? [],
-    commands: details.commands ?? [],
+    risk: details.risk ?? inferPlanRisk(writes, commands),
+    writes,
+    commands,
     warnings: details.warnings ?? [],
+    backups: details.backups ?? [],
+    steps: details.steps ?? [
+      ...writes.map((write) => ({ type: 'write', action: write.action, path: write.path })),
+      ...commands.map((args) => ({ type: 'command', command: args.join(' ') })),
+    ],
   };
 }
 
-function addCommandCheck(checks, id, successMessage, command, args) {
+function enrichPlannedWrites(writes) {
+  return writes.map((write) => ({
+    ...write,
+    before: fileSnapshot(write.path),
+    rollback: write.rollback ?? {
+      action: fs.existsSync(write.path) ? 'restore' : 'delete-created',
+    },
+  }));
+}
+
+function fileSnapshot(filePath) {
+  if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    return { exists: false, bytes: 0, sha256: null };
+  }
+
+  const content = fs.readFileSync(filePath);
+  return {
+    exists: true,
+    bytes: content.length,
+    sha256: crypto.createHash('sha256').update(content).digest('hex'),
+  };
+}
+
+function inferPlanRisk(writes, commands) {
+  if (commands.some((args) => args.includes('up') || args.includes('restart'))) {
+    return 'medium';
+  }
+  if (writes.length > 0) {
+    return 'low';
+  }
+  return 'none';
+}
+
+function addCommandCheck(checks, id, successMessage, command, args, hint = null) {
   const result = runCommand(command, args, REPO_DIR, { allowFailure: true });
   checks.push({
     id,
@@ -166,6 +311,7 @@ function addCommandCheck(checks, id, successMessage, command, args) {
       command: [command, ...args].join(' '),
       output: compactText(result.stdout || result.stderr, MAX_OUTPUT_LENGTH),
     },
+    hint,
   });
 }
 
@@ -188,7 +334,53 @@ function readYamlFile(filePath, fallback) {
 
 function writeYamlFile(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, YAML.stringify(value, { lineWidth: 120 }));
+  writeFileAtomic(filePath, YAML.stringify(value, { lineWidth: 120 }));
+}
+
+function writeFileAtomic(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tempPath = path.join(
+    path.dirname(filePath),
+    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`,
+  );
+  const existingMode = fs.existsSync(filePath) ? fs.statSync(filePath).mode : null;
+  try {
+    fs.writeFileSync(tempPath, content);
+    if (existingMode !== null) {
+      fs.chmodSync(tempPath, existingMode);
+    }
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    fs.rmSync(tempPath, { force: true });
+    throw error;
+  }
+}
+
+function withWorkspaceLock(action) {
+  ensureStatePathsSafe();
+  const locksDir = path.join(STATE_DIR, 'locks');
+  fs.mkdirSync(locksDir, { recursive: true });
+  const lockPath = path.join(locksDir, 'workspace.lock');
+  let fd = null;
+
+  try {
+    fd = fs.openSync(lockPath, 'wx');
+    fs.writeFileSync(fd, JSON.stringify({
+      pid: process.pid,
+      at: new Date().toISOString(),
+    }));
+    return action();
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      throw new Error(`Another workspace action is already running: ${lockPath}`);
+    }
+    throw error;
+  } finally {
+    if (fd !== null) {
+      fs.closeSync(fd);
+      fs.rmSync(lockPath, { force: true });
+    }
+  }
 }
 
 export function readRegistry() {
@@ -201,6 +393,7 @@ export function readRegistry() {
   if (registry.projects !== undefined && !Array.isArray(registry.projects)) {
     throw new Error(`Registry projects must be an array: ${REGISTRY_PATH}`);
   }
+  validateRegistryProjects(registry.projects ?? []);
 
   return {
     schemaVersion: registry.schemaVersion ?? CURRENT_SCHEMA_VERSION,
@@ -226,6 +419,7 @@ export function readProjectManifest(projectPath) {
   }
   if (manifest) {
     validateSchemaVersion(manifest.schemaVersion, 'Project manifest');
+    validateProjectShape(manifest, 'Project manifest');
   }
   return manifest;
 }
@@ -261,6 +455,7 @@ export function loadProject(idOrPath) {
 }
 
 export function normalizeProject(project) {
+  validateProjectShape(project);
   const projectPath = resolveProjectPath(project.path);
   const id = project.id ?? slugify(path.basename(projectPath));
   validateProjectId(id);
@@ -268,6 +463,9 @@ export function normalizeProject(project) {
   const appService = project.appService ?? 'laravel.test';
   const webPort = Number(project.webPort ?? 80);
   const vitePort = Number(project.vitePort ?? 5173);
+  const recipe = project.recipe ?? (project.type === 'laravel-sail' ? 'laravel-sail' : 'generic-compose');
+  const composeFile = project.composeFile ?? 'compose.yaml';
+  resolveProjectFile({ path: projectPath }, composeFile, 'composeFile');
 
   return {
     ...project,
@@ -275,12 +473,15 @@ export function normalizeProject(project) {
     id,
     name: project.name ?? titleCase(id),
     type: project.type ?? 'docker-compose',
+    recipe,
     path: projectPath,
+    composeFile,
     composeProject,
     appService,
     webPort,
     vitePort,
     activeMode: project.activeMode ?? 'traefik',
+    modeStrategy: project.modeStrategy ?? 'legacy-override',
     preserveEnv: [...new Set([...(project.preserveEnv ?? []), ...DEFAULT_PRESERVE_ENV])],
     modes: project.modes ?? {},
     urls: project.urls ?? {},
@@ -301,35 +502,42 @@ export function initWorkspace(options = {}) {
     return createOperationPlan('init', { writes });
   }
 
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-  if (registryExists) {
-    readRegistry();
+  return withWorkspaceLock(() => {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    if (fs.existsSync(REGISTRY_PATH)) {
+      readRegistry();
+      return {
+        status: 'already-initialized',
+        root: ROOT_DIR,
+        stateDir: STATE_DIR,
+        registryPath: REGISTRY_PATH,
+      };
+    }
+
+    writeRegistry(defaultRegistry());
     return {
-      status: 'already-initialized',
+      status: 'initialized',
       root: ROOT_DIR,
       stateDir: STATE_DIR,
       registryPath: REGISTRY_PATH,
     };
-  }
+  });
+}
 
-  writeRegistry(defaultRegistry());
-  return {
-    status: 'initialized',
-    root: ROOT_DIR,
-    stateDir: STATE_DIR,
-    registryPath: REGISTRY_PATH,
-  };
+export function listRecipes() {
+  return RECIPE_DEFINITIONS.map((recipe) => ({ ...recipe }));
 }
 
 export function doctorWorkspace() {
   const checks = [];
-  const add = (id, ok, message, details = {}, severity = 'error') => {
+  const add = (id, ok, message, details = {}, severity = 'error', hint = null) => {
     checks.push({
       id,
       ok: Boolean(ok),
       severity,
       message,
       details,
+      hint,
     });
   };
 
@@ -356,14 +564,14 @@ export function doctorWorkspace() {
     add('registry', true, fs.existsSync(REGISTRY_PATH) ? 'Registry is readable' : 'Registry is not initialized yet', {
       registryPath: REGISTRY_PATH,
       projectCount: registry.projects.length,
-    }, fs.existsSync(REGISTRY_PATH) ? 'error' : 'warning');
+    }, fs.existsSync(REGISTRY_PATH) ? 'error' : 'warning', fs.existsSync(REGISTRY_PATH) ? null : 'Run ./devctl init to create the local workspace registry.');
   } catch (error) {
     add('registry', false, error.message, { registryPath: REGISTRY_PATH });
   }
 
-  addCommandCheck(checks, 'docker-cli', 'Docker CLI is available', 'docker', ['--version']);
-  addCommandCheck(checks, 'docker-compose', 'Docker Compose plugin is available', 'docker', ['compose', 'version']);
-  addCommandCheck(checks, 'curl', 'curl is available', 'curl', ['--version']);
+  addCommandCheck(checks, 'docker-cli', 'Docker CLI is available', 'docker', ['--version'], 'Install Docker Desktop or Docker Engine and make sure docker is on PATH.');
+  addCommandCheck(checks, 'docker-compose', 'Docker Compose plugin is available', 'docker', ['compose', 'version'], 'Install a Docker version with the compose plugin.');
+  addCommandCheck(checks, 'curl', 'curl is available', 'curl', ['--version'], 'Install curl or make sure it is on PATH.');
 
   add('traefik-compose', fs.existsSync(TRAEFIK_COMPOSE_FILE), `Traefik compose file: ${TRAEFIK_COMPOSE_FILE}`, {
     composeFile: TRAEFIK_COMPOSE_FILE,
@@ -373,7 +581,7 @@ export function doctorWorkspace() {
   add('docker-network-web', network.status === 0, 'Docker network web exists', {
     network: 'web',
     error: network.status === 0 ? null : compactText(network.stderr || network.error?.message, MAX_OUTPUT_LENGTH),
-  }, 'warning');
+  }, 'warning', 'Run ./devctl infra-up or docker network create web.');
 
   if (registry) {
     for (const projectEntry of registry.projects) {
@@ -381,14 +589,14 @@ export function doctorWorkspace() {
         const project = normalizeProject(projectEntry);
         add(`project:${project.id}:path`, fs.existsSync(project.path), `Project path exists: ${project.id}`, {
           path: project.path,
-        });
+        }, 'error', `Move the project back under ${ROOT_DIR}, or remove/re-add it with ./devctl add <path>.`);
         const expectedModeFile = modeComposePath(project, project.activeMode ?? 'traefik');
         add(`project:${project.id}:mode`, fs.existsSync(expectedModeFile), `Active mode file exists: ${project.id}`, {
           mode: project.activeMode,
           modeFile: expectedModeFile,
-        }, 'warning');
+        }, 'warning', `Run ./devctl prepare ${project.id} to generate missing mode files.`);
         const modeStatus = detectModeStatus(project);
-        add(`project:${project.id}:mode-status`, modeStatus.matches, `Mode status: ${project.id}`, modeStatus, 'warning');
+        add(`project:${project.id}:mode-status`, modeStatus.matches, `Mode status: ${project.id}`, modeStatus, 'warning', `Run ./devctl switch ${project.id} --mode ${project.activeMode ?? 'traefik'} to apply the recorded mode.`);
       } catch (error) {
         add(`project:${projectEntry.id ?? 'unknown'}`, false, error.message, { project: projectEntry });
       }
@@ -424,12 +632,17 @@ export function scanProject(inputPath) {
   const appService = composeServices.includes('laravel.test')
     ? 'laravel.test'
     : composeServices.find((service) => ['app', 'web', 'php', 'nginx'].includes(service)) ?? composeServices[0] ?? null;
+  const recipe = hasSail ? 'laravel-sail' : (composeFile ? 'generic-compose' : 'unknown');
+  const confidence = inferScanConfidence({ composeFile, appService, hasEnv, hasSail });
 
   return {
     path: projectPath,
     id: detectedId,
     name: titleCase(detectedName),
     type: hasSail ? 'laravel-sail' : (composeFile ? 'docker-compose' : 'unknown'),
+    recipe,
+    confidence,
+    capabilities: scanCapabilities({ recipe, composeFile, hasEnv, appService }),
     composeFile,
     composeServices,
     appService,
@@ -452,21 +665,23 @@ export function addProject(inputPath, options = {}) {
     throw new Error(`Project needs review before adding: ${scan.warnings.join(' ')}`);
   }
 
-  const registry = readRegistry();
   const project = normalizeProject({
     id: options.id ?? scan.id,
     name: options.name ?? scan.name,
     type: scan.type,
+    recipe: scan.recipe,
     path: scan.path,
+    composeFile: scan.composeFile ?? 'compose.yaml',
     composeProject: options.composeProject ?? scan.id,
     appService: scan.appService ?? 'laravel.test',
     activeMode: options.mode ?? 'traefik',
+    modeStrategy: options.modeStrategy ?? (scan.recipe === 'generic-compose' ? 'compose-file-chain' : 'legacy-override'),
     webPort: 80,
     vitePort: 5173,
     urls: {
       traefik: `http://${scan.id}.test`,
       localhost: `http://localhost:${options.appPort ?? 8080}`,
-      mailpit: `http://${scan.id}-mail.test`,
+      ...(scan.recipe === 'laravel-sail' ? { mailpit: `http://${scan.id}-mail.test` } : {}),
     },
     localhostPorts: {
       app: Number(options.appPort ?? 8080),
@@ -484,16 +699,26 @@ export function addProject(inputPath, options = {}) {
     });
   }
 
-  const existing = registry.projects.findIndex((item) => item.id === project.id);
-  if (existing >= 0) {
-    registry.projects[existing] = project;
-  } else {
-    registry.projects.push(project);
-  }
+  return withWorkspaceLock(() => {
+    const registry = readRegistry();
+    const existing = registry.projects.findIndex((item) => item.id === project.id);
+    if (existing >= 0 && !options.replace) {
+      const existingProject = normalizeProject(registry.projects[existing]);
+      if (existingProject.path !== project.path) {
+        throw new Error(`Project id already exists for another path: ${project.id}. Use --replace to overwrite intentionally.`);
+      }
+    }
 
-  writeRegistry(registry);
-  writeProjectManifest(project.path, project);
-  return project;
+    if (existing >= 0) {
+      registry.projects[existing] = project;
+    } else {
+      registry.projects.push(project);
+    }
+
+    writeProjectManifest(project.path, project);
+    writeRegistry(registry);
+    return project;
+  });
 }
 
 export function backupProject(project, label = 'backup') {
@@ -544,17 +769,20 @@ function planPrepareWrites(project) {
 }
 
 export function prepareProject(projectId, options = {}) {
-  const { project } = loadProject(projectId);
   if (isDryRun(options)) {
+    const { project } = loadProject(projectId);
     return createOperationPlan('prepare', {
       writes: planPrepareWrites(project),
     });
   }
 
-  backupProject(project, 'prepare');
-  ensureModeFiles(project);
-  writeProjectManifest(project.path, project);
-  return project;
+  return withWorkspaceLock(() => {
+    const { project } = loadProject(projectId);
+    backupProject(project, 'prepare');
+    ensureModeFiles(project);
+    writeProjectManifest(project.path, project);
+    return project;
+  });
 }
 
 export function switchProject(projectId, mode, options = {}) {
@@ -563,46 +791,60 @@ export function switchProject(projectId, mode, options = {}) {
   }
 
   const host = options.host ? normalizeDevHost(options.host) : null;
-  const { registry, project } = loadProject(projectId);
-  const nextProject = normalizeProject({
-    ...project,
-    activeMode: mode,
-    urls: {
-      ...project.urls,
-      traefik: host ? `http://${host}` : project.urls.traefik,
-    },
-  });
-
   if (isDryRun(options)) {
+    const { project } = loadProject(projectId);
+    const nextProject = normalizeProject({
+      ...project,
+      activeMode: mode,
+      urls: {
+        ...project.urls,
+        traefik: host ? `http://${host}` : project.urls.traefik,
+      },
+    });
+    const modeInputs = validateModeInputs(nextProject, mode);
+
     return createOperationPlan('switch', {
       writes: [
         ...planPrepareWrites(nextProject),
-        { action: 'copy', path: path.join(nextProject.path, 'docker-compose.override.yml'), source: modeComposePath(nextProject, mode), exists: fs.existsSync(path.join(nextProject.path, 'docker-compose.override.yml')) },
+        ...planModeApplyWrites(nextProject, mode, modeInputs),
         { action: 'update', path: path.join(nextProject.path, '.env'), exists: fs.existsSync(path.join(nextProject.path, '.env')) },
         { action: 'upsert', path: REGISTRY_PATH, exists: fs.existsSync(REGISTRY_PATH) },
       ],
       commands: [
-        ...(options.stopFirst ? [['docker', 'compose', 'stop']] : []),
-        ...(options.start ? [['docker', 'compose', 'up', '-d']] : []),
+        ...(options.stopFirst ? [composeCommandDisplay(nextProject, ['stop'])] : []),
+        ...(options.start ? [composeCommandDisplay(nextProject, ['up', '-d'])] : []),
       ],
     });
   }
 
-  if (options.stopFirst) {
-    stopProject(project.id);
-  }
+  return withWorkspaceLock(() => {
+    const { registry, project } = loadProject(projectId);
+    const nextProject = normalizeProject({
+      ...project,
+      activeMode: mode,
+      urls: {
+        ...project.urls,
+        traefik: host ? `http://${host}` : project.urls.traefik,
+      },
+    });
+    const modeInputs = validateModeInputs(nextProject, mode);
 
-  backupProject(nextProject, `switch-${mode}`);
-  ensureModeFiles(nextProject);
-  applyModeFiles(nextProject, mode, { ...options, host });
-  updateRegistryProject(registry, nextProject);
-  writeProjectManifest(nextProject.path, nextProject);
+    if (options.stopFirst) {
+      stopProject(project.id);
+    }
 
-  if (options.start) {
-    startProject(nextProject.id);
-  }
+    backupProject(nextProject, `switch-${mode}`);
+    ensureModeFiles(nextProject);
+    applyModeFiles(nextProject, mode, { ...options, host, modeInputs });
+    updateRegistryProject(registry, nextProject);
+    writeProjectManifest(nextProject.path, nextProject);
 
-  return nextProject;
+    if (options.start) {
+      startProject(nextProject.id);
+    }
+
+    return nextProject;
+  });
 }
 
 export function startProject(projectId) {
@@ -667,8 +909,11 @@ export function compactProjectStatus(project) {
     id: compactText(project.id, 80),
     name: compactText(project.name, 120),
     type: compactText(project.type, 80),
+    recipe: compactText(project.recipe, 80),
     path: compactText(project.path, 500),
     activeMode: compactText(project.activeMode, 40),
+    modeStrategy: compactText(project.modeStrategy, 80),
+    composeFile: compactText(project.composeFile, 160),
     composeProject: compactText(project.composeProject, 120),
     appService: compactText(project.appService, 120),
     state,
@@ -811,24 +1056,26 @@ function ensureModeFiles(project) {
   const localhostFile = path.join(modesDir, 'compose.localhost.yaml');
 
   if (!fs.existsSync(traefikFile)) {
-    fs.writeFileSync(traefikFile, generateTraefikCompose(project));
+    writeFileAtomic(traefikFile, generateTraefikCompose(project));
   }
 
   if (!fs.existsSync(localhostFile)) {
-    fs.writeFileSync(localhostFile, generateLocalhostCompose(project));
+    writeFileAtomic(localhostFile, generateLocalhostCompose(project));
   }
 }
 
 function applyModeFiles(project, mode, options = {}) {
-  const modeConfig = project.modes?.[mode] ?? {};
-  const composeSource = modeComposePath(project, mode);
+  const modeInputs = options.modeInputs ?? validateModeInputs(project, mode);
+  const { modeConfig, composeSource } = modeInputs;
   const composeTarget = path.join(project.path, 'docker-compose.override.yml');
 
   if (!fs.existsSync(composeSource)) {
     throw new Error(`Compose mode file does not exist: ${composeSource}`);
   }
 
-  fs.copyFileSync(composeSource, composeTarget);
+  if (project.modeStrategy === 'legacy-override') {
+    writeFileAtomic(composeTarget, fs.readFileSync(composeSource, 'utf8'));
+  }
   applyEnv(project, mode, modeConfig.envTemplate, options);
 }
 
@@ -851,34 +1098,12 @@ function applyEnv(project, mode, envTemplate, options = {}) {
   const localhostUrl = project.urls?.localhost ?? `http://localhost:${project.localhostPorts?.app ?? 8080}`;
   const mailHost = project.urls?.mailpit?.replace(/^https?:\/\//, '') ?? `${project.id}-mail.test`;
   const modeEnv = project.modeEnv?.[mode] ?? {};
-  const generated = mode === 'traefik'
-    ? {
-        APP_URL: `http://${host}`,
-        APP_HOST: host,
-        ASSET_URL: `http://${host}`,
-        VITE_DEV_SERVER_URL: `http://${host}`,
-        VITE_HMR_HOST: host,
-        VITE_HMR_CLIENT_PORT: '80',
-        VITE_HMR_PATH: '/vite-hmr',
-        VITE_ORIGIN_HOST: host,
-        VITE_ORIGIN_PROTOCOL: 'http',
-        MAILPIT_HOST: mailHost,
-      }
-    : {
-        APP_URL: localhostUrl,
-        APP_HOST: 'localhost',
-        APP_PORT: String(project.localhostPorts?.app ?? 8080),
-        VITE_HMR_HOST: 'localhost',
-        VITE_HMR_CLIENT_PORT: String(project.localhostPorts?.vite ?? project.vitePort),
-        VITE_HMR_PATH: '/vite-hmr',
-        VITE_ORIGIN_HOST: `localhost:${project.localhostPorts?.app ?? 8080}`,
-        VITE_ORIGIN_PROTOCOL: 'http',
-      };
+  const generated = generatedEnvForMode(project, mode, { host, localhostUrl, mailHost });
 
   const next = {
     ...base,
     COMPOSE_PROJECT_NAME: project.composeProject,
-    VITE_PORT: String(project.vitePort),
+    ...(project.recipe === 'laravel-sail' ? { VITE_PORT: String(project.vitePort) } : {}),
     ...generated,
     ...modeEnv,
     ...preserved,
@@ -887,10 +1112,91 @@ function applyEnv(project, mode, envTemplate, options = {}) {
   writeEnv(envPath, next);
 }
 
+function generatedEnvForMode(project, mode, context) {
+  return project.recipe === 'laravel-sail'
+    ? generatedLaravelSailEnvForMode(project, mode, context)
+    : generatedGenericEnvForMode(project, mode, context);
+}
+
+function generatedGenericEnvForMode(project, mode, { host, localhostUrl }) {
+  if (mode === 'traefik') {
+    return {
+      APP_URL: `http://${host}`,
+      APP_HOST: host,
+    };
+  }
+
+  return {
+    APP_URL: localhostUrl,
+    APP_HOST: 'localhost',
+    APP_PORT: String(project.localhostPorts?.app ?? 8080),
+  };
+}
+
+function generatedLaravelSailEnvForMode(project, mode, { host, localhostUrl, mailHost }) {
+  if (mode === 'traefik') {
+    return {
+      APP_URL: `http://${host}`,
+      APP_HOST: host,
+      ASSET_URL: `http://${host}`,
+      VITE_DEV_SERVER_URL: `http://${host}`,
+      VITE_HMR_HOST: host,
+      VITE_HMR_CLIENT_PORT: '80',
+      VITE_HMR_PATH: '/vite-hmr',
+      VITE_ORIGIN_HOST: host,
+      VITE_ORIGIN_PROTOCOL: 'http',
+      MAILPIT_HOST: mailHost,
+    };
+  }
+
+  return {
+    APP_URL: localhostUrl,
+    APP_HOST: 'localhost',
+    APP_PORT: String(project.localhostPorts?.app ?? 8080),
+    VITE_HMR_HOST: 'localhost',
+    VITE_HMR_CLIENT_PORT: String(project.localhostPorts?.vite ?? project.vitePort),
+    VITE_HMR_PATH: '/vite-hmr',
+    VITE_ORIGIN_HOST: `localhost:${project.localhostPorts?.app ?? 8080}`,
+    VITE_ORIGIN_PROTOCOL: 'http',
+  };
+}
+
 function modeComposePath(project, mode) {
   const modeConfig = project.modes?.[mode] ?? {};
   const configured = modeConfig.composeFile ?? modeConfig.compose ?? `compose.modes/compose.${mode}.yaml`;
   return resolveProjectFile(project, configured, `modes.${mode}.composeFile`);
+}
+
+function validateModeInputs(project, mode) {
+  const modeConfig = project.modes?.[mode] ?? {};
+  const composeSource = modeComposePath(project, mode);
+  if (modeConfig.envTemplate) {
+    resolveProjectFile(project, modeConfig.envTemplate, `modes.${mode}.envTemplate`);
+  }
+
+  return {
+    mode,
+    modeConfig,
+    composeSource,
+    composeTarget: path.join(project.path, 'docker-compose.override.yml'),
+  };
+}
+
+function planModeApplyWrites(project, mode, modeInputs = validateModeInputs(project, mode)) {
+  if (project.modeStrategy !== 'legacy-override') {
+    return [];
+  }
+
+  return [{
+    action: 'copy',
+    path: modeInputs.composeTarget,
+    source: modeInputs.composeSource,
+    exists: fs.existsSync(modeInputs.composeTarget),
+  }];
+}
+
+function baseComposePath(project) {
+  return resolveProjectFile(project, project.composeFile ?? 'compose.yaml', 'composeFile');
 }
 
 function resolveProjectFile(project, relativePath, label) {
@@ -905,7 +1211,28 @@ function resolveProjectFile(project, relativePath, label) {
 }
 
 function runCompose(project, args, options = {}) {
-  return runCommand('docker', ['compose', ...args], project.path, options);
+  return runCommand('docker', composeCommandArgs(project, args), project.path, options);
+}
+
+function composeCommandArgs(project, args) {
+  if (project.modeStrategy !== 'compose-file-chain') {
+    return ['compose', ...args];
+  }
+
+  return [
+    'compose',
+    '-p',
+    project.composeProject,
+    '-f',
+    baseComposePath(project),
+    '-f',
+    modeComposePath(project, project.activeMode ?? 'traefik'),
+    ...args,
+  ];
+}
+
+function composeCommandDisplay(project, args) {
+  return ['docker', ...composeCommandArgs(project, args)];
 }
 
 function runCommand(command, args, cwd, options = {}) {
@@ -944,6 +1271,39 @@ function composeConfigServices(projectPath, composeFile) {
   }
 
   return result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
+function inferScanConfidence({ composeFile, appService, hasEnv, hasSail }) {
+  let score = 0;
+  if (composeFile) {
+    score += 0.4;
+  }
+  if (appService) {
+    score += 0.3;
+  }
+  if (hasEnv) {
+    score += 0.15;
+  }
+  if (hasSail) {
+    score += 0.15;
+  }
+  return Number(Math.min(1, score).toFixed(2));
+}
+
+function scanCapabilities({ recipe, composeFile, hasEnv, appService }) {
+  if (!composeFile || !appService) {
+    return [];
+  }
+
+  return [
+    'status',
+    'start',
+    'stop',
+    'logs',
+    'traefik',
+    ...(hasEnv ? ['env'] : []),
+    ...(recipe === 'laravel-sail' ? ['vite', 'mailpit'] : []),
+  ];
 }
 
 function parseComposeJsonLines(raw) {
@@ -1005,9 +1365,12 @@ function projectApiDetails(project) {
     id: project.id,
     name: project.name,
     type: project.type,
+    recipe: project.recipe,
     path: project.path,
+    composeFile: project.composeFile,
     composeProject: project.composeProject,
     appService: project.appService,
+    modeStrategy: project.modeStrategy,
     webPort: project.webPort,
     vitePort: project.vitePort,
     activeMode: project.activeMode,
@@ -1026,15 +1389,28 @@ function detectModeStatus(project) {
   const activeMode = project.activeMode ?? 'traefik';
   const overridePath = path.join(project.path, 'docker-compose.override.yml');
   const configuredPath = modeComposePath(project, activeMode);
+  const basePath = baseComposePath(project);
 
   const result = {
     activeMode,
+    modeStrategy: project.modeStrategy,
     overridePath,
+    basePath,
     expectedPath: configuredPath,
     matches: false,
     detectedMode: null,
     reason: null,
   };
+
+  if (project.modeStrategy === 'compose-file-chain') {
+    if (!fs.existsSync(basePath)) {
+      return { ...result, reason: `Base compose file is missing: ${path.relative(project.path, basePath)}` };
+    }
+    if (!fs.existsSync(configuredPath)) {
+      return { ...result, reason: `Mode file is missing: ${path.relative(project.path, configuredPath)}` };
+    }
+    return { ...result, matches: true, detectedMode: activeMode };
+  }
 
   if (!fs.existsSync(overridePath)) {
     return { ...result, reason: 'docker-compose.override.yml is missing' };
@@ -1456,10 +1832,52 @@ function writeEnv(envPath, next) {
     }
   }
 
-  fs.writeFileSync(envPath, `${output.join('\n').replace(/\n+$/u, '')}\n`);
+  writeFileAtomic(envPath, `${output.join('\n').replace(/\n+$/u, '')}\n`);
 }
 
 function generateTraefikCompose(project) {
+  return project.recipe === 'laravel-sail'
+    ? generateLaravelSailTraefikCompose(project)
+    : generateGenericTraefikCompose(project);
+}
+
+function generateLocalhostCompose(project) {
+  return project.recipe === 'laravel-sail'
+    ? generateLaravelSailLocalhostCompose(project)
+    : generateGenericLocalhostCompose(project);
+}
+
+function generateGenericTraefikCompose(project) {
+  const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
+  const router = project.id;
+
+  return `services:
+  ${project.appService}:
+    expose:
+      - "${project.webPort}"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=web"
+      - "traefik.http.routers.${router}.rule=Host(\`${host}\`)"
+      - "traefik.http.routers.${router}.entrypoints=web"
+      - "traefik.http.routers.${router}.service=${router}"
+      - "traefik.http.services.${router}.loadbalancer.server.port=${project.webPort}"
+    networks:
+      - web
+
+networks:
+  web:
+    external: true
+`;
+}
+
+function generateGenericLocalhostCompose(project) {
+  return `services:
+  ${project.appService}: {}
+`;
+}
+
+function generateLaravelSailTraefikCompose(project) {
   const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
   const mailHost = project.urls?.mailpit?.replace(/^https?:\/\//, '') ?? `${project.id}-mail.test`;
   const router = project.id;
@@ -1510,7 +1928,7 @@ networks:
 `;
 }
 
-function generateLocalhostCompose(project) {
+function generateLaravelSailLocalhostCompose(project) {
   const appPort = project.localhostPorts?.app ?? 8080;
   const viteHostPort = project.localhostPorts?.vite ?? project.vitePort ?? 5173;
   const mailSmtp = project.localhostPorts?.mailSmtp ?? 1025;

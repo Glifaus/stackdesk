@@ -4,6 +4,7 @@ import {
   doctorWorkspace,
   infraUp,
   initWorkspace,
+  listRecipes,
   listProjectsWithStatus,
   logsProject,
   prepareProject,
@@ -127,6 +128,9 @@ async function main() {
     case 'registry':
       print(readRegistry());
       break;
+    case 'recipes':
+      print(listRecipes());
+      break;
     case 'help':
     case undefined:
       print(`Usage:
@@ -138,6 +142,7 @@ async function main() {
   ./devctl switch <id> --mode traefik|localhost [--host host.test] [--start] [--dry-run]
   ./devctl start|stop|restart|status|logs|verify <id>
   ./devctl infra-up [--dry-run]
+  ./devctl recipes
 
 Global:
   --json       Print command result objects for process-backed commands.
