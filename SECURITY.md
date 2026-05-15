@@ -4,7 +4,7 @@ StackDesk is a local development tool that can interact with Docker and project 
 
 ## Supported Versions
 
-There is no stable public release yet. Security fixes should target the active development branch until the first tagged release exists.
+There is no stable public release yet. Private release-candidate tags may exist, but security fixes should target the active development branch until StackDesk has its first public stable release.
 
 ## Reporting A Vulnerability
 

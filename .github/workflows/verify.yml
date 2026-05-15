@@ -8,6 +8,7 @@ on:
       - milestone-*
       - productization-plan
       - oss-harness-roadmap
+      - release/**
 
 permissions:
   contents: read

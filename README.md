@@ -29,7 +29,7 @@ This repository is an early open-source foundation, not a stable release yet. Th
 
 - Node.js `>=22.13`
 - Corepack and pnpm `11.0.8`
-- Docker with the Compose plugin
+- Docker with the Compose plugin, including Compose merge reset support. `./devctl doctor` verifies this capability locally.
 - `make`
 - `curl`
 - Port `80` available for Traefik `.test` URLs
@@ -193,6 +193,8 @@ The same harness runs in GitHub Actions for pushes and pull requests.
 - [Brand System](docs/brand.md)
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
+- [Private Release v0.1.2](docs/private-release-v0.1.2.md)
+- [Release Notes v0.1.2 Private](docs/releases/v0.1.2-private.md)
 - [Private Release v0.1.1](docs/private-release-v0.1.1.md)
 - [Release Notes v0.1.1 Private](docs/releases/v0.1.1-private.md)
 - [Private Release v0.1.0](docs/private-release-v0.1.0.md)

@@ -7,7 +7,7 @@ StackDesk is currently installed from a cloned repository. This keeps the privat
 - Node.js `>=22.13`
 - Corepack
 - pnpm `11.0.8` through Corepack
-- Docker with the Compose plugin
+- Docker with the Compose plugin, including Compose merge reset support. `./devctl doctor` verifies this capability locally.
 - `make`
 - `curl`
 - Port `80` available if you want `.test` URLs through Traefik
@@ -110,7 +110,7 @@ For private release tags:
 
 ```sh
 git fetch --tags
-git checkout v0.1.1-private
+git checkout v0.1.2-private
 corepack enable
 corepack prepare pnpm@11.0.8 --activate
 pnpm install --frozen-lockfile

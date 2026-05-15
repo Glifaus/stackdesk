@@ -107,6 +107,9 @@ release-check:
 	pnpm run verify
 	./devctl doctor
 	./devctl preview examples/fixtures/node-api
+	./devctl preview examples/fixtures/python-api
+	./devctl preview examples/fixtures/go-api
+	$(MAKE) demo-preview
 
 install-local:
 	sh scripts/install-local.sh

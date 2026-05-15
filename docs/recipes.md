@@ -27,6 +27,7 @@ It generates:
 
 - conservative Traefik labels for the app service
 - external `web` network attachment
+- a Traefik mode that resets inherited app `ports` so direct localhost exposure remains mode-specific
 - a localhost mode that avoids forcing framework-specific ports
 
 It does not assume Laravel, Sail, Vite, Redis, databases or Mailpit.
@@ -177,7 +178,7 @@ The dashboard should treat low confidence or `needsReview` as a review step, not
 
 Good recipes are conservative:
 
-- do not remove ports unless the stack-specific behavior is known
+- only reset direct app host ports when the selected mode should route through Traefik
 - do not run migrations, seeders or install scripts automatically
 - do not write secrets
 - do not assume framework services exist

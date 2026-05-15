@@ -63,7 +63,7 @@ Do not include machine-specific absolute paths in the manifest. The central regi
 
 ## Modes
 
-`traefik` mode adds labels and connects the app service to the external `web` Docker network.
+`traefik` mode adds labels, connects the app service to the external `web` Docker network, and resets inherited app `ports` so the project is reached through Traefik rather than direct host publishing.
 
 `localhost` mode keeps a direct local workflow available. For generic Compose projects it is conservative and may be a no-op because the base project may already publish ports.
 

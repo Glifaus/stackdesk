@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
@@ -515,6 +516,64 @@ function addCommandCheck(checks, id, successMessage, command, args, hint = null)
   });
 }
 
+function checkDockerComposeResetSupport() {
+  let tempDir = null;
+  const command = 'docker compose -f compose.yaml -f compose.reset.yaml config';
+
+  try {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stackdesk-compose-reset-'));
+    const basePath = path.join(tempDir, 'compose.yaml');
+    const resetPath = path.join(tempDir, 'compose.reset.yaml');
+
+    fs.writeFileSync(basePath, `services:
+  app:
+    image: nginx:alpine
+    ports:
+      - "18080:80"
+`);
+    fs.writeFileSync(resetPath, `services:
+  app:
+    ports: !reset []
+    expose:
+      - "80"
+`);
+
+    const result = runCommand('docker', ['compose', '-f', basePath, '-f', resetPath, 'config'], tempDir, {
+      allowFailure: true,
+    });
+    if (result.status !== 0) {
+      return {
+        ok: false,
+        command,
+        output: compactText(result.stdout, MAX_OUTPUT_LENGTH),
+        error: compactText(result.stderr, MAX_OUTPUT_LENGTH),
+      };
+    }
+
+    const config = YAML.parse(result.stdout);
+    const ports = config?.services?.app?.ports ?? [];
+    const ok = Array.isArray(ports) && ports.length === 0;
+
+    return {
+      ok,
+      command,
+      output: compactText(result.stdout, MAX_OUTPUT_LENGTH),
+      error: ok ? null : 'Merged config still contains published ports.',
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      command,
+      output: null,
+      error: compactText(error.message, MAX_OUTPUT_LENGTH),
+    };
+  } finally {
+    if (tempDir) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+}
+
 function readYamlFile(filePath, fallback) {
   if (!fs.existsSync(filePath)) {
     return fallback;
@@ -887,6 +946,12 @@ export function doctorWorkspace() {
 
   addCommandCheck(checks, 'docker-cli', 'Docker CLI is available', 'docker', ['--version'], 'Install Docker Desktop or Docker Engine and make sure docker is on PATH.');
   addCommandCheck(checks, 'docker-compose', 'Docker Compose plugin is available', 'docker', ['compose', 'version'], 'Install a Docker version with the compose plugin.');
+  const composeReset = checkDockerComposeResetSupport();
+  add('docker-compose-reset', composeReset.ok, composeReset.ok ? 'Docker Compose supports merge reset tags' : 'Docker Compose merge reset support failed', {
+    command: composeReset.command,
+    output: composeReset.output,
+    error: composeReset.error,
+  }, 'error', 'Upgrade Docker Compose or Docker Desktop until ./devctl doctor passes this check.');
   addCommandCheck(checks, 'curl', 'curl is available', 'curl', ['--version'], 'Install curl or make sure it is on PATH.');
 
   add('traefik-compose', fs.existsSync(TRAEFIK_COMPOSE_FILE), `Traefik compose file: ${TRAEFIK_COMPOSE_FILE}`, {
@@ -2947,6 +3012,7 @@ function generateGenericTraefikCompose(project) {
 
   return `services:
   ${project.appService}:
+    ports: !reset []
     expose:
       - "${project.webPort}"
     labels:
@@ -2978,6 +3044,7 @@ function generateNodeViteTraefikCompose(project) {
 
   return `services:
   ${project.appService}:
+    ports: !reset []
     expose:
       - "${vitePort}"
     labels:
@@ -3022,6 +3089,7 @@ function generateHttpApiTraefikCompose(project) {
 
   return `services:
   ${project.appService}:
+    ports: !reset []
     expose:
       - "${webPort}"
     labels:
@@ -3059,6 +3127,7 @@ function generateLaravelSailTraefikCompose(project) {
 
   return `services:
   ${project.appService}:
+    ports: !reset []
     expose:
       - "${project.webPort}"
       - "${vitePort}"
@@ -3083,6 +3152,7 @@ function generateLaravelSailTraefikCompose(project) {
       - web
 
   mailpit:
+    ports: !reset []
     expose:
       - "8025"
     labels:

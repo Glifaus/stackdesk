@@ -89,6 +89,26 @@ function runDevctlResult(args, options = {}) {
   });
 }
 
+function composeConfig(projectPath, composeProject, files) {
+  const args = [
+    'compose',
+    '-p',
+    composeProject,
+    ...files.flatMap((file) => ['-f', file]),
+    'config',
+  ];
+  const output = execFileSync('docker', args, {
+    cwd: projectPath,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      FORCE_COLOR: '0',
+    },
+  });
+
+  return YAML.parse(output);
+}
+
 async function importCoreForWorkspace(workspace, stateDir = path.join(workspace, '.state')) {
   const previousRoot = process.env.DEV_WORKSPACE_ROOT;
   const previousState = process.env.DEV_WORKSPACE_STATE_DIR;
@@ -356,8 +376,34 @@ test('generic compose prepare uses conservative modes without Sail or Mailpit as
   const localhostMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.localhost.yaml'), 'utf8');
 
   assert.match(traefikMode, /traefik\.enable=true/);
+  assert.match(traefikMode, /ports: !reset \[\]/);
   assert.doesNotMatch(traefikMode, /mailpit|sail/);
   assert.doesNotMatch(localhostMode, /mailpit|sail/);
+});
+
+test('traefik compose merge resets inherited app ports semantically', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+
+  const traefikConfig = composeConfig(projectPath, 'semantic-reset-generic', [
+    'compose.yaml',
+    'compose.modes/compose.traefik.yaml',
+  ]);
+  const localhostConfig = composeConfig(projectPath, 'semantic-localhost-generic', [
+    'compose.yaml',
+    'compose.modes/compose.localhost.yaml',
+  ]);
+  const traefikPorts = traefikConfig.services.web.ports ?? [];
+  const localhostPorts = localhostConfig.services.web.ports ?? [];
+
+  assert.deepEqual(traefikPorts, []);
+  assert.ok(traefikConfig.services.web.expose.includes('80'));
+  assert.equal(localhostPorts[0].published, '8080');
+  assert.equal(localhostPorts[0].target, 80);
 });
 
 test('compose-file-chain mode does not write docker-compose.override.yml', () => {
@@ -415,6 +461,7 @@ test('node vite prepare generates HMR-friendly modes and env without Laravel ass
   assert.equal(manifest.recipe, 'node-vite');
   assert.match(traefikMode, /vite-hmr/);
   assert.match(traefikMode, /loadbalancer\.server\.port=5173/);
+  assert.match(traefikMode, /ports: !reset \[\]/);
   assert.match(localhostMode, /APP_PORT:-5173/);
   assert.match(env, /VITE_HMR_HOST=node-vite\.test/);
   assert.match(env, /VITE_HMR_CLIENT_PORT=80/);
@@ -442,6 +489,7 @@ test('node api prepare generates API modes and env without frontend assumptions'
   assert.equal(project.localhostPorts.app, 3000);
   assert.equal(manifest.recipe, 'node-api');
   assert.match(traefikMode, /loadbalancer\.server\.port=3000/);
+  assert.match(traefikMode, /ports: !reset \[\]/);
   assert.match(localhostMode, /APP_PORT:-3000/);
   assert.match(env, /APP_URL=http:\/\/node-api\.test/);
   assert.match(env, /PORT=3000/);
@@ -466,6 +514,7 @@ test('python api prepare generates API modes and env without Node assumptions', 
   assert.equal(project.webPort, 8000);
   assert.equal(project.localhostPorts.app, 8008);
   assert.match(traefikMode, /loadbalancer\.server\.port=8000/);
+  assert.match(traefikMode, /ports: !reset \[\]/);
   assert.match(localhostMode, /APP_PORT:-8008/);
   assert.match(env, /APP_URL=http:\/\/python-api\.test/);
   assert.match(env, /PORT=8000/);
@@ -489,6 +538,7 @@ test('go api prepare generates API modes and env without Python assumptions', ()
   assert.equal(project.webPort, 8080);
   assert.equal(project.localhostPorts.app, 8098);
   assert.match(traefikMode, /loadbalancer\.server\.port=8080/);
+  assert.match(traefikMode, /ports: !reset \[\]/);
   assert.match(localhostMode, /APP_PORT:-8098/);
   assert.match(env, /APP_URL=http:\/\/go-api\.test/);
   assert.match(env, /PORT=8080/);
@@ -678,6 +728,7 @@ test('doctor reports stable check shape', () => {
   assert.equal(Array.isArray(report.checks), true);
   assert.ok(report.checks.some((check) => check.id === 'workspace-root'));
   assert.ok(report.checks.some((check) => check.id === 'registry'));
+  assert.ok(report.checks.some((check) => check.id === 'docker-compose-reset'));
 });
 
 test('command runner adapter can simulate Docker compose service discovery', () => {
