@@ -1,0 +1,77 @@
+# Private Release v0.1.0
+
+This document tracks the first private release candidate for StackDesk. It is not a public OSS release checklist yet; it is the gate before wider testing.
+
+## Release Goal
+
+`v0.1.0-private` should prove that StackDesk can:
+
+- initialize a workspace
+- scan and preview common project types
+- prepare Traefik and localhost modes
+- onboard a project through CLI and portal
+- roll back file writes on partial failure
+- show useful project state in the dashboard
+- pass the local and GitHub harness
+
+## Current Scope
+
+Included:
+
+- CLI: `init`, `doctor`, `scan`, `preview`, `onboard`, `add`, `prepare`, `switch`, `start`, `stop`, `restart`, `status`, `logs`, `verify`, `recipes`
+- Portal: overview, project cards, status, logs, verify, scan, preview, onboard, mode switch
+- Recipes: `generic-compose`, `laravel-sail`, `node-vite`, `node-api`
+- Safety: workspace path boundaries, symlink protection, local write token, sanitized diffs, backups, rollback on file-write failure
+- Harness: syntax checks, Compose config checks, CLI smoke tests, portal API tests, GitHub Actions
+
+Excluded:
+
+- public package publishing
+- published Docker images
+- OS-specific installer
+- DNS helper installation
+- plugin/recipe registry
+- production security model for exposed network use
+
+## Quality Gate
+
+Run locally:
+
+```sh
+npm run verify
+./devctl doctor
+./devctl preview examples/fixtures/node-api
+```
+
+Check GitHub:
+
+```sh
+gh run list --repo Glifaus/stackdesk --limit 5
+gh issue list --repo Glifaus/stackdesk --state open
+```
+
+Required evidence:
+
+- local `npm run verify` passes
+- latest GitHub Actions `Verify` passes
+- README screenshots exist and do not expose secrets
+- open issues are understood and not release-blocking
+- `SECURITY.md` reflects the current portal write-token model
+
+## Known Non-Blocking Items
+
+- Branch protection is tracked in GitHub issue `#1` and is blocked by private repository plan limits.
+- README screenshots currently use fixture/demo workspaces.
+- Installation is still repo-clone based, not package based.
+- Portal write UX still uses a local token prompt.
+
+## Tagging
+
+When the gate passes:
+
+```sh
+git tag -a v0.1.0-private -m "StackDesk v0.1.0 private release candidate"
+git push origin v0.1.0-private
+```
+
+Do not create a public `v0.1.0` tag until install and package docs are complete.

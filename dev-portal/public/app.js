@@ -626,6 +626,10 @@ detailBody.addEventListener('click', async (event) => {
 scanForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const projectPath = $('#scan-path').value.trim();
+  await runScan(projectPath);
+});
+
+async function runScan(projectPath) {
   scanActions.innerHTML = '';
   scanResult.classList.add('is-hidden');
 
@@ -641,7 +645,7 @@ scanForm.addEventListener('submit', async (event) => {
     scanResult.classList.remove('is-hidden');
     scanResult.textContent = error.message;
   }
-});
+}
 
 scanActions.addEventListener('click', async (event) => {
   const detailButton = event.target.closest('button[data-action]');
@@ -731,5 +735,14 @@ function startAutoRefresh() {
   }, 10000);
 }
 
-refresh();
-startAutoRefresh();
+async function boot() {
+  await refresh();
+  const initialScanPath = new URLSearchParams(window.location.search).get('scan');
+  if (initialScanPath) {
+    $('#scan-path').value = initialScanPath;
+    await runScan(initialScanPath);
+  }
+  startAutoRefresh();
+}
+
+boot();

@@ -1,49 +1,55 @@
 # Publish To GitHub
 
-The local repository is ready. GitHub publishing is blocked until authentication is refreshed.
+The repository already exists on GitHub as a private repository:
+
+- `https://github.com/Glifaus/stackdesk`
 
 Current local state:
 
 - repository path: `/Users/glifaus/Code/stackdesk`
 - base branch: `main`
-- planning branch: `productization-plan`
+- default working branch: `main`
+- remote: `origin`
+- visibility: private
 
-## Authenticate
+## Current GitHub Setup
 
-```sh
-gh auth login -h github.com
-```
+- GitHub Actions runs `npm run verify` for pushes and pull requests.
+- Labels, milestones and issue templates are configured.
+- Branch protection is tracked in issue `#1`.
+- Full branch protection is currently blocked by GitHub private-repo plan limits unless the repo is made public or upgraded.
 
-## Create Repository
+## Useful Commands
 
-Private first:
-
-```sh
-git switch main
-gh repo create stackdesk --private --source=. --remote=origin --push
-git push -u origin productization-plan
-git switch productization-plan
-```
-
-Public/open-source:
+Check remote state:
 
 ```sh
-git switch main
-gh repo create stackdesk --public --source=. --remote=origin --push
-git push -u origin productization-plan
-git switch productization-plan
+git status --short --branch
+gh run list --repo Glifaus/stackdesk --limit 5
+gh issue list --repo Glifaus/stackdesk --state open
 ```
 
-## Create GitHub Project Board
+Push current work:
 
-After the repository exists:
+```sh
+git push origin main
+```
 
-1. Create a GitHub Project named `StackDesk`.
-2. Add board columns from `docs/github-project-plan.md`.
-3. Create labels from `docs/github-project-plan.md`.
-4. Create milestones `M0` to `M5`.
-5. Convert the issue list into GitHub issues.
+Create a private release tag when the quality bar is green:
 
-Recommended first milestone to execute:
+```sh
+git tag -a v0.1.0-private -m "StackDesk v0.1.0 private release candidate"
+git push origin v0.1.0-private
+```
 
-- `M1: Generic Workspace`
+## Public/Open-Source Later
+
+Before changing visibility:
+
+- run the private release checklist
+- remove local/private screenshots if any contain machine-specific details
+- confirm branch protection or equivalent CI gating
+- review `SECURITY.md`
+- decide whether the first public tag should be `v0.1.0` or a later release
+
+The private repo should remain the proving ground until installation and release docs are repeatable on a clean machine.

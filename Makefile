@@ -14,7 +14,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status verify-urls
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status verify verify-urls release-check
 
 help:
 	@echo "StackDesk"
@@ -23,6 +23,8 @@ help:
 	@echo "make down          Stop the containerized portal and Traefik"
 	@echo "make restart       Restart Traefik and the containerized portal"
 	@echo "make status        Show infra, portal, and registered project status"
+	@echo "make verify        Run the local harness"
+	@echo "make release-check Run the private release quality gate"
 	@echo "make infra-up      Start Traefik"
 	@echo "make infra-down    Stop Traefik"
 	@echo "make portal        Start the portal locally in the foreground"
@@ -71,5 +73,13 @@ status: infra-status portal-status projects-status
 projects-status:
 	./devctl status
 
+verify:
+	npm run verify
+
 verify-urls:
 	./devctl verify
+
+release-check:
+	npm run verify
+	./devctl doctor
+	./devctl preview examples/fixtures/node-api

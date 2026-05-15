@@ -54,10 +54,15 @@ rg -n "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_A
 Visual checks:
 
 - desktop dashboard screenshot
-- mobile dashboard screenshot
 - add-project wizard screenshot
 - project detail screenshot
 - logs view screenshot
+- mobile dashboard screenshot
+
+Current README evidence:
+
+- `docs/assets/screenshots/dashboard.png`
+- `docs/assets/screenshots/onboarding-preview.png`
 
 ## Fixture Matrix
 

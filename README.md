@@ -2,7 +2,24 @@
 
 Run, route and manage local development stacks from one dashboard.
 
-It scans existing projects, registers them with a small manifest, prepares Traefik `.test` URLs, shows project state, and keeps common local actions behind a safer CLI and dashboard.
+StackDesk scans existing projects, registers them with a small manifest, prepares Traefik `.test` URLs, shows project state, and keeps common local actions behind a safer CLI and dashboard.
+
+It is built for developers who keep several local projects alive at once and want clean URLs, consistent project state, safer start/stop actions, and less "which command starts this one again?" energy.
+
+## Product Preview
+
+![StackDesk dashboard](docs/assets/screenshots/dashboard.png)
+
+![StackDesk onboarding preview](docs/assets/screenshots/onboarding-preview.png)
+
+## Why StackDesk
+
+- One dashboard for many local Compose-backed projects.
+- Traefik `.test` URLs without hand-editing every project.
+- Project onboarding previews before StackDesk writes files.
+- Rollback for already-applied file writes if onboarding fails halfway.
+- Recipes for common stack shapes instead of Laravel-only assumptions.
+- CLI and portal share the same safety model.
 
 ## Status
 
@@ -37,6 +54,7 @@ Useful read-only checks:
 ```sh
 ./devctl status
 ./devctl scan examples/fixtures/generic-compose
+./devctl preview examples/fixtures/node-api
 ./devctl recipes
 ```
 
@@ -149,6 +167,7 @@ The same harness runs in GitHub Actions for pushes and pull requests.
 - [Brand System](docs/brand.md)
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
+- [Private Release v0.1.0](docs/private-release-v0.1.0.md)
 - [GitHub Project Plan](docs/github-project-plan.md)
 - [Publish To GitHub](docs/publish-to-github.md)
 - [Project Manifest Example](examples/dev.project.yaml)
