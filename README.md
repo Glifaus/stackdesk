@@ -180,6 +180,8 @@ The same harness runs in GitHub Actions for pushes and pull requests.
 - [Brand System](docs/brand.md)
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
+- [Private Release v0.1.1](docs/private-release-v0.1.1.md)
+- [Release Notes v0.1.1 Private](docs/releases/v0.1.1-private.md)
 - [Private Release v0.1.0](docs/private-release-v0.1.0.md)
 - [Release Notes v0.1.0 Private](docs/releases/v0.1.0-private.md)
 - [GitHub Project Plan](docs/github-project-plan.md)

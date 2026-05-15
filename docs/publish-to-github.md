@@ -38,8 +38,8 @@ git push origin main
 Create a private release tag when the quality bar is green:
 
 ```sh
-git tag -a v0.1.0-private -m "StackDesk v0.1.0 private release candidate"
-git push origin v0.1.0-private
+git tag -a v0.1.1-private -m "StackDesk v0.1.1 private release candidate"
+git push origin v0.1.1-private
 ```
 
 ## Public/Open-Source Later

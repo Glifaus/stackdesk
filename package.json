@@ -1,6 +1,6 @@
 {
   "name": "stackdesk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Run, route and manage local development stacks from one dashboard.",
   "type": "module",

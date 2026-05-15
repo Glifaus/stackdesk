@@ -98,7 +98,7 @@ For private release tags:
 
 ```sh
 git fetch --tags
-git checkout v0.1.0-private
+git checkout v0.1.1-private
 corepack enable
 corepack prepare pnpm@11.0.8 --activate
 pnpm install --frozen-lockfile
