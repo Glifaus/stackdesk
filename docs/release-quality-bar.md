@@ -46,7 +46,7 @@ Safety checks:
 
 ```sh
 rg -n "down -v|migrate:fresh|db:wipe|DROP DATABASE" .
-rg -n "sk-|xox|ghp_|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --glob '!docs/release-quality-bar.md' .
+rg -n "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --glob '!docs/release-quality-bar.md' .
 ```
 
 Visual checks:

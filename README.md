@@ -72,6 +72,15 @@ Start with a dry run:
 
 See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) for the project contract.
 
+## Supported Project Types
+
+| Recipe | Status | Notes |
+| --- | --- | --- |
+| `generic-compose` | Working | Conservative Docker Compose routing without framework assumptions. |
+| `laravel-sail` | Working | Sail-compatible mode generation with Vite and Mailpit conventions. |
+| `node-vite` | Working | Compose-backed Vite dev server with HMR-friendly Traefik routing. |
+| `node-api` | Planned | Tracked in GitHub issue #4. |
+
 ## What Gets Written
 
 - Workspace registry: `.dev-workspace/projects.yaml`

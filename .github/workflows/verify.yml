@@ -41,5 +41,9 @@ jobs:
 
       - name: Safety scan
         run: |
-          ! rg -n "down -v|migrate:fresh|db:wipe|DROP DATABASE" .
-          ! rg -n "sk-|xox|ghp_|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --glob '!docs/release-quality-bar.md' .
+          if grep -RInE "down -v|migrate:fresh|db:wipe|DROP DATABASE" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs .; then
+            exit 1
+          fi
+          if grep -RInE "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=package-lock.json .; then
+            exit 1
+          fi

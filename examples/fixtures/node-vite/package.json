@@ -1,0 +1,10 @@
+{
+  "name": "node-vite-fixture",
+  "private": true,
+  "scripts": {
+    "dev": "vite --host 0.0.0.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

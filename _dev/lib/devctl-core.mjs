@@ -55,6 +55,13 @@ const RECIPE_DEFINITIONS = [
     description: 'Keeps Sail-style app, Vite and Mailpit conventions available without forcing them on generic projects.',
     capabilities: ['scan', 'prepare', 'traefik', 'localhost', 'vite', 'mailpit'],
   },
+  {
+    id: 'node-vite',
+    name: 'Node/Vite',
+    type: 'node-vite',
+    description: 'Routes a Compose-backed Vite development server with HMR-friendly Traefik labels.',
+    capabilities: ['scan', 'prepare', 'traefik', 'localhost', 'vite', 'hmr'],
+  },
 ];
 
 function ensureInsideRoot(candidatePath) {
@@ -624,6 +631,8 @@ export function scanProject(inputPath) {
   const composeFile = ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml']
     .find((file) => files.has(file));
   const hasSail = fs.existsSync(path.join(projectPath, 'vendor', 'bin', 'sail'));
+  const packageJson = readPackageJson(projectPath);
+  const hasVite = Boolean(packageJson && detectVitePackage(packageJson));
   const hasEnv = files.has('.env');
   const hasEnvExample = files.has('.env.example');
   const hasTraefikOverride = fs.existsSync(path.join(projectPath, 'docker-compose.override.yml'))
@@ -632,14 +641,14 @@ export function scanProject(inputPath) {
   const appService = composeServices.includes('laravel.test')
     ? 'laravel.test'
     : composeServices.find((service) => ['app', 'web', 'php', 'nginx'].includes(service)) ?? composeServices[0] ?? null;
-  const recipe = hasSail ? 'laravel-sail' : (composeFile ? 'generic-compose' : 'unknown');
-  const confidence = inferScanConfidence({ composeFile, appService, hasEnv, hasSail });
+  const recipe = inferRecipe({ hasSail, hasVite, composeFile });
+  const confidence = inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite });
 
   return {
     path: projectPath,
     id: detectedId,
     name: titleCase(detectedName),
-    type: hasSail ? 'laravel-sail' : (composeFile ? 'docker-compose' : 'unknown'),
+    type: hasSail ? 'laravel-sail' : (hasVite ? 'node-vite' : (composeFile ? 'docker-compose' : 'unknown')),
     recipe,
     confidence,
     capabilities: scanCapabilities({ recipe, composeFile, hasEnv, appService }),
@@ -648,6 +657,8 @@ export function scanProject(inputPath) {
     appService,
     hasEnv,
     hasEnvExample,
+    hasPackageJson: Boolean(packageJson),
+    hasVite,
     hasTraefikOverride,
     needsReview: !composeFile || !appService || !hasEnv,
     warnings: [
@@ -675,16 +686,16 @@ export function addProject(inputPath, options = {}) {
     composeProject: options.composeProject ?? scan.id,
     appService: scan.appService ?? 'laravel.test',
     activeMode: options.mode ?? 'traefik',
-    modeStrategy: options.modeStrategy ?? (scan.recipe === 'generic-compose' ? 'compose-file-chain' : 'legacy-override'),
-    webPort: 80,
+    modeStrategy: options.modeStrategy ?? (scan.recipe === 'laravel-sail' ? 'legacy-override' : 'compose-file-chain'),
+    webPort: Number(options.webPort ?? (scan.recipe === 'node-vite' ? 5173 : 80)),
     vitePort: 5173,
     urls: {
       traefik: `http://${scan.id}.test`,
-      localhost: `http://localhost:${options.appPort ?? 8080}`,
+      localhost: `http://localhost:${options.appPort ?? (scan.recipe === 'node-vite' ? 5173 : 8080)}`,
       ...(scan.recipe === 'laravel-sail' ? { mailpit: `http://${scan.id}-mail.test` } : {}),
     },
     localhostPorts: {
-      app: Number(options.appPort ?? 8080),
+      app: Number(options.appPort ?? (scan.recipe === 'node-vite' ? 5173 : 8080)),
       vite: Number(options.vitePort ?? 5173),
     },
   });
@@ -1113,9 +1124,13 @@ function applyEnv(project, mode, envTemplate, options = {}) {
 }
 
 function generatedEnvForMode(project, mode, context) {
-  return project.recipe === 'laravel-sail'
-    ? generatedLaravelSailEnvForMode(project, mode, context)
-    : generatedGenericEnvForMode(project, mode, context);
+  if (project.recipe === 'laravel-sail') {
+    return generatedLaravelSailEnvForMode(project, mode, context);
+  }
+  if (project.recipe === 'node-vite') {
+    return generatedNodeViteEnvForMode(project, mode, context);
+  }
+  return generatedGenericEnvForMode(project, mode, context);
 }
 
 function generatedGenericEnvForMode(project, mode, { host, localhostUrl }) {
@@ -1140,6 +1155,7 @@ function generatedLaravelSailEnvForMode(project, mode, { host, localhostUrl, mai
       APP_HOST: host,
       ASSET_URL: `http://${host}`,
       VITE_DEV_SERVER_URL: `http://${host}`,
+      VITE_PORT: String(project.vitePort),
       VITE_HMR_HOST: host,
       VITE_HMR_CLIENT_PORT: '80',
       VITE_HMR_PATH: '/vite-hmr',
@@ -1154,10 +1170,33 @@ function generatedLaravelSailEnvForMode(project, mode, { host, localhostUrl, mai
     APP_HOST: 'localhost',
     APP_PORT: String(project.localhostPorts?.app ?? 8080),
     VITE_HMR_HOST: 'localhost',
+    VITE_PORT: String(project.vitePort),
     VITE_HMR_CLIENT_PORT: String(project.localhostPorts?.vite ?? project.vitePort),
     VITE_HMR_PATH: '/vite-hmr',
     VITE_ORIGIN_HOST: `localhost:${project.localhostPorts?.app ?? 8080}`,
     VITE_ORIGIN_PROTOCOL: 'http',
+  };
+}
+
+function generatedNodeViteEnvForMode(project, mode, { host, localhostUrl }) {
+  if (mode === 'traefik') {
+    return {
+      APP_URL: `http://${host}`,
+      APP_HOST: host,
+      VITE_DEV_SERVER_URL: `http://${host}`,
+      VITE_HMR_HOST: host,
+      VITE_HMR_CLIENT_PORT: '80',
+      VITE_HMR_PATH: '/vite-hmr',
+    };
+  }
+
+  return {
+    APP_URL: localhostUrl,
+    APP_HOST: 'localhost',
+    APP_PORT: String(project.localhostPorts?.app ?? project.webPort),
+    VITE_HMR_HOST: 'localhost',
+    VITE_HMR_CLIENT_PORT: String(project.localhostPorts?.vite ?? project.vitePort),
+    VITE_HMR_PATH: '/vite-hmr',
   };
 }
 
@@ -1273,7 +1312,43 @@ function composeConfigServices(projectPath, composeFile) {
   return result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 }
 
-function inferScanConfidence({ composeFile, appService, hasEnv, hasSail }) {
+function readPackageJson(projectPath) {
+  const packagePath = path.join(projectPath, 'package.json');
+  if (!fs.existsSync(packagePath)) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(fs.readFileSync(packagePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function detectVitePackage(packageJson) {
+  const dependencies = {
+    ...(packageJson.dependencies ?? {}),
+    ...(packageJson.devDependencies ?? {}),
+  };
+  const scripts = packageJson.scripts ?? {};
+  return Boolean(dependencies.vite)
+    || Object.values(scripts).some((script) => /\bvite\b/u.test(String(script)));
+}
+
+function inferRecipe({ hasSail, hasVite, composeFile }) {
+  if (hasSail) {
+    return 'laravel-sail';
+  }
+  if (hasVite && composeFile) {
+    return 'node-vite';
+  }
+  if (composeFile) {
+    return 'generic-compose';
+  }
+  return 'unknown';
+}
+
+function inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite }) {
   let score = 0;
   if (composeFile) {
     score += 0.4;
@@ -1286,6 +1361,9 @@ function inferScanConfidence({ composeFile, appService, hasEnv, hasSail }) {
   }
   if (hasSail) {
     score += 0.15;
+  }
+  if (hasVite) {
+    score += 0.1;
   }
   return Number(Math.min(1, score).toFixed(2));
 }
@@ -1303,6 +1381,7 @@ function scanCapabilities({ recipe, composeFile, hasEnv, appService }) {
     'traefik',
     ...(hasEnv ? ['env'] : []),
     ...(recipe === 'laravel-sail' ? ['vite', 'mailpit'] : []),
+    ...(recipe === 'node-vite' ? ['vite', 'hmr'] : []),
   ];
 }
 
@@ -1836,15 +1915,23 @@ function writeEnv(envPath, next) {
 }
 
 function generateTraefikCompose(project) {
-  return project.recipe === 'laravel-sail'
-    ? generateLaravelSailTraefikCompose(project)
-    : generateGenericTraefikCompose(project);
+  if (project.recipe === 'laravel-sail') {
+    return generateLaravelSailTraefikCompose(project);
+  }
+  if (project.recipe === 'node-vite') {
+    return generateNodeViteTraefikCompose(project);
+  }
+  return generateGenericTraefikCompose(project);
 }
 
 function generateLocalhostCompose(project) {
-  return project.recipe === 'laravel-sail'
-    ? generateLaravelSailLocalhostCompose(project)
-    : generateGenericLocalhostCompose(project);
+  if (project.recipe === 'laravel-sail') {
+    return generateLaravelSailLocalhostCompose(project);
+  }
+  if (project.recipe === 'node-vite') {
+    return generateNodeViteLocalhostCompose(project);
+  }
+  return generateGenericLocalhostCompose(project);
 }
 
 function generateGenericTraefikCompose(project) {
@@ -1874,6 +1961,50 @@ networks:
 function generateGenericLocalhostCompose(project) {
   return `services:
   ${project.appService}: {}
+`;
+}
+
+function generateNodeViteTraefikCompose(project) {
+  const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
+  const router = project.id;
+  const vitePort = project.vitePort ?? project.webPort ?? 5173;
+
+  return `services:
+  ${project.appService}:
+    expose:
+      - "${vitePort}"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=web"
+      - "traefik.http.routers.${router}.rule=Host(\`${host}\`)"
+      - "traefik.http.routers.${router}.entrypoints=web"
+      - "traefik.http.routers.${router}.service=${router}"
+      - "traefik.http.services.${router}.loadbalancer.server.port=${vitePort}"
+      - "traefik.http.routers.${router}-hmr.rule=Host(\`${host}\`) && PathPrefix(\`/vite-hmr\`)"
+      - "traefik.http.routers.${router}-hmr.entrypoints=web"
+      - "traefik.http.routers.${router}-hmr.priority=20"
+      - "traefik.http.routers.${router}-hmr.service=${router}"
+      - "traefik.http.routers.${router}-assets.rule=Host(\`${host}\`) && (PathPrefix(\`/@vite\`) || PathPrefix(\`/@id\`) || PathPrefix(\`/@fs\`) || PathPrefix(\`/@react-refresh\`) || PathPrefix(\`/node_modules\`) || PathPrefix(\`/src\`))"
+      - "traefik.http.routers.${router}-assets.entrypoints=web"
+      - "traefik.http.routers.${router}-assets.priority=10"
+      - "traefik.http.routers.${router}-assets.service=${router}"
+    networks:
+      - web
+
+networks:
+  web:
+    external: true
+`;
+}
+
+function generateNodeViteLocalhostCompose(project) {
+  const appPort = project.localhostPorts?.app ?? project.vitePort ?? 5173;
+  const vitePort = project.vitePort ?? 5173;
+
+  return `services:
+  ${project.appService}:
+    ports:
+      - "\${APP_PORT:-${appPort}}:${vitePort}"
 `;
 }
 

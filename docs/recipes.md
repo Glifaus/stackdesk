@@ -44,6 +44,35 @@ It can keep Sail conventions available:
 
 Existing Sail projects default to `legacy-override` unless explicitly migrated.
 
+### `node-vite`
+
+For Compose-backed Vite development servers.
+
+It detects:
+
+- a Compose file
+- `package.json`
+- a `vite` dependency or script
+- a likely app service
+- `.env`
+
+It generates:
+
+- Traefik labels for the Vite app service
+- HMR-friendly `/vite-hmr` routing
+- Vite asset route priorities for common dev-server paths
+- localhost port mapping for `5173`
+- `compose-file-chain` mode by default
+
+It does not assume Laravel, Sail, Mailpit, databases or a production build step.
+
+Unsupported in the first cut:
+
+- Vite projects with no Docker Compose file
+- monorepos with multiple Vite apps
+- HTTPS-only dev servers
+- custom HMR paths unless the project provides explicit `modeEnv`
+
 ## Scan Confidence
 
 `scan` returns:
@@ -72,7 +101,6 @@ Good recipes are conservative:
 The public extension point should eventually allow recipes outside core:
 
 - Node API
-- Vite frontend
 - Next.js
 - Rails
 - Django

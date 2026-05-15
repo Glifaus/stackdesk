@@ -34,6 +34,13 @@ function copyGenericFixture(workspace) {
   return target;
 }
 
+function copyNodeViteFixture(workspace) {
+  const source = path.join(repoRoot, 'examples', 'fixtures', 'node-vite');
+  const target = path.join(workspace, 'node-vite');
+  fs.cpSync(source, target, { recursive: true });
+  return target;
+}
+
 function createMisconfiguredFixture(workspace) {
   const source = path.join(repoRoot, 'examples', 'fixtures', 'misconfigured');
   const target = path.join(workspace, 'misconfigured');
@@ -83,6 +90,22 @@ test('scan detects a generic compose fixture', () => {
   assert.equal(scan.composeFile, 'compose.yaml');
   assert.equal(scan.appService, 'web');
   assert.equal(scan.hasEnv, true);
+  assert.equal(scan.needsReview, false);
+});
+
+test('scan detects a node vite fixture', () => {
+  const fixture = path.join(repoRoot, 'examples', 'fixtures', 'node-vite');
+  const output = runDevctl(['scan', fixture], { workspaceRoot: repoRoot });
+  const scan = JSON.parse(output);
+
+  assert.equal(scan.type, 'node-vite');
+  assert.equal(scan.recipe, 'node-vite');
+  assert.equal(scan.composeFile, 'compose.yaml');
+  assert.equal(scan.appService, 'app');
+  assert.equal(scan.hasVite, true);
+  assert.ok(scan.confidence >= 0.9);
+  assert.ok(scan.capabilities.includes('vite'));
+  assert.ok(scan.capabilities.includes('hmr'));
   assert.equal(scan.needsReview, false);
 });
 
@@ -252,6 +275,33 @@ test('generic compose switch updates env conservatively and preserves env file p
   assert.equal(mode, 0o600);
 });
 
+test('node vite prepare generates HMR-friendly modes and env without Laravel assumptions', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyNodeViteFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+  runDevctl(['switch', project.id, '--mode', 'traefik'], { workspaceRoot: workspace, stateDir });
+
+  const traefikMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml'), 'utf8');
+  const localhostMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.localhost.yaml'), 'utf8');
+  const env = fs.readFileSync(path.join(projectPath, '.env'), 'utf8');
+  const manifest = YAML.parse(fs.readFileSync(path.join(projectPath, 'dev.project.yaml'), 'utf8'));
+
+  assert.equal(project.recipe, 'node-vite');
+  assert.equal(project.webPort, 5173);
+  assert.equal(project.localhostPorts.app, 5173);
+  assert.equal(manifest.recipe, 'node-vite');
+  assert.match(traefikMode, /vite-hmr/);
+  assert.match(traefikMode, /loadbalancer\.server\.port=5173/);
+  assert.match(localhostMode, /APP_PORT:-5173/);
+  assert.match(env, /VITE_HMR_HOST=node-vite\.test/);
+  assert.match(env, /VITE_HMR_CLIENT_PORT=80/);
+  assert.doesNotMatch(env, /MAILPIT_HOST/);
+  assert.doesNotMatch(traefikMode, /mailpit|sail/);
+});
+
 test('registry rejects unsupported schemaVersion', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -338,6 +388,7 @@ test('recipes command lists supported recipes', () => {
 
   assert.ok(recipes.some((recipe) => recipe.id === 'generic-compose'));
   assert.ok(recipes.some((recipe) => recipe.id === 'laravel-sail'));
+  assert.ok(recipes.some((recipe) => recipe.id === 'node-vite'));
 });
 
 test('doctor reports stable check shape', () => {
