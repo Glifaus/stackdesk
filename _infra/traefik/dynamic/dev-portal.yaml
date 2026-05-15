@@ -1,0 +1,12 @@
+http:
+  routers:
+    dev-portal:
+      rule: "Host(`dev-portal.test`)"
+      entryPoints:
+        - web
+      service: dev-portal
+  services:
+    dev-portal:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:7777"

@@ -1,0 +1,36 @@
+# Dev Workspace Portal
+
+Dev Workspace Portal is an early prototype for managing local Docker Compose projects from one place.
+
+It provides:
+
+- a `devctl` CLI for scanning, registering, starting, stopping, switching and verifying projects
+- a small local dashboard for project state, URLs, logs and demo users
+- a Traefik baseline for comfortable `.test` URLs
+- a manifest-first model through `dev.project.yaml`
+
+This repository was extracted from a working local setup and is intentionally still marked as prototype code. The next branch focuses on turning it into an exportable product.
+
+## Current Prototype
+
+```sh
+make up
+./devctl status
+./devctl scan /path/to/project
+```
+
+By default the workspace root is the repository directory. To manage another folder:
+
+```sh
+DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl status
+```
+
+## Local URLs
+
+- Portal: `http://dev-portal.test`
+- Portal fallback: `http://127.0.0.1:7777`
+- Traefik dashboard: `http://traefik.test/dashboard/`
+
+## Productization
+
+See `docs/product-plan.md` on the productization branch for the full plan.

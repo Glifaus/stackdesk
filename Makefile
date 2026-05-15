@@ -1,0 +1,71 @@
+COMPOSE ?= docker compose
+DEV_WORKSPACE_ROOT ?= $(CURDIR)
+DEV_WORKSPACE_SOURCE ?= $(DEV_WORKSPACE_ROOT)
+DEV_UID ?= $(shell id -u)
+DEV_GID ?= $(shell id -g)
+
+export DEV_WORKSPACE_ROOT
+export DEV_WORKSPACE_SOURCE
+export DEV_UID
+export DEV_GID
+
+TRAEFIK_PROJECT ?= dev-workspace-traefik
+TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
+PORTAL_PROJECT ?= dev-workspace-portal
+PORTAL_COMPOSE := dev-portal/compose.yaml
+
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-up portal-down portal-restart portal-status status projects-status verify-urls
+
+help:
+	@echo "Dev Workspace Portal"
+	@echo ""
+	@echo "make up            Start Traefik and the containerized portal"
+	@echo "make down          Stop the containerized portal and Traefik"
+	@echo "make restart       Restart Traefik and the containerized portal"
+	@echo "make status        Show infra, portal, and registered project status"
+	@echo "make infra-up      Start Traefik"
+	@echo "make infra-down    Stop Traefik"
+	@echo "make portal        Start the portal locally in the foreground"
+	@echo "make portal-up     Start the containerized portal"
+	@echo "make portal-down   Stop the containerized portal"
+	@echo "make verify-urls   Verify registered project URLs"
+
+up: infra-up portal-up
+
+down: portal-down infra-down
+
+restart: down
+	$(MAKE) up
+
+infra-up:
+	./devctl infra-up
+
+infra-down:
+	$(COMPOSE) -p $(TRAEFIK_PROJECT) -f $(TRAEFIK_COMPOSE) down
+
+infra-restart: infra-down infra-up
+
+infra-status:
+	$(COMPOSE) -p $(TRAEFIK_PROJECT) -f $(TRAEFIK_COMPOSE) ps
+
+portal:
+	node dev-portal/server.mjs
+
+portal-up:
+	$(COMPOSE) -p $(PORTAL_PROJECT) -f $(PORTAL_COMPOSE) up -d --build
+
+portal-down:
+	$(COMPOSE) -p $(PORTAL_PROJECT) -f $(PORTAL_COMPOSE) down
+
+portal-restart: portal-down portal-up
+
+portal-status:
+	$(COMPOSE) -p $(PORTAL_PROJECT) -f $(PORTAL_COMPOSE) ps
+
+status: infra-status portal-status projects-status
+
+projects-status:
+	./devctl status
+
+verify-urls:
+	./devctl verify

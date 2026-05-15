@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#166b61">
+    <title>Dev Workspace Portal</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/portal-icon.svg">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-icon" src="/portal-icon.svg" alt="" aria-hidden="true">
+          <div class="brand-block">
+            <span class="eyebrow">Local Workspace</span>
+            <h1>Dev Portal</h1>
+            <p id="status-line">Sincronizando proyectos locales.</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="button secondary" id="infra-start" type="button">Traefik</button>
+          <button class="button secondary" id="pause-refresh" type="button" aria-pressed="false">Pausar</button>
+          <button class="button primary" id="refresh" type="button">Actualizar</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="summary-grid" id="summary" aria-label="Resumen del entorno"></section>
+
+        <section class="control-panel" aria-label="Controles del portal">
+          <div class="scan-panel">
+            <div>
+              <h2>Registrar proyecto</h2>
+              <p>Escanea una carpeta local y prepara su entrada en el portal.</p>
+            </div>
+            <form id="scan-form" class="scan-form">
+              <input id="scan-path" name="path" placeholder="/path/to/project" aria-label="Ruta del proyecto">
+              <button class="button secondary" type="submit">Escanear</button>
+            </form>
+            <div id="scan-actions" class="scan-actions"></div>
+            <pre id="scan-result" class="is-hidden"></pre>
+          </div>
+
+          <div class="system-panel" id="system-panel"></div>
+        </section>
+
+        <section class="projects-section" aria-label="Proyectos">
+          <div class="section-head">
+            <div>
+              <h2>Proyectos</h2>
+              <p id="project-count">Cargando inventario.</p>
+            </div>
+            <div class="refresh-meter" id="refresh-meter">Auto-refresh activo</div>
+          </div>
+          <div id="projects" class="projects" aria-live="polite"></div>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title">
+      <form method="dialog" class="dialog-head">
+        <div>
+          <span id="detail-kicker" class="eyebrow">Detalle</span>
+          <h2 id="detail-title">Proyecto</h2>
+          <p id="detail-subtitle"></p>
+        </div>
+        <button class="icon-button" value="close" aria-label="Cerrar">Cerrar</button>
+      </form>
+      <div id="detail-body" class="detail-body"></div>
+    </dialog>
+
+    <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
