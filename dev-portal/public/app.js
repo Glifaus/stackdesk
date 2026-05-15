@@ -114,6 +114,58 @@ function percent(value) {
   return `${Math.round(Number(value ?? 0) * 100)}%`;
 }
 
+function recipeDefinition(recipeId) {
+  return (state.system?.recipes ?? []).find((recipe) => recipe.id === recipeId) ?? null;
+}
+
+function compactPath(value) {
+  const text = String(value ?? '');
+  const root = state.summary?.root;
+  if (root && text.startsWith(root)) {
+    return `.${text.slice(root.length) || '/'}`;
+  }
+  return text;
+}
+
+function confidenceTone(value) {
+  const score = Number(value ?? 0);
+  if (score >= 0.9) {
+    return 'high';
+  }
+  if (score >= 0.75) {
+    return 'medium';
+  }
+  return 'low';
+}
+
+function riskTone(value) {
+  return {
+    none: 'running',
+    low: 'running',
+    medium: 'partial',
+    high: 'misconfigured',
+  }[value] ?? 'stopped';
+}
+
+function capabilityLabel(value) {
+  return {
+    api: 'API',
+    env: '.env',
+    go: 'Go',
+    hmr: 'HMR',
+    localhost: 'Localhost',
+    logs: 'Logs',
+    mailpit: 'Mailpit',
+    python: 'Python',
+    scan: 'Scan',
+    start: 'Start',
+    status: 'Status',
+    stop: 'Stop',
+    traefik: 'Traefik',
+    vite: 'Vite',
+  }[value] ?? value;
+}
+
 function renderSummary() {
   const summary = state.summary;
   const projects = state.projects;
@@ -511,46 +563,174 @@ function renderScan(result, preview = null) {
   const existing = state.projects.find((project) => project.id === result.id || project.path === result.path);
   scanResult.classList.remove('is-hidden');
   scanResult.textContent = JSON.stringify(preview ?? result, null, 2);
-  const scanSummary = `
-    <div class="scan-summary">
-      <span><strong>${escapeHtml(result.recipe ?? result.type)}</strong> receta</span>
-      <span><strong>${escapeHtml(percent(result.confidence))}</strong> confianza</span>
-      <span><strong>${escapeHtml(result.appService ?? 'sin detectar')}</strong> servicio app</span>
-      <span><strong>${escapeHtml(result.composeFile ?? 'sin compose')}</strong> compose</span>
-    </div>
-  `;
+  scanResult.classList.add('is-hidden');
+  const scanSummary = renderScanOverview(result, preview, existing);
 
   if (result.needsReview) {
-    scanActions.innerHTML = `${scanSummary}<span class="notice">Requiere revision antes de registrar.</span>`;
+    scanActions.innerHTML = `
+      ${scanSummary}
+      ${renderScanWarnings(result)}
+      <div class="scan-action-bar">
+        <button class="button secondary" data-scan-action="toggle-json" type="button">Ver JSON</button>
+      </div>
+    `;
     return;
   }
 
   if (existing) {
     scanActions.innerHTML = `
       ${scanSummary}
-      <span class="notice">Ya registrado como ${escapeHtml(existing.id)}.</span>
-      <button class="button secondary" data-action="detail" data-id="${escapeHtml(existing.id)}" type="button">Ver detalle</button>
+      <div class="notice">Ya registrado como ${escapeHtml(existing.id)}.</div>
+      <div class="scan-action-bar">
+        <button class="button secondary" data-action="detail" data-id="${escapeHtml(existing.id)}" type="button">Ver detalle</button>
+        <button class="button secondary" data-scan-action="toggle-json" type="button">Ver JSON</button>
+      </div>
     `;
     return;
   }
 
-  const warnings = result.warnings?.length
-    ? `<span class="notice">${escapeHtml(result.warnings.join(' · '))}</span>`
-    : '';
   const planPreview = preview ? renderPlanPreview(preview) : '';
 
   scanActions.innerHTML = `
     ${scanSummary}
-    ${warnings}
+    ${renderScanWarnings(result)}
     ${planPreview}
-    <button class="button secondary" data-scan-action="register" type="button">Registrar</button>
-    <button class="button primary" data-scan-action="prepare-start" type="button">Preparar y arrancar en Traefik</button>
+    <div class="scan-action-bar">
+      <button class="button secondary" data-scan-action="register" type="button">Registrar sin preparar</button>
+      <button class="button primary" data-scan-action="prepare-start" type="button">Preparar y arrancar en Traefik</button>
+      <button class="button ghost" data-scan-action="toggle-json" type="button">Ver JSON</button>
+    </div>
+  `;
+}
+
+function renderScanOverview(result, preview, existing) {
+  const recipe = recipeDefinition(result.recipe);
+  const confidence = confidenceTone(result.confidence);
+  const project = preview?.project ?? null;
+  const primary = project?.urls?.traefik ?? `http://${result.id}.test`;
+  const localhost = project?.urls?.localhost ?? (result.detectedPorts?.app?.host ? `http://localhost:${result.detectedPorts.app.host}` : null);
+  const status = existing ? 'Registrado' : (result.needsReview ? 'Requiere revision' : 'Listo para preparar');
+
+  return `
+    <section class="scan-shell" data-confidence="${escapeHtml(confidence)}">
+      <div class="scan-hero">
+        <div class="scan-identity">
+          <span class="eyebrow">Onboarding preview</span>
+          <h3>${escapeHtml(result.name ?? result.id)}</h3>
+          <p>${escapeHtml(compactPath(result.path))}</p>
+        </div>
+        <div class="confidence-widget">
+          <span class="status-badge ${escapeHtml(result.needsReview ? 'partial' : 'running')}">${escapeHtml(status)}</span>
+          <strong>${escapeHtml(percent(result.confidence))}</strong>
+          <span>confianza</span>
+          <div class="confidence-meter" aria-hidden="true"><span style="width: ${escapeHtml(percent(result.confidence))}"></span></div>
+        </div>
+      </div>
+
+      <div class="scan-grid">
+        ${scanFact('Receta', result.recipe ?? result.type, recipe?.name ?? 'Detectada automaticamente')}
+        ${scanFact('Servicio app', result.appService ?? 'Sin detectar', result.composeServices?.length ? `${result.composeServices.length} servicios Compose` : 'Sin servicios')}
+        ${scanFact('Compose', result.composeFile ?? 'Sin compose', result.hasTraefikOverride ? 'Traefik ya detectado' : 'StackDesk generara labels')}
+        ${scanFact('URLs', primary.replace(/^https?:\/\//, ''), localhost ? `Fallback ${localhost.replace(/^https?:\/\//, '')}` : 'Sin fallback local')}
+      </div>
+
+      ${recipe?.description ? `<p class="recipe-copy">${escapeHtml(recipe.description)}</p>` : ''}
+      ${renderDetectedPorts(result)}
+      ${renderCapabilityChips(result.capabilities)}
+    </section>
+  `;
+}
+
+function scanFact(label, value, note) {
+  return `
+    <div class="scan-fact">
+      <span>${escapeHtml(label)}</span>
+      <strong>${escapeHtml(value)}</strong>
+      <small>${escapeHtml(note)}</small>
+    </div>
+  `;
+}
+
+function renderDetectedPorts(result) {
+  const ports = Object.entries(result.detectedPorts ?? {});
+  if (!ports.length) {
+    return `
+      <div class="port-panel">
+        <span class="port-label">Puertos</span>
+        <p>No se han detectado puertos explicitos; se usaran los defaults seguros de la receta.</p>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="port-panel">
+      <span class="port-label">Puertos detectados</span>
+      <div class="port-grid">
+        ${ports.map(([name, value]) => renderPortItem(name, value)).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderPortItem(name, value) {
+  const details = [];
+  if (value.host) {
+    details.push(`host ${value.host}`);
+  }
+  if (value.container) {
+    details.push(`container ${value.container}`);
+  }
+  if (value.smtp) {
+    details.push(`smtp ${value.smtp}`);
+  }
+  if (value.dashboard) {
+    details.push(`dashboard ${value.dashboard}`);
+  }
+
+  return `
+    <div class="port-item">
+      <strong>${escapeHtml(name)}</strong>
+      <span>${escapeHtml(details.join(' -> ') || 'detectado')}</span>
+      <small>${escapeHtml(value.source ?? 'compose')}</small>
+    </div>
+  `;
+}
+
+function renderCapabilityChips(capabilities = []) {
+  if (!capabilities.length) {
+    return '';
+  }
+
+  return `
+    <div class="capability-list" aria-label="Capacidades detectadas">
+      ${capabilities.map((capability) => `<span class="capability-chip">${escapeHtml(capabilityLabel(capability))}</span>`).join('')}
+    </div>
+  `;
+}
+
+function renderScanWarnings(result) {
+  const warnings = result.warnings ?? [];
+  if (!warnings.length) {
+    return '';
+  }
+
+  return `
+    <div class="warning-list">
+      ${warnings.map((warning) => `<span class="notice">${escapeHtml(warning)}</span>`).join('')}
+    </div>
   `;
 }
 
 function renderPlanPreview(preview) {
   if (!preview.ready) {
-    return `<div class="plan-card"><strong>Preview no disponible</strong><span>${escapeHtml(preview.reason ?? 'Requiere revision.')}</span></div>`;
+    return `
+      <section class="plan-panel" data-risk="none">
+        <div class="plan-head">
+          <strong>Preview no disponible</strong>
+          <span>${escapeHtml(preview.reason ?? 'Requiere revision.')}</span>
+        </div>
+      </section>
+    `;
   }
 
   const writes = preview.plans.flatMap((plan) => plan.writes.map((write) => ({
@@ -558,30 +738,76 @@ function renderPlanPreview(preview) {
     ...write,
   })));
   const commands = preview.plans.flatMap((plan) => plan.commands);
-  const changed = writes.filter((write) => write.diff?.available).length;
+  const diffs = writes.filter((write) => write.diff?.available && write.diff.lines?.length).slice(0, 2);
 
   return `
-    <div class="plan-card">
+    <section class="plan-panel" data-risk="${escapeHtml(preview.summary.risk)}">
       <div class="plan-head">
         <strong>Plan de onboarding</strong>
-        <span>${escapeHtml(preview.summary.writeCount)} escrituras · ${escapeHtml(preview.summary.commandCount)} comandos · riesgo ${escapeHtml(preview.summary.risk)}</span>
+        <span class="status-badge ${escapeHtml(riskTone(preview.summary.risk))}">Riesgo ${escapeHtml(preview.summary.risk)}</span>
       </div>
-      <div class="plan-steps">
+
+      <div class="plan-metrics">
+        ${planMetric('Escrituras', preview.summary.writeCount, 'archivos/registry')}
+        ${planMetric('Comandos', preview.summary.commandCount, commands.length ? 'stop/up previstos' : 'sin ejecucion')}
+        ${planMetric('Rollback', preview.summary.rollbackReady ? 'Listo' : 'Revisar', 'snapshots antes de escribir')}
+      </div>
+
+      <div class="plan-timeline">
         ${preview.plans.map((plan) => `
-          <span>${escapeHtml(plan.command)} · ${escapeHtml(plan.summary.writeCount)} writes · ${escapeHtml(plan.risk)}</span>
-        `).join('')}
-      </div>
-      <div class="plan-writes">
-        ${writes.slice(0, 5).map((write) => `
-          <div class="plan-write">
-            <strong>${escapeHtml(write.action)} · ${escapeHtml(write.relativePath ?? write.path)}</strong>
-            <span>${escapeHtml(write.effect ?? (write.before?.exists ? 'update' : 'create'))} · rollback ${escapeHtml(write.rollback?.strategy ?? 'n/a')}</span>
+          <div class="plan-step" data-risk="${escapeHtml(plan.risk)}">
+            <strong>${escapeHtml(plan.command)}</strong>
+            <span>${escapeHtml(plan.summary.writeCount)} writes · ${escapeHtml(plan.summary.commandCount)} comandos</span>
           </div>
         `).join('')}
-        ${writes.length > 5 ? `<span class="project-meta">+${escapeHtml(writes.length - 5)} cambios mas</span>` : ''}
       </div>
+
+      <div class="write-grid">
+        ${writes.slice(0, 6).map(renderWriteRow).join('')}
+        ${writes.length > 6 ? `<span class="project-meta">+${escapeHtml(writes.length - 6)} cambios mas</span>` : ''}
+      </div>
+
       ${commands.length ? `<pre class="plan-command">${escapeHtml(commands.map((command) => command.join(' ')).join('\n'))}</pre>` : ''}
-      <span class="project-meta">${escapeHtml(changed)} diffs disponibles, secretos .env redacted.</span>
+      ${renderDiffPreview(diffs)}
+      <span class="project-meta">Los diffs de .env se muestran con secretos redacted.</span>
+    </section>
+  `;
+}
+
+function planMetric(label, value, note) {
+  return `
+    <div class="plan-metric">
+      <span>${escapeHtml(label)}</span>
+      <strong>${escapeHtml(value)}</strong>
+      <small>${escapeHtml(note)}</small>
+    </div>
+  `;
+}
+
+function renderWriteRow(write) {
+  const effect = write.effect ?? (write.before?.exists ? 'update' : 'create');
+  return `
+    <div class="write-row">
+      <span>${escapeHtml(write.command)}</span>
+      <strong>${escapeHtml(write.relativePath ?? write.path)}</strong>
+      <small>${escapeHtml(write.action)} · ${escapeHtml(effect)} · rollback ${escapeHtml(write.rollback?.strategy ?? 'n/a')}</small>
+    </div>
+  `;
+}
+
+function renderDiffPreview(diffs) {
+  if (!diffs.length) {
+    return '';
+  }
+
+  return `
+    <div class="diff-list">
+      ${diffs.map((write) => `
+        <div class="diff-block">
+          <strong>${escapeHtml(write.relativePath ?? write.path)}</strong>
+          <pre>${escapeHtml(write.diff.lines.slice(0, 8).join('\n'))}</pre>
+        </div>
+      `).join('')}
     </div>
   `;
 }
@@ -660,6 +886,12 @@ scanActions.addEventListener('click', async (event) => {
 
   const button = event.target.closest('button[data-scan-action]');
   if (!button || !state.lastScan) {
+    return;
+  }
+
+  if (button.dataset.scanAction === 'toggle-json') {
+    const hidden = scanResult.classList.toggle('is-hidden');
+    button.textContent = hidden ? 'Ver JSON' : 'Ocultar JSON';
     return;
   }
 
