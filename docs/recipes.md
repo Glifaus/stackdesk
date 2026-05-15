@@ -103,6 +103,64 @@ Unsupported in the first cut:
 - API services that need HTTPS locally
 - custom health checks or path-based routing unless the project provides explicit manifest settings
 
+### `python-api`
+
+For Compose-backed Python API services.
+
+It detects:
+
+- a Compose file
+- Python project markers such as `pyproject.toml`, `requirements.txt`, `Pipfile`, `poetry.lock`, `uv.lock` or `setup.py`
+- common Python API/framework hints such as FastAPI, Flask, Django, Starlette, Litestar, Sanic, Aiohttp, Uvicorn or Gunicorn
+- simple stdlib HTTP sample apps using `http.server` or `socketserver`
+- `.env`
+
+It generates:
+
+- Traefik labels for the API service
+- `web` network attachment
+- localhost port mapping for `8000`, preserving detected `APP_PORT`/`PORT` values
+- `APP_URL`, `APP_HOST`, `APP_PORT` and `PORT` mode values
+- `compose-file-chain` mode by default
+
+It does not run package installs, database migrations, framework CLIs or worker processes.
+
+Unsupported in the first cut:
+
+- Python projects without Docker Compose
+- multi-service apps where web, worker and scheduler services are not clearly separated
+- ASGI/WSGI apps that require HTTPS locally
+- custom health checks or path-based routing unless the project provides explicit manifest settings
+
+### `go-api`
+
+For Compose-backed Go HTTP API services.
+
+It detects:
+
+- a Compose file
+- `go.mod`
+- common Go HTTP hints such as `net/http`, `http.ListenAndServe`, Gin, Echo, Fiber, Chi or Gorilla Mux
+- a likely app service, preferring `api`, `app`, `web`, `server` and `backend`
+- `.env`
+
+It generates:
+
+- Traefik labels for the API service
+- `web` network attachment
+- localhost port mapping for `8080`, preserving detected `APP_PORT`/`PORT` values
+- `APP_URL`, `APP_HOST`, `APP_PORT` and `PORT` mode values
+- `compose-file-chain` mode by default
+
+It does not run `go mod tidy`, code generation, migrations or build steps automatically.
+
+Unsupported in the first cut:
+
+- Go projects without Docker Compose
+- monorepos with multiple API binaries
+- gRPC-only services without HTTP routing metadata
+- custom health checks or path-based routing unless the project provides explicit manifest settings
+
 ## Scan Confidence
 
 `scan` returns:
@@ -130,7 +188,6 @@ Good recipes are conservative:
 
 The public extension point should eventually allow recipes outside core:
 
-- Node API
 - Next.js
 - Rails
 - Django

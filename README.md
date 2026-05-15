@@ -120,6 +120,8 @@ See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) fo
 | `laravel-sail` | Working | Sail-compatible mode generation with Vite and Mailpit conventions. |
 | `node-vite` | Working | Compose-backed Vite dev server with HMR-friendly Traefik routing. |
 | `node-api` | Working | Compose-backed Express/Fastify/Koa/Nest-style API services on port `3000`. |
+| `python-api` | Working | Compose-backed Python API services on port `8000`, including FastAPI/Flask/Django-style apps. |
+| `go-api` | Working | Compose-backed Go HTTP API services on port `8080`. |
 
 ## What Gets Written
 

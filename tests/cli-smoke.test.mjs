@@ -54,6 +54,20 @@ function copyNodeApiFixture(workspace) {
   return target;
 }
 
+function copyPythonApiFixture(workspace) {
+  const source = path.join(repoRoot, 'examples', 'fixtures', 'python-api');
+  const target = path.join(workspace, 'python-api');
+  fs.cpSync(source, target, { recursive: true });
+  return target;
+}
+
+function copyGoApiFixture(workspace) {
+  const source = path.join(repoRoot, 'examples', 'fixtures', 'go-api');
+  const target = path.join(workspace, 'go-api');
+  fs.cpSync(source, target, { recursive: true });
+  return target;
+}
+
 function createMisconfiguredFixture(workspace) {
   const source = path.join(repoRoot, 'examples', 'fixtures', 'misconfigured');
   const target = path.join(workspace, 'misconfigured');
@@ -156,6 +170,33 @@ test('scan detects a node api fixture and prefers api service over db', () => {
   assert.ok(scan.confidence >= 0.9);
   assert.ok(scan.capabilities.includes('api'));
   assert.equal(scan.needsReview, false);
+});
+
+test('scan detects python and go api fixtures with detected ports', () => {
+  const pythonFixture = path.join(repoRoot, 'examples', 'fixtures', 'python-api');
+  const goFixture = path.join(repoRoot, 'examples', 'fixtures', 'go-api');
+  const python = JSON.parse(runDevctl(['scan', pythonFixture], { workspaceRoot: repoRoot }));
+  const go = JSON.parse(runDevctl(['scan', goFixture], { workspaceRoot: repoRoot }));
+
+  assert.equal(python.type, 'python-api');
+  assert.equal(python.recipe, 'python-api');
+  assert.equal(python.appService, 'api');
+  assert.equal(python.hasPythonApi, true);
+  assert.equal(python.detectedPorts.app.host, 8008);
+  assert.equal(python.detectedPorts.app.container, 8000);
+  assert.ok(python.capabilities.includes('python'));
+  assert.ok(python.capabilities.includes('api'));
+  assert.equal(python.needsReview, false);
+
+  assert.equal(go.type, 'go-api');
+  assert.equal(go.recipe, 'go-api');
+  assert.equal(go.appService, 'api');
+  assert.equal(go.hasGoApi, true);
+  assert.equal(go.detectedPorts.app.host, 8098);
+  assert.equal(go.detectedPorts.app.container, 8080);
+  assert.ok(go.capabilities.includes('go'));
+  assert.ok(go.capabilities.includes('api'));
+  assert.equal(go.needsReview, false);
 });
 
 test('sample workspace scans runnable demos and detects non-default ports', () => {
@@ -408,6 +449,52 @@ test('node api prepare generates API modes and env without frontend assumptions'
   assert.doesNotMatch(traefikMode, /vite-hmr|mailpit|sail/);
 });
 
+test('python api prepare generates API modes and env without Node assumptions', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyPythonApiFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+  runDevctl(['switch', project.id, '--mode', 'traefik'], { workspaceRoot: workspace, stateDir });
+
+  const traefikMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml'), 'utf8');
+  const localhostMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.localhost.yaml'), 'utf8');
+  const env = fs.readFileSync(path.join(projectPath, '.env'), 'utf8');
+
+  assert.equal(project.recipe, 'python-api');
+  assert.equal(project.webPort, 8000);
+  assert.equal(project.localhostPorts.app, 8008);
+  assert.match(traefikMode, /loadbalancer\.server\.port=8000/);
+  assert.match(localhostMode, /APP_PORT:-8008/);
+  assert.match(env, /APP_URL=http:\/\/python-api\.test/);
+  assert.match(env, /PORT=8000/);
+  assert.doesNotMatch(env, /VITE_|MAILPIT_HOST/);
+});
+
+test('go api prepare generates API modes and env without Python assumptions', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGoApiFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+  runDevctl(['switch', project.id, '--mode', 'traefik'], { workspaceRoot: workspace, stateDir });
+
+  const traefikMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml'), 'utf8');
+  const localhostMode = fs.readFileSync(path.join(projectPath, 'compose.modes', 'compose.localhost.yaml'), 'utf8');
+  const env = fs.readFileSync(path.join(projectPath, '.env'), 'utf8');
+
+  assert.equal(project.recipe, 'go-api');
+  assert.equal(project.webPort, 8080);
+  assert.equal(project.localhostPorts.app, 8098);
+  assert.match(traefikMode, /loadbalancer\.server\.port=8080/);
+  assert.match(localhostMode, /APP_PORT:-8098/);
+  assert.match(env, /APP_URL=http:\/\/go-api\.test/);
+  assert.match(env, /PORT=8080/);
+  assert.doesNotMatch(env, /VITE_|MAILPIT_HOST/);
+});
+
 test('operation plans include after snapshots diffs and rollback metadata without raw content', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -577,6 +664,8 @@ test('recipes command lists supported recipes', () => {
   assert.ok(recipes.some((recipe) => recipe.id === 'laravel-sail'));
   assert.ok(recipes.some((recipe) => recipe.id === 'node-vite'));
   assert.ok(recipes.some((recipe) => recipe.id === 'node-api'));
+  assert.ok(recipes.some((recipe) => recipe.id === 'python-api'));
+  assert.ok(recipes.some((recipe) => recipe.id === 'go-api'));
 });
 
 test('doctor reports stable check shape', () => {

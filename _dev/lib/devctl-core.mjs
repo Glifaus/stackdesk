@@ -74,6 +74,20 @@ const RECIPE_DEFINITIONS = [
     description: 'Routes Compose-backed Node API services such as Express, Fastify, Koa and Nest.',
     capabilities: ['scan', 'prepare', 'traefik', 'localhost', 'api'],
   },
+  {
+    id: 'python-api',
+    name: 'Python API',
+    type: 'python-api',
+    description: 'Routes Compose-backed Python API services such as FastAPI, Flask, Django and stdlib HTTP apps.',
+    capabilities: ['scan', 'prepare', 'traefik', 'localhost', 'api', 'python'],
+  },
+  {
+    id: 'go-api',
+    name: 'Go API',
+    type: 'go-api',
+    description: 'Routes Compose-backed Go HTTP API services using net/http or common Go web routers.',
+    capabilities: ['scan', 'prepare', 'traefik', 'localhost', 'api', 'go'],
+  },
 ];
 
 let commandRunner = createProcessCommandRunner();
@@ -938,7 +952,9 @@ export function scanProject(inputPath) {
   const appService = composeServices.includes('laravel.test')
     ? 'laravel.test'
     : composeServices.find((service) => ['app', 'api', 'web', 'server', 'backend', 'php', 'nginx'].includes(service)) ?? composeServices[0] ?? null;
-  const recipe = inferRecipe({ hasSail, hasVite, hasNodeApi, composeFile });
+  const hasPythonApi = Boolean(composeFile && detectPythonApiProject({ projectPath, composeFile, appService }));
+  const hasGoApi = Boolean(composeFile && detectGoApiProject({ projectPath, composeFile, appService }));
+  const recipe = inferRecipe({ hasSail, hasVite, hasNodeApi, hasPythonApi, hasGoApi, composeFile });
   const detectedPorts = detectProjectPorts({
     projectPath,
     composeFile,
@@ -946,13 +962,22 @@ export function scanProject(inputPath) {
     recipe,
     env,
   });
-  const confidence = inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite, hasNodeApi });
+  const confidence = inferScanConfidence({
+    composeFile,
+    appService,
+    hasEnv,
+    hasSail,
+    hasVite,
+    hasNodeApi,
+    hasPythonApi,
+    hasGoApi,
+  });
 
   return {
     path: projectPath,
     id: detectedId,
     name: titleCase(detectedName),
-    type: hasSail ? 'laravel-sail' : (hasVite ? 'node-vite' : (hasNodeApi ? 'node-api' : (composeFile ? 'docker-compose' : 'unknown'))),
+    type: projectTypeFromRecipe({ recipe, composeFile }),
     recipe,
     confidence,
     capabilities: scanCapabilities({ recipe, composeFile, hasEnv, appService }),
@@ -964,6 +989,8 @@ export function scanProject(inputPath) {
     hasPackageJson: Boolean(packageJson),
     hasVite,
     hasNodeApi,
+    hasPythonApi,
+    hasGoApi,
     hasTraefikOverride,
     detectedPorts,
     needsReview: !composeFile || !appService || !hasEnv,
@@ -1169,7 +1196,13 @@ function buildProjectFromScan(scan, options = {}) {
 }
 
 function defaultAppServiceForRecipe(recipe) {
-  return recipe === 'laravel-sail' ? 'laravel.test' : 'app';
+  if (recipe === 'laravel-sail') {
+    return 'laravel.test';
+  }
+  if (isHttpApiRecipe(recipe)) {
+    return 'api';
+  }
+  return 'app';
 }
 
 function defaultWebPortForRecipe(recipe) {
@@ -1178,6 +1211,12 @@ function defaultWebPortForRecipe(recipe) {
   }
   if (recipe === 'node-api') {
     return 3000;
+  }
+  if (recipe === 'python-api') {
+    return 8000;
+  }
+  if (recipe === 'go-api') {
+    return 8080;
   }
   return 80;
 }
@@ -1188,6 +1227,12 @@ function defaultLocalhostPortForRecipe(recipe) {
   }
   if (recipe === 'node-api') {
     return 3000;
+  }
+  if (recipe === 'python-api') {
+    return 8000;
+  }
+  if (recipe === 'go-api') {
+    return 8080;
   }
   return 8080;
 }
@@ -1638,6 +1683,12 @@ function generatedEnvForMode(project, mode, context) {
   if (project.recipe === 'node-api') {
     return generatedNodeApiEnvForMode(project, mode, context);
   }
+  if (project.recipe === 'python-api') {
+    return generatedPythonApiEnvForMode(project, mode, context);
+  }
+  if (project.recipe === 'go-api') {
+    return generatedGoApiEnvForMode(project, mode, context);
+  }
   return generatedGenericEnvForMode(project, mode, context);
 }
 
@@ -1722,6 +1773,40 @@ function generatedNodeApiEnvForMode(project, mode, { host, localhostUrl }) {
     APP_HOST: 'localhost',
     APP_PORT: String(project.localhostPorts?.app ?? 3000),
     PORT: String(project.webPort ?? 3000),
+  };
+}
+
+function generatedPythonApiEnvForMode(project, mode, { host, localhostUrl }) {
+  if (mode === 'traefik') {
+    return {
+      APP_URL: `http://${host}`,
+      APP_HOST: host,
+      PORT: String(project.webPort ?? 8000),
+    };
+  }
+
+  return {
+    APP_URL: localhostUrl,
+    APP_HOST: 'localhost',
+    APP_PORT: String(project.localhostPorts?.app ?? 8000),
+    PORT: String(project.webPort ?? 8000),
+  };
+}
+
+function generatedGoApiEnvForMode(project, mode, { host, localhostUrl }) {
+  if (mode === 'traefik') {
+    return {
+      APP_URL: `http://${host}`,
+      APP_HOST: host,
+      PORT: String(project.webPort ?? 8080),
+    };
+  }
+
+  return {
+    APP_URL: localhostUrl,
+    APP_HOST: 'localhost',
+    APP_PORT: String(project.localhostPorts?.app ?? 8080),
+    PORT: String(project.webPort ?? 8080),
   };
 }
 
@@ -1881,7 +1966,7 @@ function detectProjectPorts({ projectPath, composeFile, appService, recipe, env 
     : [];
   const primaryAppMapping = appMappings.find((mapping) => mapping.container) ?? appMappings[0] ?? {};
   const envAppHostPort = integerPortOrNull(env.APP_PORT);
-  const envAppContainerPort = recipe === 'node-api' ? integerPortOrNull(env.PORT) : null;
+  const envAppContainerPort = isHttpApiRecipe(recipe) ? integerPortOrNull(env.PORT) : null;
 
   const appPort = compactObject({
     host: envAppHostPort ?? primaryAppMapping.host,
@@ -1919,15 +2004,8 @@ function detectProjectPorts({ projectPath, composeFile, appService, recipe, env 
 }
 
 function detectServicePortMappings(projectPath, composeFile, serviceName, env) {
-  const composePath = path.join(projectPath, composeFile);
-  let compose;
-  try {
-    compose = YAML.parse(fs.readFileSync(composePath, 'utf8'));
-  } catch {
-    return [];
-  }
-
-  const rawPorts = compose?.services?.[serviceName]?.ports;
+  const service = readComposeService(projectPath, composeFile, serviceName);
+  const rawPorts = service?.ports;
   if (!Array.isArray(rawPorts)) {
     return [];
   }
@@ -1935,6 +2013,22 @@ function detectServicePortMappings(projectPath, composeFile, serviceName, env) {
   return rawPorts
     .map((entry) => parseComposePortMapping(entry, env))
     .filter((mapping) => mapping.host || mapping.container);
+}
+
+function readComposeService(projectPath, composeFile, serviceName) {
+  if (!composeFile || !serviceName) {
+    return null;
+  }
+
+  const composePath = path.join(projectPath, composeFile);
+  let compose;
+  try {
+    compose = YAML.parse(fs.readFileSync(composePath, 'utf8'));
+  } catch {
+    return null;
+  }
+
+  return compose?.services?.[serviceName] ?? null;
 }
 
 function parseComposePortMapping(entry, env) {
@@ -2050,6 +2144,69 @@ function compactObject(input) {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== null && value !== undefined));
 }
 
+function readProjectTextFiles(projectPath, shouldRead, options = {}) {
+  const maxFiles = options.maxFiles ?? 32;
+  const maxDepth = options.maxDepth ?? 3;
+  const maxBytes = options.maxBytes ?? 64 * 1024;
+  const skipDirs = new Set([
+    '.git',
+    '.idea',
+    '.vscode',
+    'node_modules',
+    'vendor',
+    '.venv',
+    'venv',
+    '__pycache__',
+    'dist',
+    'build',
+    'target',
+    'tmp',
+    'storage',
+  ]);
+  const files = [];
+
+  function walk(current, depth) {
+    if (files.length >= maxFiles || depth > maxDepth) {
+      return;
+    }
+
+    let entries = [];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (files.length >= maxFiles) {
+        return;
+      }
+
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!skipDirs.has(entry.name)) {
+          walk(fullPath, depth + 1);
+        }
+        continue;
+      }
+
+      if (entry.isFile() && shouldRead(fullPath)) {
+        files.push(fullPath);
+      }
+    }
+  }
+
+  walk(projectPath, 0);
+
+  return files.sort().map((file) => {
+    try {
+      return fs.readFileSync(file, 'utf8').slice(0, maxBytes);
+    } catch {
+      return '';
+    }
+  }).join('\n');
+}
+
 function readPackageJson(projectPath) {
   const packagePath = path.join(projectPath, 'package.json');
   if (!fs.existsSync(packagePath)) {
@@ -2095,7 +2252,59 @@ function detectNodeApiPackage(packageJson) {
     || Object.values(scripts).some((script) => /\b(node|nodemon|tsx|ts-node|nest)\b/u.test(String(script)));
 }
 
-function inferRecipe({ hasSail, hasVite, hasNodeApi, composeFile }) {
+function detectPythonApiProject({ projectPath, composeFile, appService }) {
+  const markers = [
+    'pyproject.toml',
+    'requirements.txt',
+    'requirements-dev.txt',
+    'Pipfile',
+    'poetry.lock',
+    'uv.lock',
+    'setup.py',
+  ];
+  const hasMarker = markers.some((file) => fs.existsSync(path.join(projectPath, file)));
+  if (!hasMarker) {
+    return false;
+  }
+
+  const service = readComposeService(projectPath, composeFile, appService);
+  const serviceHints = [
+    service?.image,
+    service?.command,
+    service?.entrypoint,
+    service?.build?.dockerfile,
+  ].map((value) => String(value ?? '')).join('\n');
+  const projectHints = readProjectTextFiles(projectPath, (file) => (
+    markers.includes(path.basename(file)) || file.endsWith('.py')
+  ));
+
+  return /\b(python|uvicorn|gunicorn|fastapi|flask|django|starlette|litestar|sanic|aiohttp)\b/iu.test(serviceHints)
+    || /\b(fastapi|flask|django|starlette|litestar|sanic|aiohttp|uvicorn|gunicorn|http\.server|socketserver)\b/iu.test(projectHints)
+    || ['api', 'app', 'web', 'server', 'backend'].includes(appService);
+}
+
+function detectGoApiProject({ projectPath, composeFile, appService }) {
+  if (!fs.existsSync(path.join(projectPath, 'go.mod'))) {
+    return false;
+  }
+
+  const service = readComposeService(projectPath, composeFile, appService);
+  const serviceHints = [
+    service?.image,
+    service?.command,
+    service?.entrypoint,
+    service?.build?.dockerfile,
+  ].map((value) => String(value ?? '')).join('\n');
+  const projectHints = readProjectTextFiles(projectPath, (file) => (
+    path.basename(file) === 'go.mod' || file.endsWith('.go')
+  ));
+
+  return /\b(golang|go)\b/iu.test(serviceHints)
+    || /\b(net\/http|http\.ListenAndServe|http\.HandleFunc|gin-gonic\/gin|labstack\/echo|gofiber\/fiber|go-chi\/chi|gorilla\/mux)\b/iu.test(projectHints)
+    || ['api', 'app', 'web', 'server', 'backend'].includes(appService);
+}
+
+function inferRecipe({ hasSail, hasVite, hasNodeApi, hasPythonApi, hasGoApi, composeFile }) {
   if (hasSail) {
     return 'laravel-sail';
   }
@@ -2105,13 +2314,29 @@ function inferRecipe({ hasSail, hasVite, hasNodeApi, composeFile }) {
   if (hasNodeApi && composeFile) {
     return 'node-api';
   }
+  if (hasPythonApi && composeFile) {
+    return 'python-api';
+  }
+  if (hasGoApi && composeFile) {
+    return 'go-api';
+  }
   if (composeFile) {
     return 'generic-compose';
   }
   return 'unknown';
 }
 
-function inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite, hasNodeApi }) {
+function projectTypeFromRecipe({ recipe, composeFile }) {
+  if (!composeFile) {
+    return 'unknown';
+  }
+  if (['generic-compose', 'unknown'].includes(recipe)) {
+    return 'docker-compose';
+  }
+  return recipe;
+}
+
+function inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite, hasNodeApi, hasPythonApi, hasGoApi }) {
   let score = 0;
   if (composeFile) {
     score += 0.4;
@@ -2131,6 +2356,12 @@ function inferScanConfidence({ composeFile, appService, hasEnv, hasSail, hasVite
   if (hasNodeApi) {
     score += 0.1;
   }
+  if (hasPythonApi) {
+    score += 0.1;
+  }
+  if (hasGoApi) {
+    score += 0.1;
+  }
   return Number(Math.min(1, score).toFixed(2));
 }
 
@@ -2148,8 +2379,14 @@ function scanCapabilities({ recipe, composeFile, hasEnv, appService }) {
     ...(hasEnv ? ['env'] : []),
     ...(recipe === 'laravel-sail' ? ['vite', 'mailpit'] : []),
     ...(recipe === 'node-vite' ? ['vite', 'hmr'] : []),
-    ...(recipe === 'node-api' ? ['api'] : []),
+    ...(isHttpApiRecipe(recipe) ? ['api'] : []),
+    ...(recipe === 'python-api' ? ['python'] : []),
+    ...(recipe === 'go-api' ? ['go'] : []),
   ];
+}
+
+function isHttpApiRecipe(recipe) {
+  return ['node-api', 'python-api', 'go-api'].includes(recipe);
 }
 
 function parseComposeJsonLines(raw) {
@@ -2685,8 +2922,8 @@ function generateTraefikCompose(project) {
   if (project.recipe === 'node-vite') {
     return generateNodeViteTraefikCompose(project);
   }
-  if (project.recipe === 'node-api') {
-    return generateNodeApiTraefikCompose(project);
+  if (isHttpApiRecipe(project.recipe)) {
+    return generateHttpApiTraefikCompose(project);
   }
   return generateGenericTraefikCompose(project);
 }
@@ -2698,8 +2935,8 @@ function generateLocalhostCompose(project) {
   if (project.recipe === 'node-vite') {
     return generateNodeViteLocalhostCompose(project);
   }
-  if (project.recipe === 'node-api') {
-    return generateNodeApiLocalhostCompose(project);
+  if (isHttpApiRecipe(project.recipe)) {
+    return generateHttpApiLocalhostCompose(project);
   }
   return generateGenericLocalhostCompose(project);
 }
@@ -2778,10 +3015,10 @@ function generateNodeViteLocalhostCompose(project) {
 `;
 }
 
-function generateNodeApiTraefikCompose(project) {
+function generateHttpApiTraefikCompose(project) {
   const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
   const router = project.id;
-  const webPort = project.webPort ?? 3000;
+  const webPort = project.webPort ?? defaultWebPortForRecipe(project.recipe);
 
   return `services:
   ${project.appService}:
@@ -2803,9 +3040,9 @@ networks:
 `;
 }
 
-function generateNodeApiLocalhostCompose(project) {
-  const appPort = project.localhostPorts?.app ?? 3000;
-  const webPort = project.webPort ?? 3000;
+function generateHttpApiLocalhostCompose(project) {
+  const appPort = project.localhostPorts?.app ?? defaultLocalhostPortForRecipe(project.recipe);
+  const webPort = project.webPort ?? defaultWebPortForRecipe(project.recipe);
 
   return `services:
   ${project.appService}:

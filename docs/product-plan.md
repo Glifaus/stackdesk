@@ -432,15 +432,18 @@ MVP recipes:
 
 - Laravel Sail
 - generic Docker Compose
+- Node/Vite
+- Node API
+- Python API
+- Go API
 
 Next recipes:
 
 - Laravel without Sail
 - Symfony Docker
-- Node/Vite app
 - Rails
 - WordPress
-- Python/FastAPI
+- Python/FastAPI and Django deep-detection
 
 Each recipe should implement:
 

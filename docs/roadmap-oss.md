@@ -49,6 +49,8 @@ Work:
 - Laravel Sail recipe
 - Node/Vite recipe
 - Node API recipe
+- Python API recipe
+- Go API recipe
 - service detection
 - port collision detection
 - Traefik label generation

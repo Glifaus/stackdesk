@@ -1,0 +1,11 @@
+services:
+  api:
+    image: python:3.12-alpine
+    working_dir: /app
+    command: ["python", "server.py"]
+    environment:
+      PORT: "${PORT:-8000}"
+    ports:
+      - "${APP_PORT:-8008}:${PORT:-8000}"
+    volumes:
+      - ./server.py:/app/server.py:ro
