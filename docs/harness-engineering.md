@@ -153,7 +153,8 @@ A release candidate should pass:
 
 - syntax checks for Node files
 - unit tests for core path, registry, manifest and recipe logic
-- fixture integration tests for generic Compose, Laravel Sail, Node/Vite, Rails/Symfony when available
+- fixture integration tests for generic Compose, Laravel Sail, Node/Vite, Node API, Python API and Go API when available
+- semantic Docker Compose config checks per recipe, including Traefik port reset and localhost port preservation
 - Docker Compose config validation for portal and Traefik
 - portal API smoke test
 - browser visual check of dashboard
@@ -174,4 +175,3 @@ If this operating model proves useful, it can become a separate project:
 - trace-to-checklist conversion
 
 That future product should remain independent from StackDesk. For now, this repository is the proving ground.
-
