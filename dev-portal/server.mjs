@@ -11,6 +11,7 @@ import {
   infraUp,
   listCompactProjectStatuses,
   listProjectsWithStatus,
+  listRecipes,
   logsProject,
   prepareProject,
   readRegistry,
@@ -162,8 +163,11 @@ function compactRegistry(registry) {
       id: project.id,
       name: project.name,
       type: project.type,
+      recipe: project.recipe,
       path: project.path,
       activeMode: project.activeMode,
+      modeStrategy: project.modeStrategy,
+      composeFile: project.composeFile,
       urls: project.urls,
       composeProject: project.composeProject,
       appService: project.appService,
@@ -256,6 +260,7 @@ async function handleApi(request, response, url) {
         registry: compactRegistry(readRegistry()),
         traefik: getTraefikStatus(),
         portal: portalStatus(),
+        recipes: listRecipes(),
       },
       events: listEvents(12),
     });
@@ -269,8 +274,14 @@ async function handleApi(request, response, url) {
       summary,
       traefik: getTraefikStatus(),
       portal: portalStatus(),
+      recipes: listRecipes(),
       events: listEvents(10),
     });
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/recipes') {
+    sendJson(response, 200, listRecipes());
     return;
   }
 

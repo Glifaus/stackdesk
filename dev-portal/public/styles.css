@@ -350,6 +350,30 @@ input {
   display: none;
 }
 
+.scan-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.scan-summary span {
+  align-items: center;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 12px;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 10px;
+}
+
+.scan-summary strong {
+  color: var(--text);
+}
+
 .notice {
   align-items: center;
   background: var(--partial-bg);

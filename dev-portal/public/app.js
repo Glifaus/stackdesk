@@ -82,6 +82,10 @@ function primaryUrl(project) {
   return urls[project.activeMode] ?? urls.traefik ?? urls.localhost ?? Object.values(urls).find(Boolean);
 }
 
+function percent(value) {
+  return `${Math.round(Number(value ?? 0) * 100)}%`;
+}
+
 function renderSummary() {
   const summary = state.summary;
   const projects = state.projects;
@@ -165,7 +169,9 @@ function renderProjectCard(project) {
           <h3>${escapeHtml(project.name)}</h3>
           <div class="project-meta">
             <span>${escapeHtml(project.id)}</span>
+            <span>${escapeHtml(project.recipe ?? project.type)}</span>
             <span>${escapeHtml(project.activeMode)}</span>
+            <span>${escapeHtml(project.modeStrategy ?? 'legacy-override')}</span>
             ${project.modeStatus && !project.modeStatus.matches ? `<span>override: ${escapeHtml(project.modeStatus.detectedMode ?? 'custom')}</span>` : ''}
             <span>${escapeHtml(summary.running ?? 0)}/${escapeHtml(summary.total ?? services.length)} servicios</span>
           </div>
@@ -398,8 +404,11 @@ function showProjectDetail(project, extra = null) {
       <div class="detail-grid">
         ${field('Estado', stateLabel(project.state))}
         ${field('Modo', project.activeMode)}
-        ${field('Override activo', project.modeStatus?.matches ? 'Sincronizado' : project.modeStatus?.reason ?? 'Sin comprobar')}
+        ${field('Receta', project.recipe ?? project.type)}
+        ${field('Estrategia', project.modeStrategy ?? 'legacy-override')}
+        ${field('Modo aplicado', project.modeStatus?.matches ? 'Sincronizado' : project.modeStatus?.reason ?? 'Sin comprobar')}
         ${field('Compose project', project.composeProject)}
+        ${field('Compose file', project.composeFile ?? 'compose.yaml')}
         ${field('Servicio app', project.appService)}
         ${field('Ruta', project.path)}
         ${field('URL principal', primaryUrl(project) ?? 'Sin URL')}
@@ -473,14 +482,23 @@ function renderScan(result) {
   const existing = state.projects.find((project) => project.id === result.id || project.path === result.path);
   scanResult.classList.remove('is-hidden');
   scanResult.textContent = JSON.stringify(result, null, 2);
+  const scanSummary = `
+    <div class="scan-summary">
+      <span><strong>${escapeHtml(result.recipe ?? result.type)}</strong> receta</span>
+      <span><strong>${escapeHtml(percent(result.confidence))}</strong> confianza</span>
+      <span><strong>${escapeHtml(result.appService ?? 'sin detectar')}</strong> servicio app</span>
+      <span><strong>${escapeHtml(result.composeFile ?? 'sin compose')}</strong> compose</span>
+    </div>
+  `;
 
   if (result.needsReview) {
-    scanActions.innerHTML = '<span class="notice">Requiere revision antes de registrar.</span>';
+    scanActions.innerHTML = `${scanSummary}<span class="notice">Requiere revision antes de registrar.</span>`;
     return;
   }
 
   if (existing) {
     scanActions.innerHTML = `
+      ${scanSummary}
       <span class="notice">Ya registrado como ${escapeHtml(existing.id)}.</span>
       <button class="button secondary" data-action="detail" data-id="${escapeHtml(existing.id)}" type="button">Ver detalle</button>
     `;
@@ -492,6 +510,7 @@ function renderScan(result) {
     : '';
 
   scanActions.innerHTML = `
+    ${scanSummary}
     ${warnings}
     <button class="button secondary" data-scan-action="register" type="button">Registrar</button>
     <button class="button primary" data-scan-action="prepare-start" type="button">Preparar y arrancar en Traefik</button>
