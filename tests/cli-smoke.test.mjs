@@ -369,6 +369,170 @@ test('sample workspace preview preserves detected localhost ports without writin
   assert.equal(fs.existsSync(path.join(sampleRoot, 'node-health-api', 'dev.project.yaml')), false);
 });
 
+test('scan reports registered localhost port conflicts without requiring review', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const existingPath = copyLaravelSailFixture(workspace);
+  const projectPath = copyGenericFixture(workspace);
+
+  runDevctl(['add', existingPath], { workspaceRoot: workspace, stateDir });
+  const scan = JSON.parse(runDevctl(['scan', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(scan.needsReview, false);
+  assert.equal(scan.detectedPorts.app.host, 8080);
+  assert.equal(scan.portConflicts.length, 1);
+  assert.equal(scan.portConflicts[0].port, 8080);
+  assert.equal(scan.portConflicts[0].role, 'app');
+  assert.equal(scan.portConflicts[0].projectId, 'laravel-sail');
+  assert.equal(scan.suggestedLocalhostPorts.app, 8081);
+  assert.ok(scan.warnings.some((warning) => warning.includes('8080')));
+});
+
+test('preview propagates port conflicts without blocking onboarding plan', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const existingPath = copyLaravelSailFixture(workspace);
+  const projectPath = copyGenericFixture(workspace);
+
+  runDevctl(['add', existingPath], { workspaceRoot: workspace, stateDir });
+  const preview = JSON.parse(runDevctl(['preview', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(preview.ready, true);
+  assert.equal(preview.portConflicts.length, 1);
+  assert.equal(preview.summary.localhostPortConflicts, 1);
+  assert.equal(preview.suggestedLocalhostPorts.app, 8081);
+  assert.deepEqual(preview.plans.map((plan) => plan.command), ['add', 'prepare', 'switch']);
+});
+
+test('preview recomputes port conflicts after explicit port overrides', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const existingPath = copyLaravelSailFixture(workspace);
+  const projectPath = copyGenericFixture(workspace);
+
+  runDevctl(['add', existingPath], { workspaceRoot: workspace, stateDir });
+  const preview = JSON.parse(runDevctl(['preview', projectPath, '--app-port', '8082'], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(preview.ready, true);
+  assert.equal(preview.project.localhostPorts.app, 8082);
+  assert.deepEqual(preview.portConflicts, []);
+  assert.equal(preview.summary.localhostPortConflicts, 0);
+  assert.equal(preview.warnings.some((warning) => warning.includes('8080')), false);
+});
+
+test('node vite port conflicts use the single published host port', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const existingPath = copyLaravelSailFixture(workspace);
+  const projectPath = copyNodeViteFixture(workspace);
+
+  runDevctl(['add', existingPath], { workspaceRoot: workspace, stateDir });
+  const scan = JSON.parse(runDevctl(['scan', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(scan.portConflicts.length, 1);
+  assert.equal(scan.portConflicts[0].port, 5173);
+  assert.equal(scan.portConflicts[0].role, 'app');
+  assert.equal(scan.portConflicts[0].conflictingRole, 'vite');
+  assert.deepEqual(Object.keys(scan.suggestedLocalhostPorts), ['app']);
+});
+
+test('legacy localhost URLs participate in port conflict detection', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const legacyPath = path.join(workspace, 'legacy-app');
+  fs.mkdirSync(legacyPath, { recursive: true });
+  fs.writeFileSync(path.join(legacyPath, 'compose.yaml'), 'services:\n  web:\n    image: nginx:alpine\n');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'legacy-app',
+      name: 'Legacy App',
+      type: 'docker-compose',
+      recipe: 'generic-compose',
+      path: legacyPath,
+      composeFile: 'compose.yaml',
+      composeProject: 'legacy-app',
+      appService: 'web',
+      urls: {
+        localhost: 'http://localhost:8080',
+      },
+    }],
+  }));
+
+  const scan = JSON.parse(runDevctl(['scan', projectPath], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(scan.portConflicts.length, 1);
+  assert.equal(scan.portConflicts[0].projectId, 'legacy-app');
+  assert.equal(scan.portConflicts[0].port, 8080);
+});
+
+test('legacy localhost URLs without explicit ports use scheme defaults', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const legacyPath = path.join(workspace, 'legacy-http');
+  fs.mkdirSync(legacyPath, { recursive: true });
+  fs.writeFileSync(path.join(legacyPath, 'compose.yaml'), 'services:\n  web:\n    image: nginx:alpine\n');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'legacy-http',
+      name: 'Legacy HTTP',
+      type: 'docker-compose',
+      recipe: 'generic-compose',
+      path: legacyPath,
+      composeFile: 'compose.yaml',
+      composeProject: 'legacy-http',
+      appService: 'web',
+      urls: {
+        localhost: 'http://localhost',
+      },
+    }],
+  }));
+
+  const preview = JSON.parse(runDevctl(['preview', projectPath, '--app-port', '80'], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(preview.portConflicts.length, 1);
+  assert.equal(preview.portConflicts[0].projectId, 'legacy-http');
+  assert.equal(preview.portConflicts[0].port, 80);
+});
+
+test('port suggestions avoid non-conflicting ports from the same candidate', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const existingPath = copyGenericFixture(workspace);
+  const projectPath = copyLaravelSailFixture(workspace);
+
+  runDevctl(['add', existingPath], { workspaceRoot: workspace, stateDir });
+  const preview = JSON.parse(runDevctl(['preview', projectPath, '--vite-host-port', '8081'], {
+    workspaceRoot: workspace,
+    stateDir,
+  }));
+
+  assert.equal(preview.portConflicts.length, 1);
+  assert.equal(preview.portConflicts[0].role, 'app');
+  assert.equal(preview.suggestedLocalhostPorts.app, 8082);
+});
+
+test('add dry-run includes port conflict warnings but still plans writes', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const existingPath = copyLaravelSailFixture(workspace);
+  const projectPath = copyGenericFixture(workspace);
+
+  runDevctl(['add', existingPath], { workspaceRoot: workspace, stateDir });
+  const plan = JSON.parse(runDevctl(['add', projectPath, '--dry-run'], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(plan.command, 'add');
+  assert.ok(plan.writes.length > 0);
+  assert.ok(plan.warnings.some((warning) => warning.includes('8080')));
+});
+
 test('init dry-run does not write registry', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -415,6 +579,7 @@ test('add writes YAML registry and portable project manifest', () => {
   assert.equal(manifest.id, 'generic-compose');
   assert.equal(manifest.recipe, 'generic-compose');
   assert.equal(manifest.modeStrategy, 'compose-file-chain');
+  assert.deepEqual(manifest.localhostPorts, { app: 8080 });
   assert.equal(Object.hasOwn(manifest, 'path'), false);
 });
 
@@ -689,6 +854,7 @@ test('node vite prepare generates HMR-friendly modes and env without Laravel ass
   assert.equal(project.recipe, 'node-vite');
   assert.equal(project.webPort, 5173);
   assert.equal(project.localhostPorts.app, 5173);
+  assert.equal(Object.hasOwn(project.localhostPorts, 'vite'), false);
   assert.equal(manifest.recipe, 'node-vite');
   assert.match(traefikMode, /vite-hmr/);
   assert.match(traefikMode, /loadbalancer\.server\.port=5173/);

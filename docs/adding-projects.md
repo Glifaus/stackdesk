@@ -34,6 +34,10 @@ If any of those are missing, scan marks the project as `needsReview` and `add` r
 
 When possible, scan also reads safe port metadata from `.env` and Compose. `APP_PORT`, `PORT`, `VITE_PORT`, `FORWARD_VITE_PORT`, `FORWARD_MAILPIT_PORT` and `FORWARD_MAILPIT_DASHBOARD_PORT` are used to preserve existing localhost workflows instead of falling back to generic defaults.
 
+Scan also compares the candidate project's localhost ports with projects already registered in the workspace. A collision is reported as a warning with structured `portConflicts` and `suggestedLocalhostPorts` data, but it does not block `add`, `preview` or `onboard` by default. This keeps Traefik onboarding smooth while making localhost-mode conflicts visible before a project is started.
+
+If you plan to use localhost mode, resolve those warnings by changing the project's `.env` values, passing explicit ports such as `--app-port 8082` or `--vite-host-port 5174` during onboarding, or accepting one of the suggested free ports.
+
 ## Project Manifest
 
 Registration creates `dev.project.yaml` in the project folder. The manifest is intentionally small and portable:

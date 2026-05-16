@@ -94,6 +94,7 @@ Every supported recipe needs a fixture-level check for the observable Compose co
 | python-api | Python hints detected, internal port `8000`, host port preserved from `.env`, no install/migration commands |
 | go-api | Go hints detected, internal port `8080`, host port preserved from `.env`, no `go mod tidy` or codegen |
 | laravel-sail | Sail service `laravel.test`, Vite/HMR and Mailpit routes, legacy override compatibility, app/Mailpit host ports reset in Traefik |
+| localhost port conflicts | registered project ports are reported as non-blocking warnings with suggested alternatives |
 | misconfigured | warnings are surfaced and no files are written without an explicit force path |
 
 ## Fixture Matrix
