@@ -14,6 +14,12 @@ It is built for developers who keep several local projects alive at once and wan
 
 ![StackDesk onboarding preview](docs/assets/screenshots/onboarding-preview.png)
 
+![StackDesk project detail](docs/assets/screenshots/project-detail-desktop.png)
+
+![StackDesk logs view](docs/assets/screenshots/logs-desktop.png)
+
+![StackDesk mobile dashboard](docs/assets/screenshots/mobile-dashboard.png)
+
 ## Why StackDesk
 
 - One dashboard for many local Compose-backed projects.

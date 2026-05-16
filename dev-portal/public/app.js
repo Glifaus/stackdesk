@@ -976,7 +976,7 @@ function showProjectDetail(project, extra = null) {
 
   detailKicker.textContent = project.activeMode ?? 'Proyecto';
   detailTitle.textContent = extra?.title ? `${extra.title}: ${project.name ?? project.id}` : project.name ?? project.id;
-  detailSubtitle.textContent = `${project.path} · ${stateLabel(project.state)}`;
+  detailSubtitle.textContent = `${compactOptionalPath(project.path)} · ${stateLabel(project.state)}`;
 
   detailBody.innerHTML = `
     <section class="detail-section">
@@ -990,7 +990,7 @@ function showProjectDetail(project, extra = null) {
         ${field('Compose project', project.composeProject)}
         ${field('Compose file', project.composeFile ?? 'compose.yaml')}
         ${field('Servicio app', project.appService)}
-        ${field('Ruta', project.path)}
+        ${field('Ruta', compactOptionalPath(project.path))}
         ${field('URL principal', primaryUrl(project) ?? 'Sin URL')}
       </div>
       <div class="dialog-action-row">

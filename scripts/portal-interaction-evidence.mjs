@@ -386,11 +386,11 @@ const backupPayload = {
     projectId: 'demo-api',
     label: 'manual',
     createdAt: '2026-05-16T10:10:00.000Z',
-    relativePath: '/Users/glifaus/Code/Testing/.dev-workspace/backups/demo-api-manual-20260516101000',
+    relativePath: '/Users/example/Code/Testing/.dev-workspace/backups/demo-api-manual-20260516101000',
     fileCount: 1,
     totalBytes: 128,
     files: [
-      { name: 'C:\\Users\\glifaus\\private\\password.env', source: '/Users/glifaus/private/token.env', bytes: 128 },
+      { name: 'C:\\Users\\example\\private\\password.env', source: '/Users/example/private/token.env', bytes: 128 },
     ],
   }],
   truncated: 0,
@@ -747,6 +747,7 @@ check('backup history fetch is read-only', Boolean(backupRequest) && backupReque
   request: backupRequest,
 });
 check('project detail renders expanded insights', detailBody.innerHTML.includes('project-insights') && detailBody.innerHTML.includes('Sin contenedores'));
+check('project detail compacts workspace paths', detailSubtitle.textContent.includes('./demo-api') && detailBody.innerHTML.includes('./demo-api') && !detailSubtitle.textContent.includes('/workspace/demo-api') && !detailBody.innerHTML.includes('/workspace/demo-api'));
 check('backup history renders read-only metadata', backupHistoryEl?.innerHTML.includes('onboard') && backupHistoryEl.innerHTML.includes('.env') && backupHistoryEl.innerHTML.includes('.dev-workspace/backups/demo-api-onboard-20260516100500'));
 check('backup history uses relative backup paths', backupPayload.backups[0].relativePath.startsWith('.dev-workspace/backups/') && !backupPayload.backups[0].relativePath.includes('..'));
 check('backup history does not expose file contents or absolute paths', !backupHistoryEl?.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !backupHistoryEl?.innerHTML.includes('super-secret') && !backupHistoryEl?.innerHTML.includes('/workspace/') && !backupHistoryEl?.innerHTML.includes('/Users/') && !backupHistoryEl?.innerHTML.includes('/private/tmp/') && !backupHistoryEl?.innerHTML.includes('C:\\') && !backupHistoryEl?.innerHTML.toLowerCase().includes('password') && !backupHistoryEl?.innerHTML.toLowerCase().includes('token'));
