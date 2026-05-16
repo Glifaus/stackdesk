@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import YAML from 'yaml';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 
@@ -145,6 +146,44 @@ test('portal API flow records scan preview onboard and overview contracts', asyn
     assert.equal(overview.body.system.portal.security.writeTokenRequired, true);
     assert.ok(Array.isArray(overview.body.system.recipes));
     assert.ok(Array.isArray(overview.body.events));
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
+});
+
+test('portal overview never exposes raw demo user passwords', async () => {
+  const projectPath = copyNodeApiFixture('node-api-secret-redaction');
+  const { handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const onboard = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { path: projectPath, id: 'node-api-secret-redaction', name: 'Node Api Secret Redaction', mode: 'traefik', start: false },
+    );
+    assert.equal(onboard.status, 201);
+
+    const registryPath = path.join(portalStateDir, 'projects.yaml');
+    const registry = YAML.parse(fs.readFileSync(registryPath, 'utf8'));
+    const project = registry.projects.find((item) => item.id === 'node-api-secret-redaction');
+    project.demoUsers = [{
+      email: 'admin@example.test',
+      password: 'super-secret-demo-password',
+      role: 'Admin',
+    }];
+    fs.writeFileSync(registryPath, YAML.stringify(registry));
+
+    const overview = await handleApiForTests('GET', '/api/overview');
+    assert.equal(overview.status, 200);
+    assert.equal(JSON.stringify(overview.body).includes('super-secret-demo-password'), false);
+
+    const redactedProject = overview.body.projects.find((item) => item.id === 'node-api-secret-redaction');
+    assert.equal(redactedProject.demoUsers[0].email, 'admin@example.test');
+    assert.equal(redactedProject.demoUsers[0].hasPassword, true);
+    assert.equal(Object.hasOwn(redactedProject.demoUsers[0], 'password'), false);
   } finally {
     restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
   }

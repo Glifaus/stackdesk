@@ -1019,6 +1019,35 @@ input {
   background: var(--misconfigured-bg);
 }
 
+.verify-evidence {
+  background: #f8faf8;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--stopped);
+  border-radius: 7px;
+  display: grid;
+  gap: 3px;
+  min-height: 48px;
+  padding: 8px 10px;
+}
+
+.verify-evidence[data-state="ok"] {
+  border-left-color: var(--running);
+}
+
+.verify-evidence[data-state="attention"] {
+  border-left-color: var(--partial);
+}
+
+.verify-evidence strong {
+  font-size: 13px;
+}
+
+.verify-evidence span {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .project-footer {
   align-self: end;
   display: grid;
@@ -1059,8 +1088,25 @@ input {
   padding: 8px 9px;
 }
 
-.secret {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+.credential-state {
+  align-items: center;
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: 11px;
+  font-weight: 800;
+  min-height: 24px;
+  padding: 0 8px;
+  width: fit-content;
+}
+
+.credential-state.has-secret {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.credential-state.empty {
+  background: var(--stopped-bg);
+  color: var(--stopped);
 }
 
 .empty-state,

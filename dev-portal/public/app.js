@@ -26,6 +26,7 @@ const state = {
   lastScan: null,
   lastPreview: null,
   visibleUsers: new Set(),
+  verificationEvidence: new Map(),
 };
 
 let refreshTimer = null;
@@ -360,6 +361,7 @@ function renderProjectCard(project) {
   const usersVisible = state.visibleUsers.has(project.id);
   const summary = project.serviceSummary ?? {};
   const activeUrl = primaryUrl(project);
+  const evidence = state.verificationEvidence.get(project.id);
 
   return `
     <article class="project-card" data-state="${escapeHtml(project.state)}">
@@ -396,6 +398,8 @@ function renderProjectCard(project) {
         `).join('') || '<div class="service-pill stopped"><strong>sin contenedores</strong><span>compose ps vacio</span></div>'}
       </div>
 
+      ${renderVerificationEvidence(evidence)}
+
       <div class="project-footer">
         <div class="users-block">
           <div class="users-head">
@@ -405,12 +409,7 @@ function renderProjectCard(project) {
             </button>
           </div>
           <div class="user-list ${usersVisible ? '' : 'is-hidden'}">
-            ${users.map((user) => `
-              <div class="user-card">
-                <strong>${escapeHtml(user.role ?? 'Demo')}</strong>
-                <span>${escapeHtml(user.email)} · <span class="secret">${escapeHtml(user.password)}</span></span>
-              </div>
-            `).join('') || '<span class="project-meta">Sin usuarios registrados</span>'}
+            ${renderDemoUsers(users)}
           </div>
         </div>
 
@@ -426,6 +425,58 @@ function renderProjectCard(project) {
       </div>
     </article>
   `;
+}
+
+function renderVerificationEvidence(evidence) {
+  if (!evidence || evidence.total === 0) {
+    return `
+      <div class="verify-evidence" data-state="empty">
+        <strong>Verificacion</strong>
+        <span>${evidence ? 'Sin URLs verificables.' : 'Sin comprobacion HTTP reciente.'}</span>
+      </div>
+    `;
+  }
+
+  const details = [
+    evidence.skipped ? `${evidence.skipped} skip` : null,
+    evidence.failed ? `${evidence.failed} fallos` : null,
+    evidence.failed || evidence.skipped ? null : 'Todo alcanzable',
+  ].filter(Boolean).join(' · ');
+
+  return `
+    <div class="verify-evidence" data-state="${escapeHtml(evidence.ok === evidence.total ? 'ok' : 'attention')}">
+      <strong>${escapeHtml(evidence.ok)}/${escapeHtml(evidence.total)} HTTP ok</strong>
+      <span>${escapeHtml(details)} · ${escapeHtml(evidence.checkedAtLabel)}</span>
+    </div>
+  `;
+}
+
+function summarizeVerification(checks) {
+  const total = checks.length;
+  const ok = checks.filter((item) => item.ok).length;
+  const skipped = checks.filter((item) => item.skipped).length;
+  const failed = total - ok - skipped;
+
+  return {
+    total,
+    ok,
+    skipped,
+    failed,
+    checkedAt: new Date().toISOString(),
+    checkedAtLabel: new Date().toLocaleTimeString(),
+  };
+}
+
+function renderDemoUsers(users = []) {
+  return users.map((user) => `
+    <div class="user-card">
+      <strong>${escapeHtml(user.role ?? 'Demo')}</strong>
+      <span>${escapeHtml(user.email ?? 'sin email')}</span>
+      <span class="credential-state ${user.hasPassword ? 'has-secret' : 'empty'}">
+        ${user.hasPassword ? 'Password guardado · redacted' : 'Sin password registrado'}
+      </span>
+    </div>
+  `).join('') || '<span class="project-meta">Sin usuarios registrados</span>';
 }
 
 function primaryProjectAction(project, activeUrl) {
@@ -522,6 +573,12 @@ async function refresh(options = {}) {
     state.summary = overview.summary ?? null;
     state.system = overview.system ?? null;
     state.events = overview.events ?? [];
+    const projectIds = new Set(state.projects.map((project) => project.id));
+    for (const projectId of state.verificationEvidence.keys()) {
+      if (!projectIds.has(projectId)) {
+        state.verificationEvidence.delete(projectId);
+      }
+    }
     renderAll();
   } catch (error) {
     showToast('No se pudo refrescar', error.message, 'error');
@@ -572,16 +629,20 @@ async function handleProjectAction(action, id, button) {
 
   if (action === 'verify') {
     const result = await api(`/api/projects/${encodeURIComponent(id)}/verify`);
+    const evidence = summarizeVerification(result);
+    state.verificationEvidence.set(id, evidence);
+    renderProjects();
     showProjectDetail(project, {
       title: 'Verificacion HTTP',
       content: renderChecks(result),
     });
-    showToast('Verificacion completada', `${id}: ${result.filter((item) => item.ok).length}/${result.length} ok`);
+    showToast('Verificacion completada', `${id}: ${evidence.ok}/${evidence.total} ok`);
     return;
   }
 
   if (action === 'switch-traefik' || action === 'switch-localhost') {
     const mode = action === 'switch-traefik' ? 'traefik' : 'localhost';
+    state.verificationEvidence.delete(id);
     await api(`/api/projects/${encodeURIComponent(id)}/switch`, {
       method: 'POST',
       body: JSON.stringify({ mode, start: false }),
@@ -592,6 +653,9 @@ async function handleProjectAction(action, id, button) {
   }
 
   button?.classList.add('is-loading');
+  if (['start', 'stop', 'restart'].includes(action)) {
+    state.verificationEvidence.delete(id);
+  }
   await api(`/api/projects/${encodeURIComponent(id)}/${action}`, {
     method: 'POST',
     body: JSON.stringify({}),
@@ -633,6 +697,10 @@ function showProjectDetail(project, extra = null) {
       </div>
     </section>
     <section class="detail-section">
+      <h3>Evidencia</h3>
+      ${renderVerificationEvidence(state.verificationEvidence.get(project.id))}
+    </section>
+    <section class="detail-section">
       <h3>URLs</h3>
       <div class="url-list">
         ${urlEntries(project).map(([label, url]) => `<a class="url-button" href="${escapeHtml(url)}" target="_blank" rel="noreferrer"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(url)}</span></a>`).join('')}
@@ -652,12 +720,7 @@ function showProjectDetail(project, extra = null) {
     <section class="detail-section">
       <h3>Usuarios demo</h3>
       <div class="user-list">
-        ${(project.demoUsers ?? []).map((user) => `
-          <div class="user-card">
-            <strong>${escapeHtml(user.role ?? 'Demo')}</strong>
-            <span>${escapeHtml(user.email)} · <span class="secret">${escapeHtml(user.password)}</span></span>
-          </div>
-        `).join('') || '<span class="project-meta">Sin usuarios demo registrados.</span>'}
+        ${renderDemoUsers(project.demoUsers ?? [])}
       </div>
     </section>
     ${extra ? `<section class="detail-section"><h3>${escapeHtml(extra.title)}</h3>${extra.content}</section>` : ''}
