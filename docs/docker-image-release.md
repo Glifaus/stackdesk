@@ -84,15 +84,31 @@ STACKDESK_IMAGE_KEEP=1 STACKDESK_CONTAINER_KEEP=1 make image-smoke
 
 `.github/workflows/image.yml` runs the image smoke on pull requests and protected branch pushes. It builds locally and does not publish.
 
-Publication is intentionally not enabled yet. The first publish workflow should be a separate tag/manual workflow with:
+`.github/workflows/publish-image.yml` is the manual GHCR publish lane. It is `workflow_dispatch` only and defaults to `publish=false`, so maintainers can dry-run the release image smoke without pushing anything.
+
+The publish workflow uses:
 
 - `contents: read`
 - `packages: write`
 - no `pull_request_target`
 - no publishing from pull requests
-- tag trigger only for reviewed release tags, or explicit `workflow_dispatch`
+- explicit `workflow_dispatch`
 - image smoke before push
 - immutable `sha-<short-sha>` tag for every published image
+- optional release tag such as `0.1.5-private` or `0.1.0-beta.1`
+- no `latest` tag before a stable public release
+
+Dry-run the publish lane:
+
+```sh
+gh workflow run "Publish Image" --field publish=false
+```
+
+Publish a private release image intentionally:
+
+```sh
+gh workflow run "Publish Image" --field publish=true --field release_tag=0.1.5-private
+```
 
 ## Runtime Model
 
@@ -132,6 +148,6 @@ Before publishing any image:
 
 ## Current Decision
 
-StackDesk now has a tested self-contained image lane, but publication stays disabled while the repository remains a private proving ground.
+StackDesk now has a tested self-contained image lane and a manual GHCR workflow that defaults to dry-run. Actual image publication remains an explicit maintainer action while the repository is a private proving ground.
 
-Next release step: add a tag/manual GHCR publish workflow after one more clean runtime rehearsal on a fresh VM or Linux host.
+Next release step: run the manual publish lane as a dry-run on the release commit, then publish only if the private release checklist is green.

@@ -44,13 +44,27 @@ git push origin v0.1.4-private
 gh release create v0.1.4-private --repo Glifaus/stackdesk --title "StackDesk v0.1.4 private release candidate" --notes-file docs/releases/v0.1.4-private.md
 ```
 
-The Docker image publish workflow is intentionally not enabled yet. The planned image name is:
+The Docker image publish workflow is manual-only and dry-run by default. The image name is:
 
 ```text
 ghcr.io/glifaus/stackdesk
 ```
 
-Before publishing, `make image-smoke` must pass on the release commit and the publish workflow should run only from reviewed tags or manual dispatch.
+Before publishing, `make image-smoke`, the `Image` workflow and the `Rehearsal` workflow should pass on the release commit.
+
+Dry-run the GHCR lane without pushing:
+
+```sh
+gh workflow run "Publish Image" --field publish=false
+```
+
+Publish only after reviewing the release checklist:
+
+```sh
+gh workflow run "Publish Image" --field publish=true --field release_tag=0.1.5-private
+```
+
+The workflow always prepares an immutable `sha-<short-sha>` image tag and rejects `latest`.
 
 ## Public/Open-Source Later
 

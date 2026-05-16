@@ -1,0 +1,124 @@
+name: Publish Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the verified image to GHCR. Leave disabled for a dry run.
+        required: true
+        type: boolean
+        default: false
+      release_tag:
+        description: Optional release tag such as 0.1.5-private or 0.1.0-beta.1. The sha tag is always prepared.
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  publish-image:
+    name: publish-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: 22.13.0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
+        with:
+          version: 11.0.8
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Safety scan
+        run: |
+          if grep -RInE "docker[[:space:]]+compose.*down.*(^|[[:space:]])(-v|--volumes)([[:space:]]|$)|migrate:fresh|db:wipe|DROP DATABASE" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=check-supply-chain.mjs .; then
+            exit 1
+          fi
+          if grep -RInE "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=pnpm-lock.yaml .; then
+            exit 1
+          fi
+
+      - name: Show Docker versions
+        run: |
+          node --version
+          pnpm --version
+          docker --version
+          docker compose version
+
+      - name: Plan image tags
+        id: image
+        shell: bash
+        env:
+          REQUESTED_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/glifaus/stackdesk"
+          short_sha="${GITHUB_SHA::12}"
+          sha_ref="${image}:sha-${short_sha}"
+          release_tag="${REQUESTED_RELEASE_TAG}"
+          release_ref=""
+
+          if [[ -n "${release_tag}" ]]; then
+            if [[ ! "${release_tag}" =~ ^[a-z0-9][a-z0-9._-]{0,127}$ ]]; then
+              echo "Invalid release_tag: ${release_tag}" >&2
+              exit 1
+            fi
+            if [[ "${release_tag}" == "latest" ]]; then
+              echo "The latest tag is reserved for a stable public release." >&2
+              exit 1
+            fi
+            release_ref="${image}:${release_tag}"
+          fi
+
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+          echo "sha_ref=${sha_ref}" >> "${GITHUB_OUTPUT}"
+          echo "release_ref=${release_ref}" >> "${GITHUB_OUTPUT}"
+
+      - name: Guard publish ref
+        if: ${{ inputs.publish && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          echo "Publishing is allowed only from main, release/* branches, or v* tags." >&2
+          echo "Current ref: ${{ github.ref }}" >&2
+          exit 1
+
+      - name: Verify
+        env:
+          STACKDESK_IMAGE: ${{ steps.image.outputs.sha_ref }}
+        run: node scripts/docker-image-smoke.mjs
+
+      - name: Tag release image
+        if: ${{ inputs.release_tag != '' }}
+        run: docker tag "${{ steps.image.outputs.sha_ref }}" "${{ steps.image.outputs.release_ref }}"
+
+      - name: Publish
+        if: ${{ inputs.publish }}
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "${{ steps.image.outputs.sha_ref }}"
+          if [ -n "${{ steps.image.outputs.release_ref }}" ]; then
+            docker push "${{ steps.image.outputs.release_ref }}"
+          fi
+
+      - name: Dry run summary
+        if: ${{ !inputs.publish }}
+        run: |
+          echo "Dry run only. Verified image: ${{ steps.image.outputs.sha_ref }}"
+          if [ -n "${{ steps.image.outputs.release_ref }}" ]; then
+            echo "Prepared release tag: ${{ steps.image.outputs.release_ref }}"
+          fi
