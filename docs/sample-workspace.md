@@ -76,3 +76,24 @@ DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl stop node-health-
 ```
 
 The sample workspace ignores generated `dev.project.yaml`, `compose.modes/` and `.dev-workspace/` files so local experiments do not pollute the repository.
+
+## Reproducible Dogfood Lane
+
+Run the safe end-to-end lane:
+
+```sh
+make dogfood-sample
+```
+
+This command copies the sample workspace to a temporary sibling folder, previews both projects, onboards them with unique `.test` hosts, starts them through Traefik, verifies HTTP routing, checks that Traefik mode does not publish inherited host ports, and then removes only the temporary containers it created. It does not remove Docker volumes.
+
+If the Docker network `web` is missing, the script attempts to start StackDesk Traefik with `./devctl infra-up`. In that case, Traefik and the `web` network may remain active after the dogfood run; project cleanup is still limited to the temporary sample projects.
+
+Options:
+
+```sh
+node scripts/dogfood-sample-workspace.mjs --keep-workspace
+node scripts/dogfood-sample-workspace.mjs --require-portal
+```
+
+The default portal check is reported as evidence but is not required. Use `--require-portal` when the containerized or local portal is part of the test run.

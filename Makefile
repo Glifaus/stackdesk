@@ -19,7 +19,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status verify verify-urls release-check install-local uninstall-local
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample verify verify-urls release-check install-local uninstall-local
 
 help:
 	@echo "StackDesk"
@@ -42,6 +42,7 @@ help:
 	@echo "make demo-init     Initialize the sample workspace"
 	@echo "make demo-scan     Scan the sample workspace projects"
 	@echo "make demo-preview  Preview onboarding for the sample projects"
+	@echo "make dogfood-sample Run the sample workspace Traefik dogfood lane"
 
 up: infra-up portal-up
 
@@ -96,6 +97,9 @@ demo-preview:
 
 demo-status:
 	DEV_WORKSPACE_ROOT="$(DEMO_WORKSPACE_ROOT)" DEV_WORKSPACE_STATE_DIR="$(DEMO_WORKSPACE_ROOT)/.dev-workspace" ./devctl status
+
+dogfood-sample:
+	node scripts/dogfood-sample-workspace.mjs
 
 verify:
 	pnpm run verify
