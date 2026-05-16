@@ -115,7 +115,8 @@ portal-evidence:
 	pnpm run portal:evidence
 
 portal-smoke:
-	STACKDESK_PORTAL_URL="$(STACKDESK_PORTAL_URL)" node scripts/portal-smoke.mjs || $(MAKE) up
+	STACKDESK_PORTAL_URL="$(STACKDESK_PORTAL_URL)" STACKDESK_PORTAL_SMOKE_ATTEMPTS="$${STACKDESK_PORTAL_SMOKE_ATTEMPTS:-1}" node scripts/portal-smoke.mjs || \
+	  if [ "$(STACKDESK_PORTAL_SMOKE_NO_FALLBACK)" = "1" ]; then exit 1; else $(MAKE) up; fi
 	STACKDESK_PORTAL_URL="$(STACKDESK_PORTAL_URL)" node scripts/portal-smoke.mjs
 
 runtime-smoke: portal-smoke

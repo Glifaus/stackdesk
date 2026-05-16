@@ -61,6 +61,18 @@ To use another portal port:
 STACKDESK_REHEARSAL_RUNTIME=1 STACKDESK_REHEARSAL_PORT=18777 make install-rehearsal
 ```
 
+## GitHub Actions Rehearsal
+
+The `Rehearsal` workflow runs the runtime lane on GitHub Actions Ubuntu runners for changes that affect installation, Docker infrastructure, sample workspaces, portal runtime or the rehearsal scripts.
+
+It runs:
+
+```sh
+STACKDESK_REHEARSAL_RUNTIME=1 STACKDESK_REHEARSAL_PORT=17777 make install-rehearsal
+```
+
+This gives StackDesk a repeatable Linux clean-runner signal without publishing packages or images. The workflow still is not a substitute for a manual fresh-machine walkthrough before a public release, because CI runners have known Docker and networking defaults.
+
 ## Corepack Lane
 
 The default rehearsal records Corepack and pnpm versions but does not mutate host package-manager activation.

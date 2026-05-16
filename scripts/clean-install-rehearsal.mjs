@@ -88,6 +88,8 @@ try {
       DEV_PORTAL_CONTAINER_NAME: runtimeName,
       DEV_PORTAL_IMAGE: runtimeImage,
       STACKDESK_PORTAL_URL: `http://127.0.0.1:${portalPort}`,
+      STACKDESK_PORTAL_SMOKE_ATTEMPTS: '30',
+      STACKDESK_PORTAL_SMOKE_NO_FALLBACK: '1',
       PORTAL_PROJECT: runtimeName,
     };
     const network = runStep('runtime-network-web', 'docker', ['network', 'inspect', 'web'], {}, { allowFailure: true });

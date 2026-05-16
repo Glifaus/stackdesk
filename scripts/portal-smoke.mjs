@@ -7,9 +7,11 @@ const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json
 const portalPort = process.env.DEV_PORTAL_PORT ?? '7777';
 const portalBase = new URL(process.env.STACKDESK_PORTAL_URL ?? `http://127.0.0.1:${portalPort}`);
 const allowExternalPortal = process.env.STACKDESK_PORTAL_SMOKE_ALLOW_EXTERNAL === '1';
+const attempts = parsePositiveInteger(process.env.STACKDESK_PORTAL_SMOKE_ATTEMPTS, 30);
 
 try {
-  const overview = await fetchJson(new URL('/api/overview', portalBase));
+  const overviewUrl = new URL('/api/overview', portalBase);
+  const overview = await retry(`portal overview ${overviewUrl.href}`, () => fetchJson(overviewUrl));
   const portal = overview.system?.portal;
   const issues = [];
 
@@ -30,14 +32,29 @@ try {
     throw new Error(issues.join('; '));
   }
 
-  await fetchOk(new URL('/favicon.svg', portalBase), { method: 'HEAD' });
-  console.log(`Portal smoke passed: ${new URL('/api/overview', portalBase).href}`);
+  await retry('portal favicon', () => fetchOk(new URL('/favicon.svg', portalBase), { method: 'HEAD' }));
+  console.log(`Portal smoke passed: ${overviewUrl.href}`);
 } catch (error) {
   console.error(`Portal smoke failed for ${portalBase.href}: ${error.message}`);
   if (!allowExternalPortal) {
     console.error('Set STACKDESK_PORTAL_SMOKE_ALLOW_EXTERNAL=1 only when intentionally reusing an already-running compatible StackDesk portal.');
   }
   process.exit(1);
+}
+
+async function retry(label, task) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await task();
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 1000);
+    });
+  }
+  throw new Error(`${label} did not pass after ${attempts} attempts: ${lastError?.message ?? 'unknown error'}`);
 }
 
 async function fetchJson(url) {
@@ -58,4 +75,9 @@ async function fetchOk(url, options = {}) {
     throw new Error(`${url.href} returned HTTP ${response.status}`);
   }
   return response;
+}
+
+function parsePositiveInteger(value, fallback) {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 ? number : fallback;
 }
