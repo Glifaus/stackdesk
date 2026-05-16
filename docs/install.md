@@ -48,6 +48,8 @@ Errors block a reliable install: Node is too old, runtime dependencies are missi
 
 Run it before and after `make up`. A fresh machine may warn that `web` is missing before Traefik is started. A running StackDesk may warn that ports `80` and `7777` are busy because StackDesk itself is already using them.
 
+The portal has a Workspace health panel that calls the same diagnostic core without host port or DNS probes. That keeps the containerized portal honest about what it can observe. For port `80`, port `7777` and `.test` DNS, keep using `./devctl doctor` on the host.
+
 ## Try The Sample Workspace
 
 Before connecting real projects, run the built-in demo workspace:

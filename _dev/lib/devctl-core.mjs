@@ -302,6 +302,32 @@ function isDryRun(options = {}) {
   return options.dryRun === true || options.dryRun === 'true';
 }
 
+function optionEnabled(value, fallback = true) {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (value === true || value === 'true' || value === '1') {
+    return true;
+  }
+  if (value === false || value === 'false' || value === '0') {
+    return false;
+  }
+  return fallback;
+}
+
+function shouldRunHostProbes(options = {}) {
+  if (options.noHostProbes === true || options.noHostProbes === 'true') {
+    return false;
+  }
+  if (options.noHostChecks === true || options.noHostChecks === 'true') {
+    return false;
+  }
+  if (options.hostChecks !== undefined) {
+    return optionEnabled(options.hostChecks, true);
+  }
+  return optionEnabled(options.hostProbes, true);
+}
+
 function createOperationPlan(command, details = {}) {
   const writes = enrichPlannedWrites(details.writes ?? []);
   const commands = details.commands ?? [];
@@ -1164,8 +1190,9 @@ export function listRecipes() {
   return RECIPE_DEFINITIONS.map((recipe) => ({ ...recipe }));
 }
 
-export function doctorWorkspace() {
+export function doctorWorkspace(options = {}) {
   const checks = [];
+  const hostProbes = shouldRunHostProbes(options);
   const packageJson = readPackageJson(REPO_DIR);
   const add = (id, ok, message, details = {}, severity = 'error', hint = null) => {
     checks.push({
@@ -1285,15 +1312,17 @@ export function doctorWorkspace() {
   addCommandCheck(checks, 'traefik-compose-config', 'Traefik compose config is valid', 'docker', ['compose', '-f', TRAEFIK_COMPOSE_FILE, 'config', '--quiet'], 'Fix _infra/traefik/compose.yaml or run pnpm run compose:check.');
   addCommandCheck(checks, 'portal-compose-config', 'Portal compose config is valid', 'docker', ['compose', '-f', DEV_PORTAL_COMPOSE_FILE, 'config', '--quiet'], 'Fix dev-portal/compose.yaml or run pnpm run compose:check.');
 
-  const traefikPort = checkHostPort(80);
-  add('host-port-80', traefikPort.ok, hostPortMessage('Host port 80', traefikPort), traefikPort, 'warning', hostPortHint(traefikPort, 'Traefik .test URLs'));
-  const portalPort = checkHostPort(DEV_PORTAL_PORT);
-  add(`host-port-${DEV_PORTAL_PORT}`, portalPort.ok, hostPortMessage(`Host port ${DEV_PORTAL_PORT}`, portalPort), portalPort, 'warning', hostPortHint(portalPort, DEV_PORTAL_FALLBACK_URL));
+  if (hostProbes) {
+    const traefikPort = checkHostPort(80);
+    add('host-port-80', traefikPort.ok, hostPortMessage('Host port 80', traefikPort), traefikPort, 'warning', hostPortHint(traefikPort, 'Traefik .test URLs'));
+    const portalPort = checkHostPort(DEV_PORTAL_PORT);
+    add(`host-port-${DEV_PORTAL_PORT}`, portalPort.ok, hostPortMessage(`Host port ${DEV_PORTAL_PORT}`, portalPort), portalPort, 'warning', hostPortHint(portalPort, DEV_PORTAL_FALLBACK_URL));
 
-  const stackdeskDns = checkDnsName('stackdesk.test');
-  add('dns-stackdesk-test', stackdeskDns.ok, stackdeskDns.ok ? 'stackdesk.test resolves' : 'stackdesk.test does not resolve yet', stackdeskDns, 'warning', 'Add local DNS/hosts support for .test names, or use http://127.0.0.1:7777.');
-  const traefikDns = checkDnsName('traefik.test');
-  add('dns-traefik-test', traefikDns.ok, traefikDns.ok ? 'traefik.test resolves' : 'traefik.test does not resolve yet', traefikDns, 'warning', 'Add local DNS/hosts support for .test names before relying on Traefik dashboard URLs.');
+    const stackdeskDns = checkDnsName('stackdesk.test');
+    add('dns-stackdesk-test', stackdeskDns.ok, stackdeskDns.ok ? 'stackdesk.test resolves' : 'stackdesk.test does not resolve yet', stackdeskDns, 'warning', 'Add local DNS/hosts support for .test names, or use http://127.0.0.1:7777.');
+    const traefikDns = checkDnsName('traefik.test');
+    add('dns-traefik-test', traefikDns.ok, traefikDns.ok ? 'traefik.test resolves' : 'traefik.test does not resolve yet', traefikDns, 'warning', 'Add local DNS/hosts support for .test names before relying on Traefik dashboard URLs.');
+  }
 
   const network = runRawCommand('docker', ['network', 'inspect', 'web'], REPO_DIR);
   add('docker-network-web', network.status === 0, network.status === 0
@@ -1341,6 +1370,9 @@ export function doctorWorkspace() {
       arch: process.arch,
       nodeVersion: process.versions.node,
       packageManager,
+      diagnostics: {
+        hostProbes,
+      },
       traefik: {
         project: TRAEFIK_PROJECT,
         composeFile: TRAEFIK_COMPOSE_FILE,

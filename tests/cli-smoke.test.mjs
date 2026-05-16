@@ -1159,6 +1159,33 @@ test('doctor honors a custom portal port in checks and environment', () => {
   assert.equal(portalPort.details.port, 8888);
 });
 
+test('doctor can skip host probes for portal/container diagnostics', () => {
+  const runner = createRecordingCommandRunner([
+    { command: 'corepack', args: ['--version'], status: 0, stdout: '0.34.0\n' },
+    { command: 'pnpm', args: ['--version'], status: 0, stdout: '11.0.8\n' },
+    { command: 'make', args: ['--version'], status: 0, stdout: 'GNU Make 4.4\n' },
+    { command: 'docker', args: ['--version'], status: 0, stdout: 'Docker version 28.0.0\n' },
+    { command: 'docker', args: ['compose', 'version'], status: 0, stdout: 'Docker Compose version v2.38.0\n' },
+    { command: 'docker', args: ['info', '--format', '{{json .ServerVersion}}'], status: 0, stdout: '"28.0.0"\n' },
+    { command: 'docker', args: ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'], status: 0, stdout: '"unix:///var/run/docker.sock"\n' },
+    { command: 'docker', argsPrefix: ['compose', '-f'], status: 0, stdout: '' },
+    { command: 'curl', args: ['--version'], status: 0, stdout: 'curl 8.0.0\n' },
+    { command: 'docker', args: ['network', 'inspect', 'web'], status: 0, stdout: '[]\n' },
+  ]);
+
+  setCommandRunnerForTests(runner);
+  try {
+    const report = doctorWorkspace({ hostProbes: false });
+
+    assert.equal(report.environment.diagnostics.hostProbes, false);
+    assert.equal(report.checks.some((check) => check.id.startsWith('host-port-')), false);
+    assert.equal(report.checks.some((check) => check.id.startsWith('dns-')), false);
+    assert.equal(runner.calls.some((call) => call.command === process.execPath), false);
+  } finally {
+    resetCommandRunnerForTests();
+  }
+});
+
 test('portal compose fallback URL follows custom portal port', () => {
   const result = spawnSync('docker', ['compose', '-f', 'dev-portal/compose.yaml', 'config'], {
     cwd: repoRoot,

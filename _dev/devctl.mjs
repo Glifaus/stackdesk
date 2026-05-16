@@ -31,8 +31,9 @@ const COMMAND_HELP = new Map([
   }],
   ['doctor', {
     summary: 'Check the workspace, Docker and Compose capabilities.',
-    usage: ['./devctl doctor'],
-    examples: ['./devctl doctor'],
+    usage: ['./devctl doctor [--no-host-probes]'],
+    options: ['--no-host-probes    Skip host port and local DNS probes. Useful from containers.'],
+    examples: ['./devctl doctor', './devctl doctor --no-host-probes'],
   }],
   ['scan', {
     summary: 'Inspect a project path without writing files.',

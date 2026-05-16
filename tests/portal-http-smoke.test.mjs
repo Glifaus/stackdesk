@@ -64,6 +64,21 @@ function requestServer(server, method, rawPath, headers = {}, body = null) {
   });
 }
 
+function createPassingDoctorRunner(createRecordingCommandRunner) {
+  return createRecordingCommandRunner([
+    { command: 'corepack', args: ['--version'], status: 0, stdout: '0.34.0\n' },
+    { command: 'pnpm', args: ['--version'], status: 0, stdout: '11.0.8\n' },
+    { command: 'make', args: ['--version'], status: 0, stdout: 'GNU Make 4.4\n' },
+    { command: 'docker', args: ['--version'], status: 0, stdout: 'Docker version 28.0.0\n' },
+    { command: 'docker', args: ['compose', 'version'], status: 0, stdout: 'Docker Compose version v2.38.0\n' },
+    { command: 'docker', args: ['info', '--format', '{{json .ServerVersion}}'], status: 0, stdout: '"28.0.0"\n' },
+    { command: 'docker', args: ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'], status: 0, stdout: '"unix:///var/run/docker.sock"\n' },
+    { command: 'docker', argsPrefix: ['compose', '-f'], status: 0, stdout: '' },
+    { command: 'curl', args: ['--version'], status: 0, stdout: 'curl 8.0.0\n' },
+    { command: 'docker', args: ['network', 'inspect', 'web'], status: 0, stdout: '[]\n' },
+  ]);
+}
+
 test('portal HTTP server serves shell assets and empty overview', async () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -80,6 +95,7 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.match(css.headers['Content-Type'], /text\/css/);
   assert.match(css.body, /\.empty-workspace/);
   assert.match(css.body, /\.attention-panel/);
+  assert.match(css.body, /\.doctor-panel/);
   assert.match(css.body, /\.verify-evidence/);
   assert.match(css.body, /\.credential-state/);
 
@@ -88,6 +104,7 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.match(app.headers['Content-Type'], /text\/javascript/);
   assert.match(app.body, /function renderEmptyState/);
   assert.match(app.body, /function renderAttentionList/);
+  assert.match(app.body, /function renderWorkspaceHealth/);
   assert.match(app.body, /function renderVerificationEvidence/);
   assert.match(app.body, /function renderDemoUsers/);
   assert.match(app.body, /function primaryProjectAction/);
@@ -104,6 +121,28 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.deepEqual(payload.projects, []);
   assert.equal(payload.system.portal.security.writeTokenRequired, true);
   assert.equal(fs.existsSync(path.join(stateDir, 'portal-write-token')), true);
+
+  const {
+    createRecordingCommandRunner,
+    resetCommandRunnerForTests,
+    setCommandRunnerForTests,
+  } = await import('../_dev/lib/devctl-core.mjs');
+  const runner = createPassingDoctorRunner(createRecordingCommandRunner);
+  setCommandRunnerForTests(runner);
+  try {
+    const doctor = await requestServer(server, 'GET', '/api/doctor');
+    assert.equal(doctor.status, 200);
+    const report = JSON.parse(doctor.body);
+    assert.equal(typeof report.ok, 'boolean');
+    assert.equal(report.environment.diagnostics.hostProbes, false);
+    assert.equal(Array.isArray(report.checks), true);
+    assert.equal(Array.isArray(report.nextActions), true);
+    assert.equal(report.checks.some((check) => check.id.startsWith('host-port-')), false);
+    assert.equal(report.checks.some((check) => check.id.startsWith('dns-')), false);
+    assert.equal(runner.calls.some((call) => call.command === process.execPath), false);
+  } finally {
+    resetCommandRunnerForTests();
+  }
 });
 
 test('portal static server rejects path traversal', async () => {
