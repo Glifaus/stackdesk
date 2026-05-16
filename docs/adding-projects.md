@@ -90,3 +90,5 @@ Project IDs are unique inside a workspace. Adding a different folder with an exi
 ## Safety
 
 `add`, `prepare`, `switch` and `onboard` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement, rollback-on-write-failure and a workspace lock. Dry-runs include rollback metadata and redact `.env` secret-like values from diffs.
+
+Use `./devctl backups <project-id>` or the project detail view to inspect backup history. StackDesk returns labels, timestamps, file names and byte counts only; it does not expose backup file contents.

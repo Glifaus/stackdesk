@@ -4,6 +4,7 @@ import {
   doctorWorkspace,
   infraUp,
   initWorkspace,
+  listProjectBackups,
   listRecipes,
   listProjectsWithStatus,
   logsProject,
@@ -129,6 +130,14 @@ const COMMAND_HELP = new Map([
       '--json            Print command status, stdout and stderr as JSON.',
     ],
     examples: ['./devctl logs my-app', './devctl logs my-app --service web --tail 100'],
+  }],
+  ['backups', {
+    summary: 'List read-only StackDesk file backups for a registered project.',
+    usage: ['./devctl backups <id> [--limit lines]'],
+    options: [
+      '--limit <n>  Limit returned backups. Defaults to 20.',
+    ],
+    examples: ['./devctl backups my-app', './devctl backups my-app --limit 5'],
   }],
   ['verify', {
     summary: 'Verify configured project URLs.',
@@ -339,6 +348,9 @@ async function main() {
       break;
     case 'logs':
       printCommandResult(logsProject(positional[0], options.service, options.tail ?? 200), options.json);
+      break;
+    case 'backups':
+      print(listProjectBackups(positional[0], options));
       break;
     case 'verify':
       print(positional[0] ? verifyProject(positional[0]) : readRegistry().projects.map((project) => ({

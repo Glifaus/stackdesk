@@ -13,6 +13,7 @@ import {
   getTraefikStatus,
   infraUp,
   listCompactProjectStatuses,
+  listProjectBackups,
   listProjectsWithStatus,
   listRecipes,
   logsProject,
@@ -562,6 +563,13 @@ async function handleApi(request, response, url) {
 
     if (request.method === 'GET' && action === 'logs') {
       sendJson(response, 200, logsProject(projectId, url.searchParams.get('service'), url.searchParams.get('tail') ?? 200));
+      return;
+    }
+
+    if (request.method === 'GET' && action === 'backups') {
+      sendJson(response, 200, listProjectBackups(projectId, {
+        limit: url.searchParams.get('limit') ?? undefined,
+      }));
       return;
     }
 

@@ -27,6 +27,7 @@ const state = {
   lastPreview: null,
   visibleUsers: new Set(),
   verificationEvidence: new Map(),
+  backupHistory: new Map(),
   doctor: null,
   doctorLoading: false,
   doctorError: null,
@@ -453,6 +454,7 @@ function renderProjectCard(project) {
             <span>${escapeHtml(project.modeStrategy ?? 'legacy-override')}</span>
             ${project.modeStatus && !project.modeStatus.matches ? `<span>override: ${escapeHtml(project.modeStatus.detectedMode ?? 'custom')}</span>` : ''}
             <span>${escapeHtml(summary.running ?? 0)}/${escapeHtml(summary.total ?? services.length)} servicios</span>
+            <span>${escapeHtml(project.backupSummary?.count ?? 0)} backups</span>
           </div>
         </div>
         <span class="status-badge ${escapeHtml(project.state)}">${escapeHtml(stateLabel(project.state))}</span>
@@ -779,6 +781,12 @@ function showProjectDetail(project, extra = null) {
       ${renderVerificationEvidence(state.verificationEvidence.get(project.id))}
     </section>
     <section class="detail-section">
+      <h3>Backups</h3>
+      <div id="backup-history" data-project-id="${escapeHtml(project.id)}">
+        ${renderBackupHistory(project, state.backupHistory.get(project.id))}
+      </div>
+    </section>
+    <section class="detail-section">
       <h3>URLs</h3>
       <div class="url-list">
         ${urlEntries(project).map(([label, url]) => `<a class="url-button" href="${escapeHtml(url)}" target="_blank" rel="noreferrer"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(url)}</span></a>`).join('')}
@@ -804,6 +812,7 @@ function showProjectDetail(project, extra = null) {
     ${extra ? `<section class="detail-section"><h3>${escapeHtml(extra.title)}</h3>${extra.content}</section>` : ''}
   `;
   detailDialog.showModal();
+  loadBackupHistory(project.id);
 }
 
 function field(label, value) {
@@ -827,6 +836,92 @@ function renderChecks(checks) {
       `).join('')}
     </div>
   `;
+}
+
+function renderBackupHistory(project, history = null) {
+  if (history?.loading) {
+    return '<span class="project-meta">Cargando historial de backups...</span>';
+  }
+
+  if (history?.error) {
+    return `<span class="notice">No se pudo cargar backup history: ${escapeHtml(history.error)}</span>`;
+  }
+
+  const backups = history?.data?.backups ?? [];
+  if (!backups.length) {
+    const count = project.backupSummary?.count ?? 0;
+    return `<span class="project-meta">${count ? 'Historial pendiente de cargar.' : 'Sin backups registrados.'}</span>`;
+  }
+
+  return `
+    <div class="backup-list">
+      ${backups.map((backup) => `
+        <div class="backup-item">
+          <div class="backup-head">
+            <strong>${escapeHtml(backup.label)}</strong>
+            <span>${escapeHtml(new Date(backup.createdAt).toLocaleString())}</span>
+          </div>
+          <div class="backup-files">
+            ${(backup.files ?? []).slice(0, 5).map((file) => `<span>${escapeHtml(file.source ?? file.name)} · ${escapeHtml(formatBytes(file.bytes))}</span>`).join('')}
+            ${(backup.files?.length ?? 0) > 5 ? `<span>+${escapeHtml(backup.files.length - 5)} mas</span>` : ''}
+          </div>
+          <small>${escapeHtml(backup.fileCount)} archivos · ${escapeHtml(formatBytes(backup.totalBytes))} · ${escapeHtml(backup.relativePath)}</small>
+        </div>
+      `).join('')}
+      ${history.data.truncated ? `<span class="project-meta">+${escapeHtml(history.data.truncated)} backups mas</span>` : ''}
+    </div>
+  `;
+}
+
+function formatBytes(value) {
+  const bytes = Number(value ?? 0);
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  if (bytes < 1024) {
+    return `${Math.round(bytes)} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function loadBackupHistory(projectId) {
+  const current = state.backupHistory.get(projectId);
+  if (current?.loading) {
+    return;
+  }
+
+  state.backupHistory.set(projectId, {
+    loading: true,
+    data: current?.data ?? null,
+    error: null,
+  });
+  renderBackupHistorySection(projectId);
+
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(projectId)}/backups?limit=8`);
+    state.backupHistory.set(projectId, { loading: false, data, error: null });
+  } catch (error) {
+    state.backupHistory.set(projectId, { loading: false, data: null, error: error.message });
+  }
+
+  renderBackupHistorySection(projectId);
+}
+
+function renderBackupHistorySection(projectId) {
+  if (!detailDialog.open) {
+    return;
+  }
+
+  const target = document.querySelector('#backup-history');
+  const project = projectById(projectId);
+  if (!target || target.dataset?.projectId !== projectId || !project) {
+    return;
+  }
+
+  target.innerHTML = renderBackupHistory(project, state.backupHistory.get(projectId));
 }
 
 function renderDoctorChecks(report) {

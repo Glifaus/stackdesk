@@ -64,6 +64,7 @@ test('portal preview endpoint returns onboarding plan without writing or requiri
 
 test('portal onboard endpoint applies add prepare and switch through one write action', async () => {
   const projectPath = copyNodeApiFixture('node-api-onboard');
+  fs.appendFileSync(path.join(projectPath, '.env'), '\nPASSWORD=portal-secret-value\n');
   const { handleApiForTests } = await portalModule;
   const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
   process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
@@ -82,6 +83,14 @@ test('portal onboard endpoint applies add prepare and switch through one write a
     assert.equal(fs.existsSync(path.join(portalStateDir, 'projects.yaml')), true);
     assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), true);
     assert.equal(fs.existsSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml')), true);
+
+    const backups = await handleApiForTests('GET', '/api/projects/node-api-onboard/backups');
+    assert.equal(backups.status, 200);
+    assert.equal(backups.body.projectId, 'node-api-onboard');
+    assert.equal(backups.body.summary.count, 1);
+    assert.equal(backups.body.backups[0].label, 'onboard');
+    assert.ok(backups.body.backups[0].files.some((file) => file.source === '.env'));
+    assert.equal(JSON.stringify(backups.body).includes('portal-secret-value'), false);
   } finally {
     restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
   }
@@ -143,6 +152,7 @@ test('portal API flow records scan preview onboard and overview contracts', asyn
     assert.ok(overview.body.summary);
     assert.ok(Array.isArray(overview.body.projects));
     assert.equal(overview.body.projects.some((project) => project.id === 'node-api-flow'), true);
+    assert.equal(overview.body.projects.find((project) => project.id === 'node-api-flow').backupSummary.count, 1);
     assert.equal(overview.body.system.portal.security.writeTokenRequired, true);
     assert.ok(Array.isArray(overview.body.system.recipes));
     assert.ok(Array.isArray(overview.body.events));
