@@ -475,8 +475,10 @@ function inferPlanRisk(writes, commands) {
 }
 
 function createSanitizedDiff(filePath, beforeContent, afterContent) {
-  const beforeLines = sanitizeDiffContent(filePath, beforeContent).split('\n');
-  const afterLines = sanitizeDiffContent(filePath, afterContent).split('\n');
+  const before = sanitizeDiffContent(filePath, beforeContent);
+  const after = sanitizeDiffContent(filePath, afterContent);
+  const beforeLines = before.text.split('\n');
+  const afterLines = after.text.split('\n');
   const changes = [];
   const max = Math.max(beforeLines.length, afterLines.length);
 
@@ -500,7 +502,7 @@ function createSanitizedDiff(filePath, beforeContent, afterContent) {
   return {
     available: changes.length > 0 || beforeContent !== afterContent,
     format: 'line-change',
-    redacted: isSensitivePath(filePath),
+    redacted: before.redacted || after.redacted,
     truncated: changes.length >= MAX_PLAN_DIFF_LINES,
     lines: changes,
   };
@@ -508,17 +510,69 @@ function createSanitizedDiff(filePath, beforeContent, afterContent) {
 
 function sanitizeDiffContent(filePath, content) {
   const text = String(content ?? '').replace(/\r\n/gu, '\n').replace(/\n$/u, '');
-  if (!isSensitivePath(filePath)) {
-    return text;
-  }
+  let redacted = false;
+  let redactingYamlBlockIndent = null;
+  const lines = text.split('\n').map((line) => {
+    if (redactingYamlBlockIndent !== null) {
+      if (line.trim() === '') {
+        return line;
+      }
 
-  return text.split('\n').map((line) => {
-    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*=)(.*)$/u);
-    if (!match) {
-      return line;
+      const currentIndent = leadingWhitespaceLength(line);
+      if (currentIndent > redactingYamlBlockIndent) {
+        redacted = true;
+        return `${line.slice(0, currentIndent)}[redacted]`;
+      }
+
+      redactingYamlBlockIndent = null;
     }
-    return `${match[1]}${isSensitiveKey(match[1].slice(0, -1)) ? '[redacted]' : match[2]}`;
-  }).join('\n');
+
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*=)(.*)$/u);
+    if (match && isSensitiveKey(match[1].slice(0, -1))) {
+      redacted = true;
+      return `${match[1]}[redacted]`;
+    }
+
+    const yamlMatch = line.match(/^(\s*(?:-\s*)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*:\s*)(.*)$/u);
+    if (yamlMatch && isSensitiveKey(yamlMatch[2]) && yamlMatch[3] !== '') {
+      redacted = true;
+      if (isYamlBlockScalar(yamlMatch[3])) {
+        redactingYamlBlockIndent = yamlKeyIndent(line, yamlMatch[2]);
+      }
+      return `${yamlMatch[1]}[redacted]`;
+    }
+    if (yamlMatch && isSensitiveKey(yamlMatch[2]) && yamlMatch[3] === '') {
+      redacted = true;
+      redactingYamlBlockIndent = yamlKeyIndent(line, yamlMatch[2]);
+      return `${yamlMatch[1]}[redacted]`;
+    }
+
+    const jsonMatch = line.match(/^(\s*"([^"]+)"\s*:\s*)(.*?)(,?\s*)$/u);
+    if (jsonMatch && isSensitiveKey(jsonMatch[2]) && jsonMatch[3] !== '') {
+      redacted = true;
+      return `${jsonMatch[1]}"[redacted]"${jsonMatch[4]}`;
+    }
+
+    return line;
+  });
+
+  return {
+    text: lines.join('\n'),
+    redacted: redacted || isSensitivePath(filePath),
+  };
+}
+
+function leadingWhitespaceLength(line) {
+  return line.match(/^\s*/u)?.[0].length ?? 0;
+}
+
+function yamlKeyIndent(line, key) {
+  const keyIndex = line.indexOf(key);
+  return keyIndex >= 0 ? keyIndex : leadingWhitespaceLength(line);
+}
+
+function isYamlBlockScalar(value) {
+  return /^[>|](?:[1-9][+-]?|[+-][1-9]?)?(?:\s*(?:#.*)?)?$/u.test(String(value ?? '').trim());
 }
 
 function isSensitivePath(filePath) {
@@ -1187,6 +1241,289 @@ export function initWorkspace(options = {}) {
       registryPath: REGISTRY_PATH,
     };
   });
+}
+
+export function migrateLegacyWorkspace(options = {}) {
+  const dryRun = isDryRun(options) || !optionEnabled(options.apply, false);
+  const migration = planLegacyMigration(options);
+
+  if (migration.conflicts.length > 0) {
+    if (!dryRun) {
+      throw new Error(`Legacy migration has conflicts: ${migration.conflicts.map((conflict) => conflict.message).join('; ')}`);
+    }
+    return legacyMigrationPlan({ ...migration, writes: [], ready: false });
+  }
+
+  if (dryRun) {
+    return legacyMigrationPlan({ ...migration, ready: true });
+  }
+
+  return withWorkspaceLock(() => {
+    const result = executePlannedWrites(migration.writes, options);
+    return {
+      status: 'migrated',
+      root: ROOT_DIR,
+      stateDir: STATE_DIR,
+      legacySource: relativeDisplayPath(migration.legacyRegistryPath),
+      targetRegistry: REGISTRY_PATH,
+      migratedProjects: migration.migratedProjects,
+      skippedProjects: migration.skippedProjects,
+      warnings: migration.warnings,
+      appliedWrites: result.appliedWrites,
+    };
+  });
+}
+
+function planLegacyMigration(options = {}) {
+  ensureStatePathsSafe();
+  const legacyRegistryPath = resolveLegacyRegistryPath(options.legacyRegistry ?? '_dev/projects.yaml');
+  const warnings = [];
+  const conflicts = [];
+  const skippedProjects = [];
+  const migratedProjects = [];
+  const legacyRegistry = readLegacyRegistry(legacyRegistryPath);
+  const existingRegistry = readRegistry();
+
+  if (path.resolve(legacyRegistryPath) === path.resolve(REGISTRY_PATH)) {
+    conflicts.push({
+      type: 'same-registry',
+      message: 'Legacy source registry and target registry are the same path.',
+      path: legacyRegistryPath,
+    });
+  }
+
+  if (legacyRegistry.root && path.resolve(legacyRegistry.root) !== ROOT_DIR) {
+    warnings.push(`Legacy registry root is ${legacyRegistry.root}; importing into ${ROOT_DIR}.`);
+  }
+
+  const filter = options.project ? String(options.project) : null;
+  const selectedProjects = [];
+
+  for (const legacyProject of legacyRegistry.projects) {
+    if (filter && !legacyProjectMatchesFilter(legacyProject, filter)) {
+      skippedProjects.push({
+        id: legacyProject.id ?? null,
+        reason: 'project-filter',
+      });
+      continue;
+    }
+    selectedProjects.push(legacyProject);
+  }
+
+  if (filter && selectedProjects.length === 0) {
+    conflicts.push({
+      type: 'missing-project',
+      message: `No legacy project matched --project ${filter}.`,
+    });
+  }
+
+  const nextRegistry = {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    root: ROOT_DIR,
+    projects: [...existingRegistry.projects],
+  };
+  const force = optionEnabled(options.force, false) || optionEnabled(options.replace, false);
+
+  for (const legacyProject of selectedProjects) {
+    const label = legacyProject.id ? `Legacy project ${legacyProject.id}` : 'Legacy project';
+    const modeConflict = conflictingModeAlias(legacyProject);
+    if (modeConflict && !force) {
+      conflicts.push({
+        type: 'mode-alias',
+        projectId: legacyProject.id ?? null,
+        message: `${label} has both ${modeConflict.mode}.compose and ${modeConflict.mode}.composeFile with different values.`,
+      });
+      continue;
+    }
+    if (modeConflict && force) {
+      warnings.push(`${label} has conflicting mode aliases; keeping composeFile for ${modeConflict.mode}.`);
+    }
+
+    try {
+      const migratedProject = normalizeMigratedProject(legacyProject);
+      validateMigratedProjectReferences(migratedProject);
+      const existingIndex = nextRegistry.projects.findIndex((project) => project.id === migratedProject.id);
+
+      if (existingIndex >= 0) {
+        const existingPath = path.resolve(ROOT_DIR, nextRegistry.projects[existingIndex].path ?? '');
+        if (existingPath !== migratedProject.path && !force) {
+          conflicts.push({
+            type: 'existing-id',
+            projectId: migratedProject.id,
+            message: `Project id already exists for another path: ${migratedProject.id}. Use --force to replace intentionally.`,
+            existingPath,
+            incomingPath: migratedProject.path,
+          });
+          continue;
+        }
+        nextRegistry.projects[existingIndex] = migratedProject;
+      } else {
+        const existingPathIndex = nextRegistry.projects.findIndex((project) => path.resolve(ROOT_DIR, project.path ?? '') === migratedProject.path);
+        if (existingPathIndex >= 0 && !force) {
+          conflicts.push({
+            type: 'existing-path',
+            projectId: migratedProject.id,
+            message: `Project path is already registered with another id: ${migratedProject.path}. Use --force to replace intentionally.`,
+            existingId: nextRegistry.projects[existingPathIndex].id ?? null,
+            incomingId: migratedProject.id,
+            path: migratedProject.path,
+          });
+          continue;
+        }
+        if (existingPathIndex >= 0) {
+          warnings.push(`Replacing existing project ${nextRegistry.projects[existingPathIndex].id} at ${migratedProject.path}.`);
+          nextRegistry.projects.splice(existingPathIndex, 1);
+        }
+        nextRegistry.projects.push(migratedProject);
+      }
+
+      migratedProjects.push(projectMigrationSummary(migratedProject));
+    } catch (error) {
+      conflicts.push({
+        type: 'invalid-project',
+        projectId: legacyProject.id ?? null,
+        message: `${label} could not be migrated: ${error.message}`,
+      });
+    }
+  }
+
+  const writes = conflicts.length > 0
+    ? []
+    : [
+        {
+          action: 'upsert',
+          path: REGISTRY_PATH,
+          exists: fs.existsSync(REGISTRY_PATH),
+          content: registryYamlContent(nextRegistry),
+        },
+        ...migratedProjects.map((project) => {
+          const fullProject = nextRegistry.projects.find((item) => item.id === project.id);
+          const manifestPath = path.join(fullProject.path, 'dev.project.yaml');
+          return {
+            action: 'write',
+            path: manifestPath,
+            exists: fs.existsSync(manifestPath),
+            content: manifestYamlContent(fullProject),
+          };
+        }),
+      ];
+
+  if (!fs.existsSync(legacyRegistryPath)) {
+    warnings.push(`Legacy registry remains absent at ${relativeDisplayPath(legacyRegistryPath)}.`);
+  } else {
+    warnings.push(`Legacy registry remains in place: ${relativeDisplayPath(legacyRegistryPath)}.`);
+  }
+
+  return {
+    legacyRegistryPath,
+    targetRegistryPath: REGISTRY_PATH,
+    migratedProjects,
+    skippedProjects,
+    warnings,
+    conflicts,
+    writes,
+  };
+}
+
+function legacyMigrationPlan({ legacyRegistryPath, targetRegistryPath, migratedProjects, skippedProjects, warnings, conflicts, writes, ready }) {
+  const plan = createOperationPlan('migrate-legacy', {
+    writes,
+    warnings,
+    risk: writes.length > 0 ? 'low' : 'none',
+  });
+  return {
+    ...plan,
+    ready,
+    legacySource: relativeDisplayPath(legacyRegistryPath),
+    targetRegistry: targetRegistryPath,
+    migratedProjects,
+    skippedProjects,
+    conflicts,
+  };
+}
+
+function resolveLegacyRegistryPath(inputPath) {
+  const resolved = path.isAbsolute(inputPath)
+    ? path.resolve(inputPath)
+    : path.resolve(ROOT_DIR, inputPath);
+  assertPathInsideBase(resolved, ROOT_DIR, `Legacy registry must stay inside ${ROOT_DIR}: ${inputPath}`);
+  assertRealPathInsideBase(resolved, ROOT_DIR, `Legacy registry resolves outside ${ROOT_DIR}: ${inputPath}`);
+  return resolved;
+}
+
+function readLegacyRegistry(legacyRegistryPath) {
+  if (!fs.existsSync(legacyRegistryPath)) {
+    throw new Error(`Legacy registry was not found: ${legacyRegistryPath}`);
+  }
+  const registry = readYamlFile(legacyRegistryPath, null);
+  if (!registry || typeof registry !== 'object' || Array.isArray(registry)) {
+    throw new Error(`Legacy registry must be a YAML or JSON object: ${legacyRegistryPath}`);
+  }
+  if (registry.schemaVersion !== undefined) {
+    validateSchemaVersion(registry.schemaVersion, 'Legacy registry');
+  }
+  if (!Array.isArray(registry.projects)) {
+    throw new Error(`Legacy registry projects must be an array: ${legacyRegistryPath}`);
+  }
+  validateRegistryProjects(registry.projects);
+  return registry;
+}
+
+function legacyProjectMatchesFilter(project, filter) {
+  if (project.id === filter || project.name === filter) {
+    return true;
+  }
+  if (!project.path) {
+    return false;
+  }
+  const projectPath = path.resolve(ROOT_DIR, project.path);
+  const filterPath = path.isAbsolute(filter) ? path.resolve(filter) : path.resolve(ROOT_DIR, filter);
+  return projectPath === filterPath || path.relative(ROOT_DIR, projectPath) === filter;
+}
+
+function conflictingModeAlias(project) {
+  for (const [mode, config] of Object.entries(project.modes ?? {})) {
+    if (config?.compose && config?.composeFile && config.compose !== config.composeFile) {
+      return { mode, compose: config.compose, composeFile: config.composeFile };
+    }
+  }
+  return null;
+}
+
+function normalizeMigratedProject(project) {
+  const normalized = normalizeProject({
+    ...project,
+    schemaVersion: project.schemaVersion ?? CURRENT_SCHEMA_VERSION,
+    modeStrategy: project.modeStrategy ?? 'legacy-override',
+  });
+
+  return {
+    ...normalized,
+    modes: normalizeModesForWrite(normalized.modes ?? {}),
+  };
+}
+
+function validateMigratedProjectReferences(project) {
+  baseComposePath(project);
+  for (const [mode, config] of Object.entries(project.modes ?? {})) {
+    const configured = config.composeFile ?? config.compose;
+    if (configured) {
+      resolveProjectFile(project, configured, `modes.${mode}.composeFile`);
+    }
+    if (config.envTemplate) {
+      resolveProjectFile(project, config.envTemplate, `modes.${mode}.envTemplate`);
+    }
+  }
+}
+
+function projectMigrationSummary(project) {
+  return {
+    id: project.id,
+    name: project.name,
+    path: project.path,
+    activeMode: project.activeMode,
+    modeStrategy: project.modeStrategy,
+  };
 }
 
 export function listRecipes() {
