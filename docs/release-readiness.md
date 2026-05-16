@@ -31,7 +31,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 - Clean install rehearsal is now automated with `make install-rehearsal`; the runtime lane passed locally on 2026-05-16 with a temporary portal, sample workspace and two Traefik-verified demo projects.
 - Docker image smoke is defined with a self-contained root `Dockerfile`, `.dockerignore`, `make image-smoke` and a non-publishing GitHub Actions image workflow.
 - Runtime clean-install rehearsal is defined as a GitHub Actions workflow on Ubuntu for install/runtime-sensitive changes.
-- Manual GHCR image publishing is defined as a `workflow_dispatch` lane that defaults to dry-run and requires explicit `publish=true` to push.
+- Manual GHCR image publishing is defined as a `workflow_dispatch` lane that defaults to dry-run, requires explicit `publish=true` to push, and has a passing dry-run on `main`.
 
 ## Phase Status
 
@@ -40,7 +40,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 | Phase 1: Foundation | Validated | Workspace state, YAML registry, `doctor`, dry-run, fixtures and safety tests are in place. |
 | Phase 2: Recipe Engine | Validated for core | Core recipes, semantic Compose tests and recipe authoring guidance exist. External recipe packs remain future work. |
 | Phase 3: Product Dashboard | Functional, not final | Add project, details, logs, verify, backups and environment visibility work. Remaining gaps are broader screenshot coverage and deeper accessibility QA. |
-| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper, clean-install rehearsal, runtime rehearsal workflow, image-smoke evidence and a manual GHCR publish lane exist. Missing first GHCR publish evidence and manual fresh-machine install proof. |
+| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper, clean-install rehearsal, runtime rehearsal workflow, image-smoke evidence and a dry-run verified GHCR publish lane exist. Missing first GHCR push/pull evidence and manual fresh-machine install proof. |
 | Phase 5: Community | Planned | Strategy docs exist, but recipe registry/community examples are not ready. |
 
 ## Beta Acceptance Checklist
@@ -90,10 +90,10 @@ Do not call StackDesk stable until these are resolved:
 
 ## Next Execution Order
 
-1. Run the manual GHCR publish lane as a dry-run on a release commit.
-2. Prepare the first OSS beta release notes.
-3. Convert the remaining beta gaps into GitHub issues.
-4. Run a manual fresh-machine walkthrough before changing repository visibility.
+1. Prepare the first OSS beta release notes.
+2. Convert the remaining beta gaps into GitHub issues.
+3. Run a manual fresh-machine walkthrough before changing repository visibility.
+4. Publish and pull-test the first private GHCR image when the release checklist is green.
 
 ## Latest Install Rehearsal Evidence
 
@@ -109,7 +109,9 @@ On 2026-05-16, `make image-smoke` passed locally on macOS with Docker 29.4.3 and
 
 The run built a temporary `stackdesk:smoke-*` image from the root `Dockerfile`, started it without mounting the StackDesk source checkout, verified `/api/system`, `/api/overview`, `/api/doctor` and `/favicon.svg`, confirmed portal package `stackdesk` version `0.1.4`, mounted the local Docker socket, onboards/starts a tiny Compose project through host-compatible workspace paths, then removes the temporary project, container and image.
 
-Known limits: the image is not published yet, GHCR credentials/provenance are not exercised beyond workflow definition, and fresh-VM install proof is still pending.
+Manual publish dry-run evidence: on 2026-05-16, workflow run `25968375127` completed successfully on `main`. It planned the image tag, ran `docker-image-smoke`, skipped the guarded publish step because `publish=false`, and printed the dry-run summary.
+
+Known limits: the image is not published yet, GHCR push/pull proof is not exercised, and fresh-VM install proof is still pending.
 
 ## Current Private Workspace Note
 
