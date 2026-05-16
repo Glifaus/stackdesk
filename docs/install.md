@@ -160,6 +160,24 @@ DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make restart
 
 If `DEV_WORKSPACE_ROOT` is exported in your shell, unset it for `make release-check` so the release gate checks StackDesk's own sample fixtures, then set it again for `make restart`.
 
+## Rehearse A Clean Install
+
+Maintainers can prove the install path from an isolated checkout:
+
+```sh
+make install-rehearsal
+```
+
+This creates a temporary clean copy, runs `pnpm install --frozen-lockfile`, initializes StackDesk state, records `doctor`, exercises local CLI install/uninstall and runs `make release-check`. Evidence is stored in `.stackdesk-rehearsal/<timestamp>/` and is intentionally ignored by git.
+
+For the Docker runtime lane:
+
+```sh
+STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal
+```
+
+See [Clean Install Rehearsal](install-rehearsal.md).
+
 For private release tags:
 
 ```sh

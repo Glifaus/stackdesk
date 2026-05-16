@@ -8,7 +8,7 @@ Last reviewed: 2026-05-16.
 
 StackDesk is a strong private alpha and close to an OSS beta candidate.
 
-It is not yet a stable public release. The core is useful, tested and dogfooded, but the public adoption path still needs packaging, clean-machine rehearsal, accessibility QA and a small set of product polish checks.
+It is not yet a stable public release. The core is useful, tested and dogfooded, and the clean-install rehearsal now has repeatable local evidence. The remaining public adoption path still needs the Docker image/release flow, broader accessibility QA and cross-platform proof.
 
 ## Validated Foundation
 
@@ -27,6 +27,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 - Demo credentials and secret-like event fields are redacted from API output.
 - Local dogfooding works against a private three-project workspace running through Traefik.
 - Traefik-mode direct host-port exposure is reported as a warning instead of silently hiding legacy publishes.
+- Clean install rehearsal is now automated with `make install-rehearsal`; the runtime lane passed locally on 2026-05-16 with a temporary portal, sample workspace and two Traefik-verified demo projects.
 
 ## Phase Status
 
@@ -35,7 +36,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 | Phase 1: Foundation | Validated | Workspace state, YAML registry, `doctor`, dry-run, fixtures and safety tests are in place. |
 | Phase 2: Recipe Engine | Mostly validated | Core recipes and semantic Compose tests exist. Remaining gap is public recipe authoring/extensibility guidance. |
 | Phase 3: Product Dashboard | Functional, not final | Add project, details, logs, verify, backups and environment visibility work. Remaining gaps are broader screenshot coverage and deeper accessibility QA. |
-| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates and local install helper exist. Missing published image/release flow and clean-machine timing evidence. |
+| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper and clean-install rehearsal evidence exist. Missing published image/release flow and cross-platform install proof. |
 | Phase 5: Community | Planned | Strategy docs exist, but recipe registry/community examples are not ready. |
 
 ## Beta Acceptance Checklist
@@ -65,7 +66,7 @@ These should be complete before calling the project an OSS beta:
   - registry
   - tag policy
   - build provenance expectations
-- Rehearse install from a fresh clone in a temporary directory.
+- Rehearse install from a fresh clone or isolated checkout in a temporary directory.
 - Rehearse uninstall and confirm it leaves project data intact.
 - Add a first public release note draft.
 - Convert the top remaining roadmap gaps into GitHub issues.
@@ -75,7 +76,7 @@ These should be complete before calling the project an OSS beta:
 
 Do not call StackDesk stable until these are resolved:
 
-- Public install path is not yet proven under ten minutes on a clean machine.
+- Public install path is proven locally through an isolated checkout in under one minute, but not yet repeated on a fresh VM or Linux host.
 - Portal still relies on Docker socket access for the containerized mode.
 - Published Docker image and release workflow are not defined.
 - Accessibility has had only a lightweight pass; full keyboard and screen-reader QA is still pending.
@@ -85,10 +86,18 @@ Do not call StackDesk stable until these are resolved:
 
 ## Next Execution Order
 
-1. Run clean-machine install rehearsal and record evidence.
-2. Define and test the Docker image/release flow.
-3. Write the recipe authoring guide.
+1. Define and test the Docker image/release flow.
+2. Write the recipe authoring guide.
+3. Repeat runtime install rehearsal on a fresh VM or Linux host.
 4. Prepare the first OSS beta release notes.
+
+## Latest Install Rehearsal Evidence
+
+On 2026-05-16, `STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal` passed in about 32 seconds from a clean git working tree on macOS Darwin arm64 with Node.js v26.0.0, pnpm 11.0.8, Docker 29.4.3 and Docker Compose v5.1.3.
+
+The run validated install from an isolated working-tree copy, `./devctl init`, `doctor`, local CLI install/uninstall, `make release-check`, a temporary portal on `http://127.0.0.1:17777`, sample workspace dogfooding and cleanup of the rehearsal portal/image.
+
+Known limits: this was not a blank VM clone, the runtime lane reused an existing local `web` network/Traefik because port `80` was already occupied, and Corepack activation was recorded but not mutated.
 
 ## Current Private Workspace Note
 

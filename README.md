@@ -196,9 +196,16 @@ The harness checks JavaScript syntax, supply-chain policy, portal visual evidenc
 
 The same harness runs in GitHub Actions for pushes and pull requests.
 
+Maintainers can also rehearse the install path from an isolated clean copy:
+
+```sh
+make install-rehearsal
+```
+
 ## Project Docs
 
 - [Install](docs/install.md)
+- [Clean Install Rehearsal](docs/install-rehearsal.md)
 - [Uninstall](docs/uninstall.md)
 - [Sample Workspace](docs/sample-workspace.md)
 - [Supply Chain Security](docs/supply-chain-security.md)
