@@ -30,6 +30,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 - Traefik-mode direct host-port exposure is reported as a warning instead of silently hiding legacy publishes.
 - Clean install rehearsal is now automated with `make install-rehearsal`; the runtime lane passed locally on 2026-05-16 with a temporary portal, sample workspace and two Traefik-verified demo projects.
 - Docker image smoke is defined with a self-contained root `Dockerfile`, `.dockerignore`, `make image-smoke` and a non-publishing GitHub Actions image workflow.
+- Runtime clean-install rehearsal is defined as a GitHub Actions workflow on Ubuntu for install/runtime-sensitive changes.
 
 ## Phase Status
 
@@ -38,7 +39,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 | Phase 1: Foundation | Validated | Workspace state, YAML registry, `doctor`, dry-run, fixtures and safety tests are in place. |
 | Phase 2: Recipe Engine | Validated for core | Core recipes, semantic Compose tests and recipe authoring guidance exist. External recipe packs remain future work. |
 | Phase 3: Product Dashboard | Functional, not final | Add project, details, logs, verify, backups and environment visibility work. Remaining gaps are broader screenshot coverage and deeper accessibility QA. |
-| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper, clean-install rehearsal and image-smoke evidence exist. Missing GHCR publish workflow and fresh-machine install proof. |
+| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper, clean-install rehearsal, runtime rehearsal workflow and image-smoke evidence exist. Missing GHCR publish workflow and manual fresh-machine install proof. |
 | Phase 5: Community | Planned | Strategy docs exist, but recipe registry/community examples are not ready. |
 
 ## Beta Acceptance Checklist
@@ -78,7 +79,7 @@ These should be complete before calling the project an OSS beta:
 
 Do not call StackDesk stable until these are resolved:
 
-- Public install path is proven locally through an isolated checkout in under one minute, but not yet repeated on a fresh VM or Linux host.
+- Public install path is proven locally through an isolated checkout in under one minute and has a Linux CI rehearsal workflow, but still needs a manual fresh-machine walkthrough.
 - Portal still relies on Docker socket access for the containerized mode.
 - Published Docker image workflow is not enabled yet.
 - Accessibility has had only a lightweight pass; full keyboard and screen-reader QA is still pending.
@@ -88,10 +89,10 @@ Do not call StackDesk stable until these are resolved:
 
 ## Next Execution Order
 
-1. Repeat runtime install rehearsal on a fresh VM or Linux host.
-2. Add a tag/manual GHCR publish workflow after fresh-machine evidence.
-3. Prepare the first OSS beta release notes.
-4. Convert the remaining beta gaps into GitHub issues.
+1. Add a tag/manual GHCR publish workflow after rehearsal evidence.
+2. Prepare the first OSS beta release notes.
+3. Convert the remaining beta gaps into GitHub issues.
+4. Run a manual fresh-machine walkthrough before changing repository visibility.
 
 ## Latest Install Rehearsal Evidence
 
@@ -99,7 +100,7 @@ On 2026-05-16, `STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal` passed in 
 
 The run validated install from an isolated working-tree copy, `./devctl init`, `doctor`, local CLI install/uninstall, `make release-check`, a temporary portal on `http://127.0.0.1:17777`, sample workspace dogfooding and cleanup of the rehearsal portal/image.
 
-Known limits: this was not a blank VM clone, the runtime lane reused an existing local `web` network/Traefik because port `80` was already occupied, and Corepack activation was recorded but not mutated.
+Known limits: this was not a blank VM clone, the runtime lane reused an existing local `web` network/Traefik because port `80` was already occupied, and Corepack activation was recorded but not mutated. The GitHub Actions `Rehearsal` workflow now provides a repeatable Ubuntu clean-runner rehearsal for install/runtime-sensitive changes, but a manual fresh-machine walkthrough is still required before a public release.
 
 ## Latest Image Evidence
 

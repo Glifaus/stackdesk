@@ -1,0 +1,93 @@
+name: Rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/rehearsal.yml
+      - Makefile
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - _dev/**
+      - _infra/**
+      - dev-portal/**
+      - examples/**
+      - scripts/clean-install-rehearsal.mjs
+      - scripts/dogfood-sample-workspace.mjs
+      - scripts/install-local-smoke.mjs
+      - scripts/portal-smoke.mjs
+  push:
+    branches:
+      - main
+      - milestone-*
+      - productization-plan
+      - oss-harness-roadmap
+      - release/**
+    paths:
+      - .github/workflows/rehearsal.yml
+      - Makefile
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - _dev/**
+      - _infra/**
+      - dev-portal/**
+      - examples/**
+      - scripts/clean-install-rehearsal.mjs
+      - scripts/dogfood-sample-workspace.mjs
+      - scripts/install-local-smoke.mjs
+      - scripts/portal-smoke.mjs
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  runtime-install-rehearsal:
+    name: runtime-install-rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+        with:
+          node-version: 22.13.0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
+        with:
+          version: 11.0.8
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Safety scan
+        run: |
+          if grep -RInE "docker[[:space:]]+compose.*down.*(^|[[:space:]])(-v|--volumes)([[:space:]]|$)|migrate:fresh|db:wipe|DROP DATABASE" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=check-supply-chain.mjs .; then
+            exit 1
+          fi
+          if grep -RInE "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=pnpm-lock.yaml .; then
+            exit 1
+          fi
+
+      - name: Show versions
+        run: |
+          node --version
+          pnpm --version
+          docker --version
+          docker compose version
+          make --version
+
+      - name: Verify
+        env:
+          STACKDESK_REHEARSAL_RUNTIME: "1"
+          STACKDESK_REHEARSAL_PORT: "17777"
+        run: make install-rehearsal
