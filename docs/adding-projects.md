@@ -4,10 +4,17 @@ StackDesk is designed around existing projects. A project does not need to be re
 
 ## Recommended Flow
 
+For the usual one-shot path, preview first and then onboard:
+
 ```sh
 ./devctl scan /path/to/project
 ./devctl preview /path/to/project
 ./devctl onboard /path/to/project --mode traefik --start
+```
+
+For a staged path, run the same work as separate steps:
+
+```sh
 ./devctl add /path/to/project --dry-run
 ./devctl add /path/to/project
 ./devctl prepare <id> --dry-run
@@ -41,6 +48,25 @@ Apply only after reviewing the plan:
 ```sh
 DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl migrate-legacy --apply
 ```
+
+After migration, restart the portal from the current StackDesk checkout so it reads `.dev-workspace/projects.yaml`:
+
+```sh
+DEV_WORKSPACE_ROOT=/path/to/workspace make up
+curl -fsS http://127.0.0.1:7777/api/system
+```
+
+Confirm that the portal is managing the migrated workspace, not the StackDesk repo itself:
+
+```sh
+curl -fsS http://127.0.0.1:7777/api/system
+curl -fsS http://127.0.0.1:7777/api/recipes
+curl -fsS 'http://127.0.0.1:7777/api/projects/scan?path=/path/to/workspace/my-app'
+```
+
+A healthy upgraded portal reports `name: StackDesk`, includes package `stackdesk`, exposes current endpoints such as `/api/doctor`, `/api/recipes` and `/api/projects/scan`, and its registry root is the migrated workspace path.
+
+If an older workspace-local portal is already using port `7777`, stop that old Compose project first. Use `docker ps --filter publish=7777` and `docker compose ls` to discover the old project name.
 
 Useful options:
 

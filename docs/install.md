@@ -99,6 +99,21 @@ DEV_WORKSPACE_ROOT=/Users/you/Code/Testing ./devctl doctor
 DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make up
 ```
 
+Run those commands from the StackDesk checkout, not from an older workspace-local copy of `_dev` or `dev-portal`. `make up` mounts the current StackDesk source as the tool runtime and mounts `DEV_WORKSPACE_ROOT` as the workspace being managed.
+
+If the workspace came from an older private build and still has its own portal on port `7777`, stop that old portal before starting the current one:
+
+```sh
+docker ps --filter publish=7777
+docker compose ls
+docker compose -p old-dev-portal-project -f /Users/you/Code/Testing/dev-portal/compose.yaml down
+DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make up
+```
+
+Use the Compose project name from that older workspace. The migrated StackDesk portal should identify itself as `StackDesk` in `/api/system`, not as a workspace-specific portal.
+
+When using Docker Compose directly instead of `make`, set both `DEV_WORKSPACE_ROOT` and `DEV_WORKSPACE_STATE_DIR`. The supported entrypoint is `make up` because it exports those values together.
+
 The same environment variable works with the installed command:
 
 ```sh
@@ -136,11 +151,20 @@ make release-check
 make restart
 ```
 
+If you manage a workspace outside the StackDesk checkout, run the release check from the StackDesk repo and restart the portal with the workspace root:
+
+```sh
+make release-check
+DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make restart
+```
+
+If `DEV_WORKSPACE_ROOT` is exported in your shell, unset it for `make release-check` so the release gate checks StackDesk's own sample fixtures, then set it again for `make restart`.
+
 For private release tags:
 
 ```sh
 git fetch --tags
-git checkout v0.1.3-private
+git checkout v0.1.4-private
 corepack enable
 corepack prepare pnpm@11.0.8 --activate
 pnpm install --frozen-lockfile
@@ -156,5 +180,5 @@ make release-check
 - Docker is not responding: open Docker Desktop and run `docker compose version`.
 - Port `80` is busy: stop the other local reverse proxy, or use `http://127.0.0.1:7777`.
 - Port `7777` is busy: stop the existing portal, or set a different `DEV_PORTAL_PORT` before `make up`. The portal fallback URL follows `DEV_PORTAL_PORT` unless you also set `PUBLIC_FALLBACK_URL`.
-- A portal action asks for a token: read the token path with `make portal-token`.
+- A portal action asks for a token: read the token path with `make portal-token`. For an external workspace, use the same root: `DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make portal-token`.
 - A project scan says `needsReview`: inspect the preview and add a `dev.project.yaml` manifest if auto-detection cannot decide safely.
