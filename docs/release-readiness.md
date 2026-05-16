@@ -8,7 +8,7 @@ Last reviewed: 2026-05-16.
 
 StackDesk is a strong private alpha and close to an OSS beta candidate.
 
-It is not yet a stable public release. The core is useful, tested and dogfooded, and the clean-install rehearsal now has repeatable local evidence. The remaining public adoption path still needs the Docker publish workflow, broader accessibility QA and cross-platform proof.
+It is not yet a stable public release. The core is useful, tested and dogfooded, and the clean-install rehearsal now has repeatable local evidence. The remaining public adoption path still needs a Docker publish workflow, broader accessibility QA and fresh-machine proof.
 
 ## Validated Foundation
 
@@ -22,6 +22,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 - Portal includes an environment view for workspace root, portal URLs, Traefik status, recipes and write-token metadata without exposing the token value or off-workspace token-file paths.
 - Committed visual evidence now covers empty workspace, dashboard, onboarding preview, project detail, logs, environment view and mobile dashboard.
 - Recipes cover generic Compose, Laravel Sail, Node/Vite, Node API, Python API and Go API.
+- Recipe authoring is documented for core recipes, including detection rules, mode semantics, safety invariants, fixture expectations and future external pack shape.
 - Fixture tests cover registry safety, dry-runs, rollback-on-write-failure, path boundaries, recipe generation and Compose mode semantics.
 - Portal write APIs require a local token.
 - Demo credentials and secret-like event fields are redacted from API output.
@@ -35,9 +36,9 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 | Phase | Status | Notes |
 | --- | --- | --- |
 | Phase 1: Foundation | Validated | Workspace state, YAML registry, `doctor`, dry-run, fixtures and safety tests are in place. |
-| Phase 2: Recipe Engine | Mostly validated | Core recipes and semantic Compose tests exist. Remaining gap is public recipe authoring/extensibility guidance. |
+| Phase 2: Recipe Engine | Validated for core | Core recipes, semantic Compose tests and recipe authoring guidance exist. External recipe packs remain future work. |
 | Phase 3: Product Dashboard | Functional, not final | Add project, details, logs, verify, backups and environment visibility work. Remaining gaps are broader screenshot coverage and deeper accessibility QA. |
-| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper, clean-install rehearsal and image-smoke evidence exist. Missing GHCR publish workflow and cross-platform install proof. |
+| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper, clean-install rehearsal and image-smoke evidence exist. Missing GHCR publish workflow and fresh-machine install proof. |
 | Phase 5: Community | Planned | Strategy docs exist, but recipe registry/community examples are not ready. |
 
 ## Beta Acceptance Checklist
@@ -82,15 +83,15 @@ Do not call StackDesk stable until these are resolved:
 - Published Docker image workflow is not enabled yet.
 - Accessibility has had only a lightweight pass; full keyboard and screen-reader QA is still pending.
 - Cross-platform evidence is still macOS-heavy.
-- Recipe extension is not yet contributor-friendly enough.
+- External recipe packs are not implemented yet.
 - Branch protection is still tracked separately in issue `#1`.
 
 ## Next Execution Order
 
-1. Write the recipe authoring guide.
-2. Repeat runtime install rehearsal and image smoke on a fresh VM or Linux host.
-3. Add a tag/manual GHCR publish workflow after fresh-machine evidence.
-4. Prepare the first OSS beta release notes.
+1. Repeat runtime install rehearsal on a fresh VM or Linux host.
+2. Add a tag/manual GHCR publish workflow after fresh-machine evidence.
+3. Prepare the first OSS beta release notes.
+4. Convert the remaining beta gaps into GitHub issues.
 
 ## Latest Install Rehearsal Evidence
 
@@ -102,11 +103,11 @@ Known limits: this was not a blank VM clone, the runtime lane reused an existing
 
 ## Latest Image Evidence
 
-On 2026-05-16, `make image-smoke` passed locally on macOS with Docker 29.4.3 and Docker Compose v5.1.3.
+On 2026-05-16, `make image-smoke` passed locally on macOS with Docker 29.4.3 and Docker Compose v5.1.3. The same image smoke also passed in GitHub Actions on Ubuntu after the temporary workspace cleanup was hardened for Linux file ownership.
 
 The run built a temporary `stackdesk:smoke-*` image from the root `Dockerfile`, started it without mounting the StackDesk source checkout, verified `/api/system`, `/api/overview`, `/api/doctor` and `/favicon.svg`, confirmed portal package `stackdesk` version `0.1.4`, mounted the local Docker socket, onboards/starts a tiny Compose project through host-compatible workspace paths, then removes the temporary project, container and image.
 
-Known limits: the image is not published yet, GHCR credentials/provenance are not exercised, and cross-platform image smoke still needs Linux/fresh-VM evidence.
+Known limits: the image is not published yet, GHCR credentials/provenance are not exercised, and fresh-VM install proof is still pending.
 
 ## Current Private Workspace Note
 

@@ -4,6 +4,8 @@ Recipes are the bridge between "this folder has Docker Compose" and "this projec
 
 A recipe should detect a project, explain its confidence, generate safe mode files and avoid assumptions that belong to another stack.
 
+For the full behavioral contract and checklist for adding new core recipes, see [Recipe Authoring Guide](recipe-authoring.md).
+
 ## Current Recipes
 
 List recipes:
@@ -197,3 +199,5 @@ The public extension point should eventually allow recipes outside core:
 - custom team stacks
 
 Until that split exists, recipes live inside the core module with tests around generated mode files.
+
+Use [Recipe Authoring Guide](recipe-authoring.md) as the current contract for core recipe changes and as the intended shape for future external recipe packs.
