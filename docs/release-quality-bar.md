@@ -31,6 +31,8 @@ pnpm test
 Core CLI smoke checks:
 
 ```sh
+./devctl --help
+./devctl help switch
 ./devctl registry
 ./devctl status
 ./devctl scan examples/fixtures/generic-compose
@@ -53,6 +55,8 @@ make up
 curl -fsS http://127.0.0.1:7777/api/overview
 curl -fsSI http://127.0.0.1:7777/favicon.svg
 ```
+
+The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract and event redaction.
 
 Safety checks:
 

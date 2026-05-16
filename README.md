@@ -55,6 +55,7 @@ Open:
 Useful read-only checks:
 
 ```sh
+./devctl --help
 ./devctl status
 ./devctl scan examples/fixtures/generic-compose
 ./devctl preview examples/fixtures/node-api

@@ -85,3 +85,67 @@ test('portal onboard endpoint applies add prepare and switch through one write a
     restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
   }
 });
+
+test('portal API flow records scan preview onboard and overview contracts', async () => {
+  const projectPath = copyNodeApiFixture('node-api-flow');
+  const { handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const scan = await handleApiForTests(
+      'GET',
+      `/api/projects/scan?path=${encodeURIComponent(projectPath)}`,
+    );
+    assert.equal(scan.status, 200);
+    assert.equal(scan.body.recipe, 'node-api');
+    assert.equal(scan.body.appService, 'api');
+
+    const preview = await handleApiForTests(
+      'GET',
+      `/api/projects/preview?path=${encodeURIComponent(projectPath)}&mode=traefik&start=0`,
+    );
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.ready, true);
+    assert.equal(preview.body.command, 'preview-onboarding');
+    assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+
+    await assert.rejects(
+      () => handleApiForTests(
+        'POST',
+        '/api/projects/onboard',
+        {},
+        { path: projectPath, id: 'node-api-flow', name: 'Node Api Flow', mode: 'traefik', start: false },
+      ),
+      /Write token is required/,
+    );
+
+    const onboard = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { path: projectPath, id: 'node-api-flow', name: 'Node Api Flow', mode: 'traefik', start: false },
+    );
+    assert.equal(onboard.status, 201);
+    assert.equal(onboard.body.id, 'node-api-flow');
+
+    const events = await handleApiForTests('GET', '/api/events?limit=20');
+    assert.equal(events.status, 200);
+    const eventTypes = events.body.map((event) => event.type);
+    assert.ok(eventTypes.includes('project.scan'));
+    assert.ok(eventTypes.includes('project.preview'));
+    assert.ok(eventTypes.includes('project.onboard'));
+    assert.equal(JSON.stringify(events.body).includes('test-token'), false);
+
+    const overview = await handleApiForTests('GET', '/api/overview');
+    assert.equal(overview.status, 200);
+    assert.ok(overview.body.summary);
+    assert.ok(Array.isArray(overview.body.projects));
+    assert.equal(overview.body.projects.some((project) => project.id === 'node-api-flow'), true);
+    assert.equal(overview.body.system.portal.security.writeTokenRequired, true);
+    assert.ok(Array.isArray(overview.body.system.recipes));
+    assert.ok(Array.isArray(overview.body.events));
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
+});
