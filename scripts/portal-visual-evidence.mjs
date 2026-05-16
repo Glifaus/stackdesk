@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const screenshotDir = path.join(repoRoot, 'docs', 'assets', 'screenshots');
+const screenshotFiles = [
+  path.join(screenshotDir, 'dashboard.png'),
+  path.join(screenshotDir, 'empty-workspace.png'),
+  path.join(screenshotDir, 'onboarding-preview.png'),
+];
+const textFiles = [
+  path.join(repoRoot, 'README.md'),
+  path.join(repoRoot, 'dev-portal', 'public', 'index.html'),
+  path.join(repoRoot, 'dev-portal', 'public', 'styles.css'),
+  path.join(repoRoot, 'dev-portal', 'public', 'app.js'),
+];
+const secretPattern = new RegExp([
+  ['sk-', '[A-Za-z0-9]{20,}'].join(''),
+  ['xox', '[baprs]-'].join(''),
+  ['ghp_', '[A-Za-z0-9]{20,}'].join(''),
+  ['github', '_pat_'].join(''),
+  ['OPENAI', '_API_KEY=.*[A-Za-z0-9]'].join(''),
+].join('|'), 'u');
+
+const checks = [];
+
+function check(name, ok, details = {}) {
+  checks.push({ name, ok, ...details });
+}
+
+function readText(relativePath) {
+  return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+}
+
+function pngInfo(filePath) {
+  const bytes = fs.readFileSync(filePath);
+  const pngSignature = '89504e470d0a1a0a';
+  const signature = bytes.subarray(0, 8).toString('hex');
+  if (signature !== pngSignature) {
+    return { ok: false, size: bytes.length, reason: `Expected PNG signature, found ${signature}` };
+  }
+
+  return {
+    ok: true,
+    size: bytes.length,
+    width: bytes.readUInt32BE(16),
+    height: bytes.readUInt32BE(20),
+  };
+}
+
+for (const filePath of screenshotFiles) {
+  const info = fs.existsSync(filePath)
+    ? pngInfo(filePath)
+    : { ok: false, reason: 'Missing screenshot' };
+  const relativePath = path.relative(repoRoot, filePath);
+
+  check(`screenshot:${relativePath}`, Boolean(info.ok && info.width >= 1000 && info.height >= 600 && info.size >= 50000), info);
+}
+
+const index = readText('dev-portal/public/index.html');
+for (const asset of ['/styles.css', '/app.js', '/portal-icon.svg', '/favicon.svg']) {
+  check(`index references ${asset}`, index.includes(asset), { asset });
+}
+for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 'projects']) {
+  check(`index landmark ${snippet}`, index.includes(snippet), { snippet });
+}
+
+const styles = readText('dev-portal/public/styles.css');
+for (const selector of ['.empty-workspace', '.attention-panel', '.project-card', '.detail-dialog', '@media (max-width: 760px)']) {
+  check(`css contract ${selector}`, styles.includes(selector), { selector });
+}
+
+const app = readText('dev-portal/public/app.js');
+for (const renderer of ['renderEmptyState', 'renderAttentionList', 'primaryProjectAction']) {
+  check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
+}
+
+for (const filePath of textFiles) {
+  const relativePath = path.relative(repoRoot, filePath);
+  const text = fs.readFileSync(filePath, 'utf8');
+  check(`secret scan ${relativePath}`, !secretPattern.test(text), { path: relativePath });
+}
+
+const failures = checks.filter((item) => !item.ok);
+const report = {
+  ok: failures.length === 0,
+  checkedAt: new Date().toISOString(),
+  checks,
+};
+
+process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+
+if (failures.length) {
+  process.exitCode = 1;
+}

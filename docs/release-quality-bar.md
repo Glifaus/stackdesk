@@ -24,6 +24,7 @@ Local static checks:
 ```sh
 pnpm run check
 pnpm run supply-chain:check
+pnpm run portal:evidence
 pnpm run compose:check
 pnpm test
 ```
@@ -67,6 +68,7 @@ rg -n "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_A
 
 Visual checks:
 
+- `pnpm run portal:evidence`
 - desktop dashboard screenshot
 - add-project wizard screenshot
 - project detail screenshot
@@ -75,6 +77,7 @@ Visual checks:
 
 Current README evidence:
 
+- `docs/assets/screenshots/empty-workspace.png`
 - `docs/assets/screenshots/dashboard.png`
 - `docs/assets/screenshots/onboarding-preview.png`
 
