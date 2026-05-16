@@ -5,9 +5,16 @@ import path from 'node:path';
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const screenshotDir = path.join(repoRoot, 'docs', 'assets', 'screenshots');
 const screenshotFiles = [
-  path.join(screenshotDir, 'dashboard.png'),
-  path.join(screenshotDir, 'empty-workspace.png'),
-  path.join(screenshotDir, 'onboarding-preview.png'),
+  { filePath: path.join(screenshotDir, 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'empty-workspace.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'onboarding-preview.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'environment-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'environment-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
+  { filePath: path.join(screenshotDir, 'project-detail-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'project-detail-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
+  { filePath: path.join(screenshotDir, 'logs-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'logs-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
+  { filePath: path.join(screenshotDir, 'mobile-dashboard.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
 ];
 const textFiles = [
   path.join(repoRoot, 'README.md'),
@@ -49,13 +56,18 @@ function pngInfo(filePath) {
   };
 }
 
-for (const filePath of screenshotFiles) {
+for (const { filePath, minWidth, minHeight, minSize } of screenshotFiles) {
   const info = fs.existsSync(filePath)
     ? pngInfo(filePath)
     : { ok: false, reason: 'Missing screenshot' };
   const relativePath = path.relative(repoRoot, filePath);
 
-  check(`screenshot:${relativePath}`, Boolean(info.ok && info.width >= 1000 && info.height >= 600 && info.size >= 50000), info);
+  check(`screenshot:${relativePath}`, Boolean(info.ok && info.width >= minWidth && info.height >= minHeight && info.size >= minSize), {
+    ...info,
+    minWidth,
+    minHeight,
+    minSize,
+  });
 }
 
 const index = readText('dev-portal/public/index.html');

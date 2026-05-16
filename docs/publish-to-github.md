@@ -6,7 +6,7 @@ The repository already exists on GitHub as a private repository:
 
 Current local state:
 
-- repository path: `/Users/glifaus/Code/stackdesk`
+- repository path: local checkout path, for example `~/Code/stackdesk`
 - base branch: `main`
 - default working branch: `main`
 - remote: `origin`

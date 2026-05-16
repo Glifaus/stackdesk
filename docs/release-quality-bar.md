@@ -70,17 +70,35 @@ rg -n "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_A
 Visual checks:
 
 - `pnpm run portal:evidence`
+- `pnpm run portal:screenshots` when detail, logs, environment or mobile screenshots need to be regenerated; this intentionally uses an external Playwright/Chrome path instead of adding browser downloads to the default dependency tree
 - desktop dashboard screenshot
 - add-project wizard screenshot
 - project detail screenshot
 - logs view screenshot
+- environment view screenshot
 - mobile dashboard screenshot
+- mobile detail/logs/environment screenshots
 
-Current README evidence:
+Committed visual evidence:
 
 - `docs/assets/screenshots/empty-workspace.png`
 - `docs/assets/screenshots/dashboard.png`
 - `docs/assets/screenshots/onboarding-preview.png`
+- `docs/assets/screenshots/project-detail-desktop.png`
+- `docs/assets/screenshots/project-detail-mobile.png`
+- `docs/assets/screenshots/logs-desktop.png`
+- `docs/assets/screenshots/logs-mobile.png`
+- `docs/assets/screenshots/environment-desktop.png`
+- `docs/assets/screenshots/environment-mobile.png`
+- `docs/assets/screenshots/mobile-dashboard.png`
+
+Maintainer screenshot refresh example:
+
+```sh
+STACKDESK_PLAYWRIGHT_PACKAGE=/path/to/node_modules/playwright \
+STACKDESK_PLAYWRIGHT_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+pnpm run portal:screenshots
+```
 
 ## Semantic Recipe Contract
 

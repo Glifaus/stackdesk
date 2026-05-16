@@ -25,7 +25,7 @@ Included since `v0.1.3-private`:
   - rolls back partial writes on write failure
   - redacts secret-like fields in dry-run diffs, including YAML multiline block scalars
 - Added upgrade documentation for older private workspaces that appear empty after upgrading.
-- Dogfooded the migration against `/Users/glifaus/Code/Testing`:
+- Dogfooded the migration against a private legacy workspace:
   - migrated `testcraft`, `contract-api` and `mergelane`
   - confirmed all three stayed `running` in Traefik mode
   - replaced the old workspace-local portal with the current StackDesk portal mounted against the migrated workspace
@@ -104,9 +104,9 @@ Required evidence:
 - `pnpm run verify`: passed locally after the migration work.
 - `pnpm audit --prod`: passed with no known vulnerabilities.
 - `make release-check`: passed locally with real Docker access; a sandboxed run failed earlier because it could not access the Docker socket or `.test` DNS.
-- Real dry-run against `/Users/glifaus/Code/Testing`: detected 3 projects and planned 4 metadata writes with no conflicts.
-- Real apply against `/Users/glifaus/Code/Testing`: wrote `.dev-workspace/projects.yaml` plus normalized manifests for `testcraft`, `contract-api` and `mergelane`.
-- Real status against `/Users/glifaus/Code/Testing`: all 3 registered projects reported `running`, active mode `traefik`, and matching mode files.
+- Real dry-run against the private legacy workspace: detected 3 projects and planned 4 metadata writes with no conflicts.
+- Real apply against the private legacy workspace: wrote `.dev-workspace/projects.yaml` plus normalized manifests for `testcraft`, `contract-api` and `mergelane`.
+- Real status against the private legacy workspace: all 3 registered projects reported `running`, active mode `traefik`, and matching mode files.
 - `http://127.0.0.1:7777/api/overview`: current portal reports `StackDesk` `0.1.4` and 3 running projects.
 - `http://dev-portal.test/`: reachable through the existing Traefik instance.
 - Compatibility exception accepted for this private release: `testcraft` still publishes some direct localhost ports while recorded as Traefik mode. `migrate-legacy` preserves legacy Compose behavior to avoid breaking a working project; cleanup belongs in a separate project-specific hardening pass.

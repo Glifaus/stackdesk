@@ -20,11 +20,12 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 - CLI supports init, doctor, scan, preview, onboard, add, prepare, switch, start, stop, restart, status, logs, verify, backups and recipes.
 - Portal supports overview, add-project flow, project cards, project detail, logs, verify, backup history, mode-switch preview and workspace health.
 - Portal includes an environment view for workspace root, portal URLs, Traefik status, recipes and write-token metadata without exposing the token value or off-workspace token-file paths.
+- Committed visual evidence now covers empty workspace, dashboard, onboarding preview, project detail, logs, environment view and mobile dashboard.
 - Recipes cover generic Compose, Laravel Sail, Node/Vite, Node API, Python API and Go API.
 - Fixture tests cover registry safety, dry-runs, rollback-on-write-failure, path boundaries, recipe generation and Compose mode semantics.
 - Portal write APIs require a local token.
 - Demo credentials and secret-like event fields are redacted from API output.
-- Local dogfooding works against `/Users/glifaus/Code/Testing` with three projects running through Traefik.
+- Local dogfooding works against a private three-project workspace running through Traefik.
 - Traefik-mode direct host-port exposure is reported as a warning instead of silently hiding legacy publishes.
 
 ## Phase Status
@@ -44,16 +45,17 @@ These should be complete before calling the project an OSS beta:
 - Run `make release-check` on a clean local checkout.
 - Run `make runtime-smoke` with a StackDesk-managed sample workspace.
 - Add release evidence for OS, Docker version, Node version, commit hash and known limitations.
-- Capture missing screenshots:
+- Keep committed screenshots current when UI changes:
   - project detail
   - logs view
+  - environment view
   - mobile dashboard
 - Perform a lightweight accessibility pass:
   - keyboard path for scan, project actions and dialogs
   - focus states in dialogs
   - visible labels for icon/compact controls
   - color contrast for warning/ok badges
-- Capture environment view evidence for:
+- Keep environment view evidence current for:
   - workspace root
   - portal URL
   - Traefik URL
@@ -83,15 +85,14 @@ Do not call StackDesk stable until these are resolved:
 
 ## Next Execution Order
 
-1. Capture missing desktop/mobile screenshots for detail, logs and environment views.
-2. Run clean-machine install rehearsal and record evidence.
-3. Define and test the Docker image/release flow.
-4. Write the recipe authoring guide.
-5. Prepare the first OSS beta release notes.
+1. Run clean-machine install rehearsal and record evidence.
+2. Define and test the Docker image/release flow.
+3. Write the recipe authoring guide.
+4. Prepare the first OSS beta release notes.
 
 ## Current Private Workspace Note
 
-The live `/Users/glifaus/Code/Testing` dogfood workspace is healthy:
+The live private dogfood workspace is healthy:
 
 - `testcraft`: running in Traefik mode with a known legacy warning for four direct host ports.
 - `contract-api`: running in Traefik mode with no direct host-port publishes.

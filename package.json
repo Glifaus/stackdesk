@@ -9,11 +9,12 @@
     "devctl": "./devctl"
   },
   "scripts": {
-    "check": "node --check _dev/devctl.mjs && node --check _dev/lib/command-runner.mjs && node --check _dev/lib/devctl-core.mjs && node --check dev-portal/server.mjs && node --check dev-portal/public/app.js && node --check scripts/check-supply-chain.mjs && node --check scripts/dogfood-sample-workspace.mjs && node --check scripts/install-local-smoke.mjs && node --check scripts/portal-smoke.mjs && node --check scripts/portal-visual-evidence.mjs && node --check scripts/portal-interaction-evidence.mjs",
+    "check": "node --check _dev/devctl.mjs && node --check _dev/lib/command-runner.mjs && node --check _dev/lib/devctl-core.mjs && node --check dev-portal/server.mjs && node --check dev-portal/public/app.js && node --check scripts/check-supply-chain.mjs && node --check scripts/dogfood-sample-workspace.mjs && node --check scripts/install-local-smoke.mjs && node --check scripts/portal-smoke.mjs && node --check scripts/portal-visual-evidence.mjs && node --check scripts/portal-interaction-evidence.mjs && node --check scripts/portal-screenshot-evidence.mjs",
     "supply-chain:check": "node scripts/check-supply-chain.mjs",
     "install-local:smoke": "node scripts/install-local-smoke.mjs",
     "portal:evidence": "node scripts/portal-visual-evidence.mjs",
     "portal:interaction": "node scripts/portal-interaction-evidence.mjs",
+    "portal:screenshots": "node scripts/portal-screenshot-evidence.mjs",
     "compose:check": "docker compose -f _infra/traefik/compose.yaml config --quiet && docker compose -f dev-portal/compose.yaml config --quiet",
     "test": "node --test tests/*.test.mjs",
     "verify": "pnpm run check && pnpm run supply-chain:check && pnpm run install-local:smoke && pnpm run portal:evidence && pnpm run portal:interaction && pnpm run compose:check && pnpm test"
