@@ -75,7 +75,7 @@ Current coverage:
 ## Still Open
 
 - Laravel Sail recipe extraction.
-- Safer portal write mode and local token.
+- Safer portal write mode with local users and token fallback.
 - External recipe pack loading.
 
 ## Manager Note

@@ -48,6 +48,29 @@ function backupCount() {
   return fs.existsSync(backupDir) ? fs.readdirSync(backupDir).length : 0;
 }
 
+async function onboardingPreviewDigest(handleApiForTests, body) {
+  const params = new URLSearchParams({
+    path: body.path,
+    id: body.id,
+    name: body.name,
+    mode: body.mode ?? 'traefik',
+    start: body.start === false || body.start === 'false' ? '0' : '1',
+  });
+  if (body.https === true) {
+    params.set('https', '1');
+  }
+  if (body.http === true) {
+    params.set('http', '1');
+  }
+
+  const preview = await handleApiForTests('GET', `/api/projects/preview?${params.toString()}`);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.command, 'preview-onboarding');
+  assert.equal(preview.body.requiresPreviewDigest, true);
+  assert.match(preview.body.planDigest, /^[a-f0-9]{64}$/u);
+  return preview.body.planDigest;
+}
+
 test('portal preview endpoint returns onboarding plan without writing or requiring a token', async () => {
   const projectPath = copyNodeApiFixture('node-api-preview');
   const { handleApiForTests } = await portalModule;
@@ -60,11 +83,182 @@ test('portal preview endpoint returns onboarding plan without writing or requiri
   assert.equal(response.status, 200);
   assert.equal(response.body.ready, true);
   assert.equal(response.body.command, 'preview-onboarding');
+  assert.equal(response.body.requiresPreviewDigest, true);
+  assert.match(response.body.planDigest, /^[a-f0-9]{64}$/u);
   assert.deepEqual(response.body.plans.map((plan) => plan.command), ['add', 'prepare', 'switch']);
   assert.ok(response.body.summary.writeCount > 0);
   assert.ok(response.body.summary.commandCount > 0);
   assert.equal(fs.existsSync(path.join(portalStateDir, 'projects.yaml')), false);
   assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+});
+
+test('portal AI analyze endpoint is read-only and local-only', async () => {
+  const projectPath = copyNodeApiFixture('node-api-ai-analyze');
+  fs.writeFileSync(path.join(projectPath, 'setup.sh'), 'php artisan migrate:fresh --seed\n');
+  const { handleApiForTests } = await portalModule;
+
+  const response = await handleApiForTests(
+    'GET',
+    `/api/projects/ai/analyze?path=${encodeURIComponent(projectPath)}`,
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.command, 'ai-analyze');
+  assert.equal(response.body.provider, 'local-rule-engine');
+  assert.equal(response.body.privacy.sendsProjectFiles, false);
+  assert.ok(response.body.scripts.some((script) => script.file === 'setup.sh' && script.risk === 'danger'));
+  assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
+  assert.equal(fs.existsSync(path.join(portalStateDir, 'projects.yaml')), false);
+});
+
+test('portal AI analyze with OpenAI requested falls back locally when no key exists', async () => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  const previousProvider = process.env.STACKDESK_AI_PROVIDER;
+  const previousProjectEnv = process.env.STACKDESK_AI_USE_PROJECT_ENV;
+  const projectPath = copyNodeApiFixture('node-api-ai-openai-fallback');
+  const { handleApiForTests } = await portalModule;
+
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.STACKDESK_AI_PROVIDER;
+  delete process.env.STACKDESK_AI_USE_PROJECT_ENV;
+
+  try {
+    const response = await handleApiForTests(
+      'GET',
+      `/api/projects/ai/analyze?path=${encodeURIComponent(projectPath)}&provider=openai`,
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.command, 'ai-analyze');
+    assert.equal(response.body.provider, 'local-rule-engine');
+    assert.equal(response.body.remote.ok, false);
+    assert.equal(response.body.remote.requestedProvider, 'openai');
+    assert.equal(response.body.privacy.sendsProjectFiles, false);
+  } finally {
+    restoreEnv('OPENAI_API_KEY', previousKey);
+    restoreEnv('STACKDESK_AI_PROVIDER', previousProvider);
+    restoreEnv('STACKDESK_AI_USE_PROJECT_ENV', previousProjectEnv);
+  }
+});
+
+test('portal auth bootstrap login status and logout use HttpOnly sessions', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { handleApiForTests } = await importPortalForWorkspace(workspace, stateDir);
+
+  const bootstrap = await handleApiForTests(
+    'POST',
+    '/api/auth/bootstrap',
+    { origin: 'http://127.0.0.1:7777' },
+    { username: 'admin', password: 'stackdesk-secret' },
+  );
+  assert.equal(bootstrap.status, 201);
+  assert.equal(bootstrap.body.user.username, 'admin');
+  assert.equal(bootstrap.body.user.role, 'admin');
+  assert.match(bootstrap.headers['Set-Cookie'], /stackdesk_session=/);
+  assert.match(bootstrap.headers['Set-Cookie'], /HttpOnly/);
+  assert.match(bootstrap.headers['Set-Cookie'], /SameSite=Strict/);
+  assert.equal(JSON.stringify(bootstrap.body).includes('stackdesk-secret'), false);
+
+  const cookie = bootstrap.headers['Set-Cookie'].split(';')[0];
+  const status = await handleApiForTests('GET', '/api/auth/status', { cookie });
+  assert.equal(status.status, 200);
+  assert.equal(status.body.session.username, 'admin');
+  assert.equal(status.body.session.role, 'admin');
+  assert.equal(JSON.stringify(status.body).includes('passwordHash'), false);
+
+  const created = await handleApiForTests('POST', '/api/auth/users', {
+    origin: 'http://127.0.0.1:7777',
+    cookie,
+  }, { username: 'ops', role: 'operator', password: 'operator-secret' });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.user.username, 'ops');
+  assert.equal(created.body.user.role, 'operator');
+  assert.equal(JSON.stringify(created.body).includes('operator-secret'), false);
+  assert.equal(JSON.stringify(created.body).includes('passwordHash'), false);
+
+  const users = await handleApiForTests('GET', '/api/auth/users', { cookie });
+  assert.equal(users.status, 200);
+  assert.deepEqual(users.body.users.map((user) => user.username).sort(), ['admin', 'ops']);
+  assert.equal(JSON.stringify(users.body).includes('passwordHash'), false);
+
+  const login = await handleApiForTests(
+    'POST',
+    '/api/auth/login',
+    { origin: 'http://127.0.0.1:7777' },
+    { username: 'ops', password: 'operator-secret' },
+  );
+  const operatorCookie = login.headers['Set-Cookie'].split(';')[0];
+  await assert.rejects(
+    () => handleApiForTests('POST', '/api/auth/users', {
+      origin: 'http://127.0.0.1:7777',
+      cookie: operatorCookie,
+    }, { username: 'viewer', role: 'viewer', password: 'viewer-secret' }),
+    /operator/,
+  );
+
+  const logout = await handleApiForTests('POST', '/api/auth/logout', {
+    origin: 'http://127.0.0.1:7777',
+    cookie,
+  }, {});
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers['Set-Cookie'], /Max-Age=0/);
+});
+
+test('portal reveals demo credentials only through explicit admin-protected endpoint', async () => {
+  const projectPath = copyNodeApiFixture('node-api-secret-reveal');
+  const { createPortalSessionForTests, handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const onboardBody = { path: projectPath, id: 'node-api-secret-reveal', name: 'Node Api Secret Reveal', mode: 'traefik', start: false };
+    const previewDigest = await onboardingPreviewDigest(handleApiForTests, onboardBody);
+    const onboard = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { ...onboardBody, previewDigest },
+    );
+    assert.equal(onboard.status, 201);
+
+    const registryPath = path.join(portalStateDir, 'projects.yaml');
+    const registry = YAML.parse(fs.readFileSync(registryPath, 'utf8'));
+    const project = registry.projects.find((item) => item.id === 'node-api-secret-reveal');
+    project.demoUsers = [{
+      email: 'admin@example.test',
+      password: 'visible-only-after-admin-reveal',
+      role: 'Admin demo',
+    }];
+    fs.writeFileSync(registryPath, YAML.stringify(registry));
+
+    const overview = await handleApiForTests('GET', '/api/overview');
+    assert.equal(overview.status, 200);
+    assert.equal(JSON.stringify(overview.body).includes('visible-only-after-admin-reveal'), false);
+    const redactedProject = overview.body.projects.find((item) => item.id === 'node-api-secret-reveal');
+    assert.equal(redactedProject.demoUsers[0].hasPassword, true);
+
+    const operatorSession = createPortalSessionForTests({ username: 'ops-reveal', role: 'operator' });
+    await assert.rejects(
+      () => handleApiForTests('POST', '/api/projects/node-api-secret-reveal/demo-credentials', {
+        origin: 'http://127.0.0.1:7777',
+        cookie: `stackdesk_session=${operatorSession}`,
+      }, {}),
+      /operator/,
+    );
+
+    const adminSession = createPortalSessionForTests({ username: 'admin-reveal', role: 'admin' });
+    const revealed = await handleApiForTests('POST', '/api/projects/node-api-secret-reveal/demo-credentials', {
+      origin: 'http://127.0.0.1:7777',
+      cookie: `stackdesk_session=${adminSession}`,
+    }, {});
+    assert.equal(revealed.status, 200);
+    assert.equal(revealed.body.scope, 'declared-demo-users-only');
+    assert.equal(revealed.body.databaseScanned, false);
+    assert.equal(revealed.body.users[0].password, 'visible-only-after-admin-reveal');
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
 });
 
 test('portal onboard endpoint applies add prepare and switch through one write action', async () => {
@@ -75,11 +269,13 @@ test('portal onboard endpoint applies add prepare and switch through one write a
   process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
 
   try {
+    const onboardBody = { path: projectPath, id: 'node-api-onboard', name: 'Node Api Onboard', mode: 'traefik', start: false };
+    const previewDigest = await onboardingPreviewDigest(handleApiForTests, onboardBody);
     const response = await handleApiForTests(
       'POST',
       '/api/projects/onboard',
       { 'x-stackdesk-write-token': 'test-token' },
-      { path: projectPath, id: 'node-api-onboard', name: 'Node Api Onboard', mode: 'traefik', start: false },
+      { ...onboardBody, previewDigest },
     );
 
     assert.equal(response.status, 201);
@@ -101,6 +297,119 @@ test('portal onboard endpoint applies add prepare and switch through one write a
   }
 });
 
+test('portal can create and restore manual backups with confirmation', async () => {
+  const projectPath = copyNodeApiFixture('node-api-manual-backup');
+  const { handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const onboardBody = { path: projectPath, id: 'node-api-manual-backup', name: 'Node Api Manual Backup', mode: 'traefik', start: false };
+    const previewDigest = await onboardingPreviewDigest(handleApiForTests, onboardBody);
+    const onboard = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { ...onboardBody, previewDigest },
+    );
+    assert.equal(onboard.status, 201);
+
+    const envPath = path.join(projectPath, '.env');
+    fs.appendFileSync(envPath, '\nMANUAL_BACKUP_ORIGINAL=yes\n');
+    const created = await handleApiForTests(
+      'POST',
+      '/api/projects/node-api-manual-backup/backups',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { label: 'manual-ui' },
+    );
+    assert.equal(created.status, 201);
+    assert.equal(created.body.command, 'backup');
+    assert.equal(created.body.backup.label, 'manual-ui');
+    assert.ok(created.body.backup.files.some((file) => file.source === '.env'));
+
+    fs.writeFileSync(envPath, 'BROKEN_BY_TEST=yes\n');
+    await assert.rejects(
+      () => handleApiForTests(
+        'POST',
+        `/api/projects/node-api-manual-backup/backups/${encodeURIComponent(created.body.backup.id)}/restore`,
+        { 'x-stackdesk-write-token': 'test-token' },
+        { confirm: 'wrong-project' },
+      ),
+      /Restore confirmation/u,
+    );
+
+    const restored = await handleApiForTests(
+      'POST',
+      `/api/projects/node-api-manual-backup/backups/${encodeURIComponent(created.body.backup.id)}/restore`,
+      { 'x-stackdesk-write-token': 'test-token' },
+      { confirm: 'node-api-manual-backup' },
+    );
+
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body.command, 'restore-backup');
+    assert.equal(restored.body.restoredFrom.id, created.body.backup.id);
+    assert.ok(restored.body.preRestoreBackup.id.includes('pre-restore-manual-ui'));
+    assert.equal(fs.readFileSync(envPath, 'utf8').includes('MANUAL_BACKUP_ORIGINAL=yes'), true);
+    assert.equal(fs.readFileSync(envPath, 'utf8').includes('BROKEN_BY_TEST=yes'), false);
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
+});
+
+test('portal remove endpoint unregisters without deleting project files', async () => {
+  const projectPath = copyNodeApiFixture('node-api-remove');
+  const { handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const onboardBody = { path: projectPath, id: 'node-api-remove', name: 'Node Api Remove', mode: 'traefik', start: false };
+    const previewDigest = await onboardingPreviewDigest(handleApiForTests, onboardBody);
+    const onboard = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { ...onboardBody, previewDigest },
+    );
+    assert.equal(onboard.status, 201);
+
+    const preview = await handleApiForTests('GET', '/api/projects/node-api-remove/remove-preview');
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.command, 'remove');
+    assert.equal(preview.body.dryRun, true);
+    assert.equal(preview.body.summary.writeCount, 1);
+    assert.match(preview.body.planDigest, /^[a-f0-9]{64}$/u);
+
+    await assert.rejects(
+      () => handleApiForTests(
+        'DELETE',
+        '/api/projects/node-api-remove',
+        { 'x-stackdesk-write-token': 'test-token' },
+        { previewDigest: '0'.repeat(64) },
+      ),
+      /Remove preview is stale/u,
+    );
+
+    const removed = await handleApiForTests(
+      'DELETE',
+      '/api/projects/node-api-remove',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { previewDigest: preview.body.planDigest },
+    );
+    assert.equal(removed.status, 200);
+    assert.equal(removed.body.removed, true);
+    assert.equal(removed.body.id, 'node-api-remove');
+    assert.equal(removed.body.note.includes('Docker volumes were not removed'), true);
+
+    const registry = YAML.parse(fs.readFileSync(path.join(portalStateDir, 'projects.yaml'), 'utf8'));
+    assert.equal(registry.projects.some((project) => project.id === 'node-api-remove'), false);
+    assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), true);
+    assert.equal(fs.existsSync(path.join(projectPath, 'compose.yaml')), true);
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
+});
+
 test('portal switch preview is read-only and switch apply remains token protected', async () => {
   const ownerPath = copyNodeApiFixture('node-api-switch-port-owner');
   const projectPath = copyNodeApiFixture('node-api-switch-preview');
@@ -110,19 +419,23 @@ test('portal switch preview is read-only and switch apply remains token protecte
   process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
 
   try {
+    const ownerBody = { path: ownerPath, id: 'node-api-switch-port-owner', name: 'Node Api Switch Port Owner', mode: 'traefik', start: false };
+    const ownerPreviewDigest = await onboardingPreviewDigest(handleApiForTests, ownerBody);
     const owner = await handleApiForTests(
       'POST',
       '/api/projects/onboard',
       { 'x-stackdesk-write-token': 'test-token' },
-      { path: ownerPath, id: 'node-api-switch-port-owner', name: 'Node Api Switch Port Owner', mode: 'traefik', start: false },
+      { ...ownerBody, previewDigest: ownerPreviewDigest },
     );
     assert.equal(owner.status, 201);
 
+    const onboardBody = { path: projectPath, id: 'node-api-switch-preview', name: 'Node Api Switch Preview', mode: 'traefik', start: false };
+    const previewDigest = await onboardingPreviewDigest(handleApiForTests, onboardBody);
     const onboard = await handleApiForTests(
       'POST',
       '/api/projects/onboard',
       { 'x-stackdesk-write-token': 'test-token' },
-      { path: projectPath, id: 'node-api-switch-preview', name: 'Node Api Switch Preview', mode: 'traefik', start: false },
+      { ...onboardBody, previewDigest },
     );
     assert.equal(onboard.status, 201);
     assert.equal(onboard.body.activeMode, 'traefik');
@@ -158,7 +471,7 @@ test('portal switch preview is read-only and switch apply remains token protecte
         {},
         { mode: 'localhost', start: false },
       ),
-      /Write token is required/,
+      /Write token or portal login is required/,
     );
 
     await assert.rejects(
@@ -193,6 +506,16 @@ test('portal switch preview is read-only and switch apply remains token protecte
       'GET',
       '/api/projects/node-api-switch-preview/switch-preview?mode=localhost&start=0',
     );
+    await assert.rejects(
+      () => handleApiForTests(
+        'POST',
+        '/api/projects/node-api-switch-preview/switch',
+        { 'x-stackdesk-write-token': 'test-token' },
+        { mode: 'localhost', start: true, previewDigest: freshPreview.body.planDigest },
+      ),
+      /Switch preview is stale/,
+    );
+
     const applied = await handleApiForTests(
       'POST',
       '/api/projects/node-api-switch-preview/switch',
@@ -202,6 +525,22 @@ test('portal switch preview is read-only and switch apply remains token protecte
     assert.equal(applied.status, 200);
     assert.equal(applied.body.activeMode, 'localhost');
     assert.equal(backupCount(), beforeBackups + 1);
+
+    const traefikPreview = await handleApiForTests(
+      'GET',
+      '/api/projects/node-api-switch-preview/switch-preview?mode=traefik&start=0',
+    );
+    assert.match(traefikPreview.body.planDigest, /^[a-f0-9]{64}$/u);
+
+    const traefikApplied = await handleApiForTests(
+      'POST',
+      '/api/projects/node-api-switch-preview/switch',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { mode: 'traefik', start: 'false', stopFirst: '0', previewDigest: traefikPreview.body.planDigest },
+    );
+    assert.equal(traefikApplied.status, 200);
+    assert.equal(traefikApplied.body.activeMode, 'traefik');
+    assert.equal(backupCount(), beforeBackups + 2);
   } finally {
     restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
   }
@@ -222,13 +561,16 @@ test('portal API flow records scan preview onboard and overview contracts', asyn
     assert.equal(scan.body.recipe, 'node-api');
     assert.equal(scan.body.appService, 'api');
 
+    const onboardBody = { path: projectPath, id: 'node-api-flow', name: 'Node Api Flow', mode: 'traefik', start: false };
     const preview = await handleApiForTests(
       'GET',
-      `/api/projects/preview?path=${encodeURIComponent(projectPath)}&mode=traefik&start=0`,
+      `/api/projects/preview?path=${encodeURIComponent(projectPath)}&id=node-api-flow&name=${encodeURIComponent('Node Api Flow')}&mode=traefik&start=0`,
     );
     assert.equal(preview.status, 200);
     assert.equal(preview.body.ready, true);
     assert.equal(preview.body.command, 'preview-onboarding');
+    assert.match(preview.body.planDigest, /^[a-f0-9]{64}$/u);
+    assert.equal(preview.body.requiresPreviewDigest, true);
     assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), false);
 
     await assert.rejects(
@@ -236,16 +578,26 @@ test('portal API flow records scan preview onboard and overview contracts', asyn
         'POST',
         '/api/projects/onboard',
         {},
-        { path: projectPath, id: 'node-api-flow', name: 'Node Api Flow', mode: 'traefik', start: false },
+        onboardBody,
       ),
-      /Write token is required/,
+      /Write token or portal login is required/,
+    );
+
+    await assert.rejects(
+      () => handleApiForTests(
+        'POST',
+        '/api/projects/onboard',
+        { 'x-stackdesk-write-token': 'test-token' },
+        onboardBody,
+      ),
+      /Onboarding preview is required/u,
     );
 
     const onboard = await handleApiForTests(
       'POST',
       '/api/projects/onboard',
       { 'x-stackdesk-write-token': 'test-token' },
-      { path: projectPath, id: 'node-api-flow', name: 'Node Api Flow', mode: 'traefik', start: false },
+      { ...onboardBody, previewDigest: preview.body.planDigest },
     );
     assert.equal(onboard.status, 201);
     assert.equal(onboard.body.id, 'node-api-flow');
@@ -279,11 +631,13 @@ test('portal overview never exposes raw demo user passwords', async () => {
   process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
 
   try {
+    const onboardBody = { path: projectPath, id: 'node-api-secret-redaction', name: 'Node Api Secret Redaction', mode: 'traefik', start: false };
+    const previewDigest = await onboardingPreviewDigest(handleApiForTests, onboardBody);
     const onboard = await handleApiForTests(
       'POST',
       '/api/projects/onboard',
       { 'x-stackdesk-write-token': 'test-token' },
-      { path: projectPath, id: 'node-api-secret-redaction', name: 'Node Api Secret Redaction', mode: 'traefik', start: false },
+      { ...onboardBody, previewDigest },
     );
     assert.equal(onboard.status, 201);
 
@@ -293,6 +647,7 @@ test('portal overview never exposes raw demo user passwords', async () => {
     project.demoUsers = [{
       email: 'admin@example.test',
       password: 'super-secret-demo-password',
+      passwordRef: '1password:stackdesk/demo-admin',
       role: 'Admin',
     }];
     fs.writeFileSync(registryPath, YAML.stringify(registry));
@@ -304,7 +659,69 @@ test('portal overview never exposes raw demo user passwords', async () => {
     const redactedProject = overview.body.projects.find((item) => item.id === 'node-api-secret-redaction');
     assert.equal(redactedProject.demoUsers[0].email, 'admin@example.test');
     assert.equal(redactedProject.demoUsers[0].hasPassword, true);
+    assert.equal(redactedProject.demoUsers[0].credentialRef, '1password:stackdesk/demo-admin');
+    assert.equal(redactedProject.demoUsers[0].credentialSource, 'metadata local StackDesk');
     assert.equal(Object.hasOwn(redactedProject.demoUsers[0], 'password'), false);
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
+});
+
+test('portal project write responses redact raw demo user passwords', async () => {
+  const projectPath = copyNodeApiFixture('node-api-write-redaction');
+  const { handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const onboardBody = { path: projectPath, id: 'node-api-write-redaction', name: 'Node Api Write Redaction', mode: 'traefik', start: false };
+    const previewDigest = await onboardingPreviewDigest(handleApiForTests, onboardBody);
+    const onboard = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { ...onboardBody, previewDigest },
+    );
+    assert.equal(onboard.status, 201);
+
+    const registryPath = path.join(portalStateDir, 'projects.yaml');
+    const registry = YAML.parse(fs.readFileSync(registryPath, 'utf8'));
+    const project = registry.projects.find((item) => item.id === 'node-api-write-redaction');
+    project.demoUsers = [{
+      email: 'admin@example.test',
+      password: 'write-response-secret',
+      passwordRef: 'seed:admin-password',
+      role: 'Admin',
+    }];
+    fs.writeFileSync(registryPath, YAML.stringify(registry));
+
+    const prepared = await handleApiForTests(
+      'POST',
+      '/api/projects/node-api-write-redaction/prepare',
+      { 'x-stackdesk-write-token': 'test-token' },
+      {},
+    );
+    assert.equal(prepared.status, 200);
+    assert.equal(JSON.stringify(prepared.body).includes('write-response-secret'), false);
+    assert.equal(prepared.body.demoUsers[0].hasPassword, true);
+    assert.equal(prepared.body.demoUsers[0].credentialRef, 'seed:admin-password');
+    assert.equal(Object.hasOwn(prepared.body.demoUsers[0], 'password'), false);
+
+    const preview = await handleApiForTests(
+      'GET',
+      '/api/projects/node-api-write-redaction/switch-preview?mode=localhost&start=0',
+    );
+    const switched = await handleApiForTests(
+      'POST',
+      '/api/projects/node-api-write-redaction/switch',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { mode: 'localhost', start: 'false', previewDigest: preview.body.planDigest },
+    );
+    assert.equal(switched.status, 200);
+    assert.equal(switched.body.activeMode, 'localhost');
+    assert.equal(JSON.stringify(switched.body).includes('write-response-secret'), false);
+    assert.equal(switched.body.demoUsers[0].hasPassword, true);
+    assert.equal(Object.hasOwn(switched.body.demoUsers[0], 'password'), false);
   } finally {
     restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
   }

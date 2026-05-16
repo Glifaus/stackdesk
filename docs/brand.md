@@ -1,14 +1,14 @@
 # Brand System
 
-StackDesk should feel like a calm local operations desk: practical, compact, trustworthy and a little distinctive.
+StackDesk should feel like a local operations desk for admins: practical, compact, trustworthy and direct.
 
 ## Tagline
 
-Run, route and manage local development stacks from one dashboard.
+Admin local para muchos stacks Docker Compose con Traefik.
 
 Short variant:
 
-One desk for every local stack.
+Admin local de stacks.
 
 ## Product Name
 
@@ -21,7 +21,7 @@ The CLI name can change later, but keeping `devctl` avoids breaking the current 
 
 ## Local URLs
 
-- Portal: `http://stackdesk.test`
+- Portal: `https://stackdesk.test`
 - Fallback: `http://127.0.0.1:7777`
 - Traefik: `http://traefik.test/dashboard/`
 

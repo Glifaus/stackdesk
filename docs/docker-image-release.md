@@ -9,7 +9,7 @@ The image lane exists so releases can be tested without relying on host `node_mo
 
 ## Image Name
 
-Private and future OSS image name:
+Public image name:
 
 ```text
 ghcr.io/glifaus/stackdesk
@@ -36,11 +36,11 @@ Use immutable tags first:
 
 ```text
 ghcr.io/glifaus/stackdesk:sha-<short-sha>
-ghcr.io/glifaus/stackdesk:0.1.5-private
-ghcr.io/glifaus/stackdesk:0.1.0-beta.1
+ghcr.io/glifaus/stackdesk:0.2.0
+ghcr.io/glifaus/stackdesk:0.2.1
 ```
 
-Do not use `latest` before a stable public release. If a rolling channel is needed after CI and image smoke are reliable, use:
+Do not use `latest` until the maintainer intentionally opts into a rolling stable channel. If a rolling channel is needed before then, use:
 
 ```text
 ghcr.io/glifaus/stackdesk:edge
@@ -66,7 +66,7 @@ The smoke test:
 
 - builds the root `Dockerfile`
 - starts the image without mounting the StackDesk source checkout
-- mounts a temporary workspace at the same absolute path inside and outside the container so Docker Compose sees host-compatible paths through the Docker socket
+- mounts a temporary workspace at the same absolute path inside and outside the container so Docker Compose sees host-compatible paths through the StackDesk Docker socket proxy
 - runs the portal as the image default non-root user
 - applies `--read-only`, `--cap-drop ALL`, `no-new-privileges` and `tmpfs /tmp`
 - checks `/api/system`, `/api/overview`, `/api/doctor` and `/favicon.svg`
@@ -95,8 +95,8 @@ The publish workflow uses:
 - explicit `workflow_dispatch`
 - image smoke before push
 - immutable `sha-<short-sha>` tag for every published image
-- optional release tag such as `0.1.5-private` or `0.1.0-beta.1`
-- no `latest` tag before a stable public release
+- optional release tag such as `0.2.0`
+- no `latest` tag unless explicitly chosen for a stable rolling channel
 
 Dry-run the publish lane:
 
@@ -104,10 +104,10 @@ Dry-run the publish lane:
 gh workflow run "Publish Image" --field publish=false
 ```
 
-Publish a private release image intentionally:
+Publish a release image intentionally:
 
 ```sh
-gh workflow run "Publish Image" --field publish=true --field release_tag=0.1.5-private
+gh workflow run "Publish Image" --field publish=true --field release_tag=0.2.0
 ```
 
 ## Runtime Model
@@ -121,9 +121,9 @@ The release image contains:
 - StackDesk portal
 - production `pnpm` dependencies
 
-The image defaults to `USER node`. When using the portal to control Docker, run it with Docker socket access and the right host group, usually through Compose. Do not expose the portal to public networks.
+The image defaults to `USER node`. When using the portal to control Docker, run it through the Compose stack so Docker access goes through the bundled `docker-socket-proxy` sidecar. Do not expose the portal to public networks.
 
-The Docker socket gives the portal effective control over local Docker. This is a deliberate local-development tradeoff and remains the main security limitation of the containerized portal.
+The Docker API remains powerful even behind a narrow proxy. StackDesk blocks shell exec and volume deletion endpoints by default, but anyone with write access to the portal can still start, stop and create local containers.
 
 ## Dev Lane Compatibility
 
@@ -143,11 +143,11 @@ Before publishing any image:
 - `make image-smoke` passes
 - `STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal` passes
 - the image workflow is green on the release commit
-- the release notes include image tag, commit SHA, OS/Docker versions and known Docker socket limitation
+- the release notes include image tag, commit SHA, OS/Docker versions and known Docker proxy limitations
 - no `.env`, `.dev-workspace`, backups, rehearsal logs, local project folders or screenshots with private data are included in the image context
 
 ## Current Decision
 
-StackDesk now has a tested self-contained image lane and a manual GHCR workflow that defaults to dry-run. Actual image publication remains an explicit maintainer action while the repository is a private proving ground.
+StackDesk has a tested self-contained image lane and a manual GHCR workflow that defaults to dry-run. Actual image publication remains an explicit maintainer action.
 
-Next release step: run the manual publish lane as a dry-run on the release commit, then publish only if the private release checklist is green.
+Next release step: run the manual publish lane as a dry-run on the release commit, then publish only if the public release checklist is green.

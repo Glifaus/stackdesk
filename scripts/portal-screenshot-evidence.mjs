@@ -47,8 +47,8 @@ const overviewPayload = {
       serviceSummary: { total: 3, running: 3, stopped: 0, unhealthy: 0 },
       backupSummary: { count: 2, latestReason: 'onboard', latestAt: '2026-05-16T10:05:00.000Z' },
       demoUsers: [
-        { label: 'Admin', email: 'admin@example.test', password: 'stackdesk-demo' },
-        { label: 'Reviewer', email: 'reviewer@example.test', password: 'stackdesk-demo' },
+        { role: 'Admin', email: 'admin@example.test', hasPassword: true, credentialRef: 'seed:admin-password', credentialSource: 'dev.project.yaml' },
+        { role: 'Reviewer', email: 'reviewer@example.test', hasPassword: true, credentialRef: 'seed:reviewer-password', credentialSource: 'dev.project.yaml' },
       ],
     },
   ],

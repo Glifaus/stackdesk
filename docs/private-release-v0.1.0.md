@@ -18,10 +18,10 @@ This document tracks the first private release candidate for StackDesk. It is no
 
 Included:
 
-- CLI: `init`, `doctor`, `scan`, `preview`, `onboard`, `add`, `prepare`, `switch`, `start`, `stop`, `restart`, `status`, `logs`, `verify`, `recipes`
-- Portal: overview, project cards, status, logs, verify, scan, preview, onboard, safe mode switch preview
+- CLI: `init`, `doctor`, `scan`, `preview`, `onboard`, `add`, `prepare`, `switch`, `remove`, `unregister`, `start`, `stop`, `restart`, `status`, `logs`, `verify`, `recipes`
+- Portal: overview, project cards, status, logs, verify, scan, preview, onboard, safe mode switch preview, safe unregister preview
 - Recipes: `generic-compose`, `laravel-sail`, `node-vite`, `node-api`
-- Safety: workspace path boundaries, symlink protection, local write token, sanitized diffs, backups, rollback on file-write failure
+- Safety: workspace path boundaries, symlink protection, local auth plus token fallback, sanitized diffs, backups, rollback on file-write failure
 - Harness: syntax checks, Compose config checks, CLI smoke tests, portal API tests, GitHub Actions
 - Install path: repo-clone install docs, local CLI symlink installer and conservative uninstaller
 
@@ -57,7 +57,7 @@ Required evidence:
 - latest GitHub Actions `Verify` passes on the commit that will be tagged
 - README screenshots exist and do not expose secrets
 - open issues are understood and not release-blocking
-- `SECURITY.md` reflects the current portal write-token model
+- `SECURITY.md` reflects the current portal auth and token-fallback model
 
 ## Known Non-Blocking Items
 
@@ -65,7 +65,7 @@ Required evidence:
 - README screenshots currently use fixture/demo workspaces.
 - Installation is repo-clone based, with `make install-local` for an optional local command.
 - Dependency install uses pinned pnpm with supply-chain guardrails.
-- Portal write UX still uses a local token prompt.
+- Portal auth UX now supports local users, with the token prompt kept as an admin fallback.
 
 ## Tagging
 

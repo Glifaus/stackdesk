@@ -1,51 +1,68 @@
 # Uninstall StackDesk
 
-StackDesk's private release install is intentionally light: a cloned repository, Node dependencies, Docker Compose services and an optional local CLI symlink.
+StackDesk's install is intentionally light: a cloned repository, Node dependencies, Docker Compose services, local state in the workspace and optional local command symlinks.
 
-## Stop Services
+## Guided Cleanup
+
+Use the guided uninstaller from the repository:
+
+```sh
+./uninstall.sh
+```
+
+Or, after installing the local command:
+
+```sh
+stackdesk uninstall
+```
+
+By default it offers to:
+
+- stop the StackDesk portal and Docker socket proxy sidecar
+- stop StackDesk Traefik
+- remove the `stackdesk` and `stackdesk-devctl` symlinks when they point to this checkout
+
+It preserves project files, Docker volumes, workspace state, backups, local certificates and the shared Docker network unless you explicitly request cleanup flags.
+
+Preview everything without prompts:
+
+```sh
+./uninstall.sh --dry-run
+./uninstall.sh --dry-run --json
+```
+
+## Optional Cleanup Flags
+
+Use these only after reading the plan:
+
+```sh
+./uninstall.sh --remove-state
+./uninstall.sh --remove-certs
+./uninstall.sh --untrust-local-cert
+./uninstall.sh --remove-node-modules
+./uninstall.sh --remove-network
+```
+
+Notes:
+
+- `--remove-state` deletes `.dev-workspace`, including registry, backups, audit log, local users and portal token for the selected workspace.
+- `--remove-certs` deletes generated local Traefik certificate files from the StackDesk checkout.
+- `--untrust-local-cert` removes the StackDesk local root CA from the OS/user trust store where StackDesk supports automation.
+- `--remove-network` deletes Docker network `web`; do this only if no other local tool uses that network.
+
+## Manual Commands
 
 From the StackDesk repository:
 
 ```sh
 make down
-```
-
-This stops the StackDesk portal and Traefik stack. It does not stop projects you started separately unless they were registered and you stop them through `devctl`.
-
-## Remove The Local CLI
-
-```sh
 make uninstall-local
 ```
 
-The uninstaller only removes the configured symlink when it points back to this repository's `devctl`. It refuses to delete unrelated files.
-
-If you customized installation:
+Remove workspace state manually only when you no longer need the registry or backups:
 
 ```sh
-STACKDESK_BIN_DIR=/usr/local/bin STACKDESK_COMMAND_NAME=stackdesk make uninstall-local
+rm -rf /path/to/workspace/.dev-workspace
 ```
 
-## Remove Workspace State
-
-StackDesk stores workspace state in the workspace it manages:
-
-- `.dev-workspace/projects.yaml`
-- `.dev-workspace/backups`
-- `.dev-workspace/portal-write-token`
-
-Remove that directory manually only when you no longer need the registry or backups.
-
-## Remove Docker Network
-
-StackDesk uses the external Docker network `web` for Traefik routing. Other local tools may use the same network, so it is not removed automatically.
-
-Only remove it when you are sure nothing else uses it:
-
-```sh
-docker network rm web
-```
-
-## Remove The Repository
-
-After stopping services and removing the optional CLI symlink, delete the cloned repository if you no longer need it.
+Then delete the cloned repository if you no longer need it.

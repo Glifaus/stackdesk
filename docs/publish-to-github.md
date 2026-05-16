@@ -1,6 +1,6 @@
 # Publish To GitHub
 
-The repository already exists on GitHub as a private repository:
+The repository exists on GitHub:
 
 - `https://github.com/Glifaus/stackdesk`
 
@@ -10,7 +10,7 @@ Current local state:
 - base branch: `main`
 - default working branch: `main`
 - remote: `origin`
-- visibility: private
+- visibility: maintainer-controlled. Keep it private until the owner explicitly decides to publish it.
 
 ## Current GitHub Setup
 
@@ -18,7 +18,7 @@ Current local state:
 - GitHub Actions runs a non-publishing Docker image smoke for pushes and pull requests.
 - Labels, milestones and issue templates are configured.
 - Branch protection is tracked in issue `#1`.
-- Full branch protection is currently blocked by GitHub private-repo plan limits unless the repo is made public or upgraded.
+- Branch protection should be reviewed before public announcement or broader contributor access.
 
 ## Useful Commands
 
@@ -36,12 +36,12 @@ Push current work:
 git push origin main
 ```
 
-Create a private release tag when the quality bar is green:
+Create a public release tag when the quality bar is green:
 
 ```sh
-git tag -a v0.1.4-private -m "StackDesk v0.1.4 private release candidate"
-git push origin v0.1.4-private
-gh release create v0.1.4-private --repo Glifaus/stackdesk --title "StackDesk v0.1.4 private release candidate" --notes-file docs/releases/v0.1.4-private.md
+git tag -a v0.2.0 -m "StackDesk v0.2.0"
+git push origin v0.2.0
+gh release create v0.2.0 --repo Glifaus/stackdesk --title "StackDesk v0.2.0" --notes-file docs/releases/v0.2.0.md
 ```
 
 The Docker image publish workflow is manual-only and dry-run by default. The image name is:
@@ -61,19 +61,19 @@ gh workflow run "Publish Image" --field publish=false
 Publish only after reviewing the release checklist:
 
 ```sh
-gh workflow run "Publish Image" --field publish=true --field release_tag=0.1.5-private
+gh workflow run "Publish Image" --field publish=true --field release_tag=0.2.0
 ```
 
 The workflow always prepares an immutable `sha-<short-sha>` image tag and rejects `latest`.
 
-## Public/Open-Source Later
+## Public/Open-Source Switch
 
 Before changing visibility:
 
-- run the private release checklist
+- run the public release checklist
 - remove local/private screenshots if any contain machine-specific details
 - confirm branch protection or equivalent CI gating
 - review `SECURITY.md`
-- decide whether the first public tag should be `v0.1.0` or a later release
+- confirm the first public tag, currently planned as `v0.2.0`
 
-The private repo should remain the proving ground until installation and release docs are repeatable on a clean machine.
+Do not change repository visibility from automation unless the owner has explicitly approved that final switch.

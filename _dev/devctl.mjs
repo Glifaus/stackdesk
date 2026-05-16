@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import {
   addProject,
+  analyzeProjectWithAi,
+  createProjectBackup,
   doctorWorkspace,
+  initTraefikTls,
   infraUp,
   initWorkspace,
   listProjectBackups,
@@ -13,12 +16,18 @@ import {
   prepareProject,
   previewProjectOnboarding,
   readRegistry,
+  removeProject,
   restartProject,
+  restoreProjectBackup,
   scanProject,
+  sanitizeProjectOutput,
   startProject,
   statusProject,
   stopProject,
   switchProject,
+  traefikTlsStatus,
+  trustTraefikTls,
+  untrustTraefikTls,
   verifyProject,
 } from './lib/devctl-core.mjs';
 
@@ -58,6 +67,23 @@ const COMMAND_HELP = new Map([
     usage: ['./devctl scan <path>'],
     examples: ['./devctl scan examples/fixtures/generic-compose'],
   }],
+  ['ai', {
+    summary: 'Analyze a project with the StackDesk assistant.',
+    usage: ['./devctl ai analyze <path>', './devctl analyze <path>'],
+    options: [
+      '--provider <local|openai>   Defaults to local unless STACKDESK_AI_PROVIDER is set.',
+      '--model <name>              OpenAI model override when --provider openai is used.',
+      '--max-output-tokens <n>     OpenAI output budget override. Defaults to 3200.',
+      '--allow-project-env-key     Allow reading OPENAI_API_KEY from the scanned project .env.',
+      'Local mode does not send project files to an external provider. OpenAI mode sends only a redacted context pack.',
+    ],
+    examples: ['./devctl ai analyze /path/to/project', './devctl analyze examples/fixtures/node-api'],
+  }],
+  ['analyze', {
+    summary: 'Alias for ai analyze.',
+    usage: ['./devctl analyze <path>'],
+    examples: ['./devctl analyze /path/to/project'],
+  }],
   ['add', {
     summary: 'Register a project in the workspace registry.',
     usage: ['./devctl add <path> [--id id] [--name name] [--dry-run]'],
@@ -75,6 +101,8 @@ const COMMAND_HELP = new Map([
     options: [
       '--mode <mode>  Preview traefik or localhost mode. Defaults to traefik.',
       '--host <host>  Preview a custom Traefik host.',
+      '--https       Preview Traefik with HTTPS/websecure labels.',
+      '--http        Preview Traefik with HTTP labels.',
       '--start        Include planned start commands. Enabled by default.',
       '--id <id>      Override the detected project id.',
       '--name <name>  Override the detected display name.',
@@ -89,6 +117,8 @@ const COMMAND_HELP = new Map([
     options: [
       '--mode <mode>  Prepare traefik or localhost mode. Defaults to traefik.',
       '--host <host>  Override the Traefik host.',
+      '--https       Prepare Traefik URLs and labels for HTTPS.',
+      '--http        Force HTTP Traefik URLs and labels.',
       '--start        Start the project after mode files are written.',
       '--dry-run      Preview the combined add, prepare and switch plan.',
       '--id <id>      Override the detected project id.',
@@ -104,12 +134,30 @@ const COMMAND_HELP = new Map([
     options: ['--dry-run    Show planned file writes and rollback metadata.'],
     examples: ['./devctl prepare my-app --dry-run', './devctl prepare my-app'],
   }],
+  ['remove', {
+    summary: 'Unregister a project from StackDesk without deleting files or Docker volumes.',
+    usage: ['./devctl remove <id> [--dry-run]', './devctl unregister <id> [--dry-run]'],
+    options: [
+      '--dry-run    Show the registry update without applying it.',
+    ],
+    examples: ['./devctl remove my-app --dry-run', './devctl unregister my-app'],
+  }],
+  ['unregister', {
+    summary: 'Alias for remove.',
+    usage: ['./devctl unregister <id> [--dry-run]'],
+    options: [
+      '--dry-run    Show the registry update without applying it.',
+    ],
+    examples: ['./devctl unregister my-app --dry-run'],
+  }],
   ['switch', {
     summary: 'Switch a registered project between Traefik and localhost modes.',
     usage: ['./devctl switch <id> --mode traefik|localhost [--host host.test] [--start] [--dry-run]'],
     options: [
       '--mode <mode>  Required. Use traefik or localhost.',
       '--host <host>  Override the Traefik host for this switch.',
+      '--https       Enable HTTPS for Traefik mode.',
+      '--http        Disable HTTPS for Traefik mode.',
       '--start        Stop first when needed, switch mode and start the stack.',
       '--dry-run      Show planned writes and commands without applying them.',
     ],
@@ -156,6 +204,23 @@ const COMMAND_HELP = new Map([
     ],
     examples: ['./devctl backups my-app', './devctl backups my-app --limit 5'],
   }],
+  ['backup', {
+    summary: 'Create a manual StackDesk file snapshot for a registered project.',
+    usage: ['./devctl backup <id> [--label label] [--dry-run]'],
+    options: [
+      '--label <label>  Backup label. Defaults to manual.',
+      '--dry-run        Show which files would be copied without writing backup files.',
+    ],
+    examples: ['./devctl backup my-app', './devctl backup my-app --label before-demo'],
+  }],
+  ['restore', {
+    summary: 'Restore a StackDesk file snapshot after creating a pre-restore backup.',
+    usage: ['./devctl restore <id> <backup-id> [--dry-run]'],
+    options: [
+      '--dry-run    Show which files would be restored without writing project files.',
+    ],
+    examples: ['./devctl restore my-app my-app-manual-20260516120000 --dry-run'],
+  }],
   ['verify', {
     summary: 'Verify configured project URLs.',
     usage: ['./devctl verify [id]'],
@@ -169,6 +234,29 @@ const COMMAND_HELP = new Map([
       '--json       Print command status, stdout and stderr as JSON.',
     ],
     examples: ['./devctl infra-up --dry-run', './devctl infra-up'],
+  }],
+  ['tls', {
+    summary: 'Inspect or initialize local Traefik HTTPS support.',
+    usage: [
+      './devctl tls status',
+      './devctl tls init [--dry-run] [--force] [--rotate-root]',
+      './devctl tls trust [--dry-run] [--force] [--rotate-root]',
+      './devctl tls untrust [--dry-run]',
+    ],
+    options: [
+      '--dry-run    Show generated certificate/config actions without writing files.',
+      '--force      Regenerate the Traefik server certificate and key; keep the local root CA when it exists.',
+      '--rotate-root Regenerate the local root CA too; browsers must trust the new CA again.',
+      'trust installs the StackDesk local root CA in the current OS/user trust store when supported.',
+      'untrust removes it from that trust store without deleting local certificate files.',
+    ],
+    examples: [
+      './devctl tls status',
+      './devctl tls init',
+      './devctl tls trust --dry-run',
+      './devctl tls trust',
+      './devctl tls untrust',
+    ],
   }],
   ['registry', {
     summary: 'Print the workspace registry.',
@@ -302,6 +390,15 @@ function printCommandResult(result, asJson = false) {
   process.exitCode = result.status;
 }
 
+function printProjectResult(result) {
+  if (result?.dryRun || result?.command) {
+    print(result);
+    return;
+  }
+
+  print(sanitizeProjectOutput(result));
+}
+
 async function main() {
   const { options, positional } = parseOptions(args);
 
@@ -336,20 +433,33 @@ async function main() {
     case 'scan':
       print(scanProject(positional[0]));
       break;
+    case 'ai':
+      if (positional[0] !== 'analyze') {
+        throw new Error('Unknown ai command. Use: ./devctl ai analyze <path>');
+      }
+      print(await analyzeProjectWithAi(positional[1], options));
+      break;
+    case 'analyze':
+      print(await analyzeProjectWithAi(positional[0], options));
+      break;
     case 'add':
-      print(addProject(positional[0], options));
+      printProjectResult(addProject(positional[0], options));
       break;
     case 'preview':
       print(previewProjectOnboarding(positional[0], options));
       break;
     case 'onboard':
-      print(onboardProject(positional[0], options));
+      printProjectResult(onboardProject(positional[0], options));
       break;
     case 'prepare':
-      print(prepareProject(positional[0], options));
+      printProjectResult(prepareProject(positional[0], options));
+      break;
+    case 'remove':
+    case 'unregister':
+      print(removeProject(positional[0], options));
       break;
     case 'switch':
-      print(switchProject(positional[0], options.mode ?? positional[1], {
+      printProjectResult(switchProject(positional[0], options.mode ?? positional[1], {
         ...options,
         stopFirst: options.start || options.stopFirst,
       }));
@@ -372,6 +482,12 @@ async function main() {
     case 'backups':
       print(listProjectBackups(positional[0], options));
       break;
+    case 'backup':
+      print(createProjectBackup(positional[0], options));
+      break;
+    case 'restore':
+      print(restoreProjectBackup(positional[0], positional[1], options));
+      break;
     case 'verify':
       print(positional[0] ? verifyProject(positional[0]) : readRegistry().projects.map((project) => ({
         id: project.id,
@@ -380,6 +496,19 @@ async function main() {
       break;
     case 'infra-up':
       printCommandResult(infraUp(options), options.json);
+      break;
+    case 'tls':
+      if ((positional[0] ?? 'status') === 'status') {
+        print(traefikTlsStatus());
+      } else if (positional[0] === 'init') {
+        print(initTraefikTls(options));
+      } else if (positional[0] === 'trust') {
+        print(trustTraefikTls(options));
+      } else if (positional[0] === 'untrust') {
+        print(untrustTraefikTls(options));
+      } else {
+        throw new Error('Unknown tls command. Use: ./devctl tls status, init, trust or untrust');
+      }
       break;
     case 'registry':
       print(readRegistry());

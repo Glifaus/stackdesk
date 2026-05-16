@@ -7,23 +7,30 @@ import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   addProject,
+  analyzeProjectWithAi,
   compactProjectStatus,
+  createProjectBackup,
   doctorWorkspace,
   getGlobalSummary,
   getTraefikStatus,
   infraUp,
   listCompactProjectStatuses,
+  listExternalDockerPublishedPorts,
   listProjectBackups,
   listProjectsWithStatus,
   listRecipes,
+  loadProject,
   logsProject,
   onboardProject,
   prepareProject,
   previewProjectOnboarding,
   readRegistry,
+  removeProject,
   restartProject,
+  restoreProjectBackup,
   ROOT_DIR,
   scanProject,
+  sanitizeProjectOutput,
   startProject,
   STATE_DIR,
   statusProject,
@@ -35,7 +42,7 @@ import {
 
 const PORT = Number(process.env.PORT ?? 7777);
 const HOST = process.env.HOST ?? '127.0.0.1';
-const PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'http://stackdesk.test';
+const PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'https://stackdesk.test';
 const PUBLIC_FALLBACK_URL = process.env.PUBLIC_FALLBACK_URL
   ?? `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -45,18 +52,35 @@ const WRITE_TOKEN_HEADER = 'x-stackdesk-write-token';
 const WRITE_TOKEN_FILE = process.env.DEV_PORTAL_WRITE_TOKEN_FILE
   ? path.resolve(process.env.DEV_PORTAL_WRITE_TOKEN_FILE)
   : path.join(STATE_DIR, 'portal-write-token');
+const USERS_FILE = process.env.DEV_PORTAL_USERS_FILE
+  ? path.resolve(process.env.DEV_PORTAL_USERS_FILE)
+  : path.join(STATE_DIR, 'portal-users.json');
+const AUDIT_LOG_FILE = process.env.DEV_PORTAL_AUDIT_LOG_FILE
+  ? path.resolve(process.env.DEV_PORTAL_AUDIT_LOG_FILE)
+  : path.join(STATE_DIR, 'portal-audit.jsonl');
+const REQUIRE_READ_AUTH = parseEnvFlag(process.env.DEV_PORTAL_REQUIRE_READ_AUTH, false);
+const SESSION_COOKIE = 'stackdesk_session';
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const PASSWORD_MIN_LENGTH = 8;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_EVENTS = 100;
 const SERVER_STARTED_AT = new Date();
+const ROLE_CAPABILITIES = {
+  viewer: new Set(['read']),
+  operator: new Set(['read', 'project:operate', 'infra:operate']),
+  admin: new Set(['read', 'project:operate', 'infra:operate', 'project:configure', 'users:admin', 'credentials:read']),
+};
 const locks = new Set();
 const events = [];
+const sessions = new Map();
 let nextEventId = 1;
 let cachedWriteToken = null;
 
-function sendJson(response, status, payload) {
+function sendJson(response, status, payload, headers = {}) {
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...headers,
   });
   response.end(JSON.stringify(payload, null, 2));
 }
@@ -139,6 +163,7 @@ function recordEvent(type, details = {}) {
   nextEventId += 1;
   events.unshift(event);
   events.splice(MAX_EVENTS);
+  appendAuditEvent(event);
   return event;
 }
 
@@ -162,6 +187,21 @@ export function sanitizeEventDetails(value) {
   }
   const text = String(value).replace(/\s+/gu, ' ').trim();
   return text.length > 240 ? `${text.slice(0, 237)}...` : text;
+}
+
+function appendAuditEvent(event) {
+  try {
+    fs.mkdirSync(path.dirname(AUDIT_LOG_FILE), { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      fs.chmodSync(path.dirname(AUDIT_LOG_FILE), 0o700);
+    }
+    fs.appendFileSync(AUDIT_LOG_FILE, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+    if (process.platform !== 'win32') {
+      fs.chmodSync(AUDIT_LOG_FILE, 0o600);
+    }
+  } catch (error) {
+    console.error(`StackDesk audit log write failed: ${error.message}`);
+  }
 }
 
 export function ensurePortalWriteToken(options = {}) {
@@ -210,7 +250,8 @@ function portalWriteToken() {
   return cachedWriteToken;
 }
 
-function portalStatus() {
+function portalStatus(request = null) {
+  const auth = portalAuthStatus(request);
   return {
     id: 'dev-portal',
     name: 'StackDesk',
@@ -231,10 +272,148 @@ function portalStatus() {
     security: {
       writeTokenRequired: true,
       writeTokenSource: portalWriteToken().source,
-      writeTokenFile: portalWriteToken().source === 'file' ? portalWriteToken().tokenFile : null,
+      writeTokenFile: portalWriteToken().source === 'file' ? safeWorkspacePath(portalWriteToken().tokenFile) : null,
       writeTokenHeader: 'X-StackDesk-Write-Token',
+      readAuthRequired: REQUIRE_READ_AUTH,
+      auditLogFile: safeWorkspacePath(AUDIT_LOG_FILE),
+    },
+    auth,
+  };
+}
+
+function dockerRuntimeStatus(registry = readRegistry()) {
+  const published = listExternalDockerPublishedPorts(registry);
+  return {
+    externalPublishedPorts: published.ok ? {
+      ok: true,
+      count: published.ports.length,
+      ports: published.ports.slice(0, 40),
+      truncated: Math.max(0, published.ports.length - 40),
+    } : {
+      ok: false,
+      count: 0,
+      ports: [],
+      commandStatus: published.commandStatus,
+      error: published.error,
+      truncated: 0,
     },
   };
+}
+
+function portalAuthStatus(request = null) {
+  const users = readPortalUsers();
+  const session = request ? sessionUserForRequest(request) : null;
+  const canManageUsers = session ? roleHasCapability(session.role, 'users:admin') : false;
+  return {
+    enabled: users.users.length > 0,
+    hasUsers: users.users.length > 0,
+    userCount: users.users.length,
+    usersFile: fs.existsSync(USERS_FILE) ? safeWorkspacePath(USERS_FILE) : null,
+    roles: Object.keys(ROLE_CAPABILITIES),
+    capabilities: Object.fromEntries(Object.entries(ROLE_CAPABILITIES)
+      .map(([role, capabilities]) => [role, [...capabilities]])),
+    tokenFallback: true,
+    readAuthRequired: REQUIRE_READ_AUTH,
+    session: session ? publicUser(session) : null,
+    users: canManageUsers ? users.users.map(publicUser) : undefined,
+  };
+}
+
+function safeWorkspacePath(value) {
+  if (!value) {
+    return null;
+  }
+
+  const resolved = path.resolve(value);
+  const root = path.resolve(ROOT_DIR);
+  const relative = path.relative(root, resolved);
+  if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
+    return `.${path.sep}${relative}`.replaceAll('\\', '/');
+  }
+
+  return 'external/hidden';
+}
+
+function browseWorkspaceDirectories(inputPath = null) {
+  const root = path.resolve(ROOT_DIR);
+  const realRoot = fs.realpathSync(root);
+  const requested = String(inputPath ?? '').trim();
+  const resolved = requested
+    ? path.resolve(path.isAbsolute(requested) ? requested : path.join(root, requested))
+    : root;
+  let realResolved;
+  try {
+    realResolved = fs.realpathSync(resolved);
+  } catch {
+    const error = new Error(`Directory does not exist: ${requested || root}`);
+    error.status = 404;
+    throw error;
+  }
+
+  assertInsideRealRoot(realResolved, realRoot);
+  const stat = fs.statSync(realResolved);
+  if (!stat.isDirectory()) {
+    const error = new Error(`Path is not a directory: ${requested || root}`);
+    error.status = 400;
+    throw error;
+  }
+
+  const entries = fs.readdirSync(realResolved, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => directoryBrowserEntry(path.join(resolved, entry.name), entry.name, realRoot))
+    .filter(Boolean)
+    .sort((left, right) => Number(right.projectCandidate) - Number(left.projectCandidate) || left.name.localeCompare(right.name));
+
+  const relative = path.relative(root, resolved);
+  const parent = path.resolve(resolved) === root ? null : path.dirname(resolved);
+
+  return {
+    root,
+    path: resolved,
+    relativePath: relative ? `./${relative}` : '.',
+    parent: parent && isInsidePath(parent, root) ? parent : null,
+    entries,
+  };
+}
+
+function directoryBrowserEntry(directoryPath, name, realRoot) {
+  let realPath;
+  try {
+    realPath = fs.realpathSync(directoryPath);
+    assertInsideRealRoot(realPath, realRoot);
+    if (!fs.statSync(realPath).isDirectory()) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  const hasCompose = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml']
+    .some((fileName) => fs.existsSync(path.join(directoryPath, fileName)));
+  const hasEnv = fs.existsSync(path.join(directoryPath, '.env'));
+  const relative = path.relative(path.resolve(ROOT_DIR), path.resolve(directoryPath));
+  return {
+    name,
+    path: path.resolve(directoryPath),
+    relativePath: relative ? `./${relative}` : '.',
+    hasCompose,
+    hasEnv,
+    projectCandidate: hasCompose,
+  };
+}
+
+function assertInsideRealRoot(realPath, realRoot) {
+  const relative = path.relative(realRoot, realPath);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    const error = new Error('Directory is outside the configured workspace root.');
+    error.status = 403;
+    throw error;
+  }
+}
+
+function isInsidePath(value, root) {
+  const relative = path.relative(path.resolve(root), path.resolve(value));
+  return !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
 function compactRegistry(registry) {
@@ -291,28 +470,90 @@ function addProjectOptions(body) {
     'webPort',
     'appPort',
     'vitePort',
+    'https',
+    'http',
     'force',
     'forceUpdate',
     'replace',
   ]);
 }
 
-function switchProjectOptions(body) {
+function onboardingPreviewOptions(url) {
   return {
-    ...pickOptions(body, ['host', 'dryRun']),
-    start: Boolean(body.start),
-    stopFirst: Boolean(body.start || body.stopFirst),
+    id: url.searchParams.get('id') ?? undefined,
+    name: url.searchParams.get('name') ?? undefined,
+    mode: url.searchParams.get('mode') ?? 'traefik',
+    https: url.searchParams.has('https') ? parseBooleanOption(url.searchParams.get('https'), true, 'https') : undefined,
+    http: url.searchParams.has('http') ? parseBooleanOption(url.searchParams.get('http'), true, 'http') : undefined,
+    start: parseBooleanOption(url.searchParams.get('start'), true, 'start'),
+  };
+}
+
+function onboardingApplyOptions(body) {
+  return {
+    ...addProjectOptions(body),
+    mode: body.mode ?? 'traefik',
+    start: parseBooleanOption(body.start, true, 'start'),
+  };
+}
+
+function switchProjectOptions(body) {
+  const start = parseBooleanOption(body.start, false, 'start');
+  const requestedStopFirst = parseBooleanOption(body.stopFirst, false, 'stopFirst');
+  return {
+    ...pickOptions(body, ['host', 'dryRun', 'https', 'http']),
+    start,
+    stopFirst: start || requestedStopFirst,
   };
 }
 
 function switchPreviewOptions(url) {
-  const start = ['1', 'true', 'yes'].includes(String(url.searchParams.get('start') ?? '').toLowerCase());
+  const start = parseBooleanOption(url.searchParams.get('start'), false, 'start');
+  const requestedStopFirst = parseBooleanOption(url.searchParams.get('stopFirst'), false, 'stopFirst');
   return {
     dryRun: true,
     host: url.searchParams.get('host') ?? undefined,
+    https: url.searchParams.has('https') ? parseBooleanOption(url.searchParams.get('https'), true, 'https') : undefined,
+    http: url.searchParams.has('http') ? parseBooleanOption(url.searchParams.get('http'), true, 'http') : undefined,
     start,
-    stopFirst: start,
+    stopFirst: start || requestedStopFirst,
   };
+}
+
+function parseBooleanOption(value, fallback, name) {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (value === 1) {
+      return true;
+    }
+    if (value === 0) {
+      return false;
+    }
+  }
+
+  const normalized = String(value).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+
+  const error = new Error(`Invalid boolean value for ${name}: ${value}`);
+  error.status = 400;
+  throw error;
+}
+
+function parseEnvFlag(value, fallback = false) {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  return ['1', 'true', 'yes', 'on'].includes(String(value).trim().toLowerCase());
 }
 
 function switchPreviewPayload(projectId, mode, options) {
@@ -320,6 +561,23 @@ function switchPreviewPayload(projectId, mode, options) {
     ...options,
     dryRun: true,
   }));
+}
+
+function onboardingPreviewPayload(projectPath, options) {
+  return attachOnboardingPreviewDigest(previewProjectOnboarding(projectPath, options));
+}
+
+function removePreviewPayload(projectId) {
+  return attachRemovePreviewDigest(removeProject(projectId, { dryRun: true }));
+}
+
+function attachOnboardingPreviewDigest(plan) {
+  return {
+    ...plan,
+    planDigest: onboardingPlanDigest(plan),
+    previewedAt: new Date().toISOString(),
+    requiresPreviewDigest: true,
+  };
 }
 
 function attachSwitchPreviewDigest(plan) {
@@ -331,11 +589,97 @@ function attachSwitchPreviewDigest(plan) {
   };
 }
 
+function attachRemovePreviewDigest(plan) {
+  return {
+    ...plan,
+    planDigest: removePlanDigest(plan),
+    previewedAt: new Date().toISOString(),
+    requiresPreviewDigest: true,
+  };
+}
+
+function onboardingPlanDigest(plan) {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify(onboardingPlanFingerprint(plan)))
+    .digest('hex');
+}
+
 function switchPlanDigest(plan) {
   return crypto
     .createHash('sha256')
     .update(JSON.stringify(switchPlanFingerprint(plan)))
     .digest('hex');
+}
+
+function removePlanDigest(plan) {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify(removePlanFingerprint(plan)))
+    .digest('hex');
+}
+
+function onboardingPlanFingerprint(plan) {
+  return {
+    schemaVersion: plan.schemaVersion,
+    command: plan.command,
+    ready: plan.ready,
+    scan: {
+      id: plan.scan?.id,
+      path: plan.scan?.path,
+      recipe: plan.scan?.recipe,
+      appService: plan.scan?.appService,
+      confidence: plan.scan?.confidence,
+      needsReview: plan.scan?.needsReview,
+    },
+    project: {
+      id: plan.project?.id,
+      path: plan.project?.path,
+      activeMode: plan.project?.activeMode,
+      modeStrategy: plan.project?.modeStrategy,
+      https: plan.project?.https,
+      urls: sortedObject(plan.project?.urls),
+      ports: sortedObject(plan.project?.ports),
+    },
+    summary: {
+      writeCount: plan.summary?.writeCount,
+      commandCount: plan.summary?.commandCount,
+      localhostPortConflicts: plan.summary?.localhostPortConflicts ?? 0,
+    },
+    plans: (plan.plans ?? []).map(operationPlanFingerprint),
+    portConflicts: (plan.portConflicts ?? []).map((conflict) => ({
+      port: conflict.port,
+      role: conflict.role,
+      projectId: conflict.projectId,
+      conflictingRole: conflict.conflictingRole,
+    })),
+    suggestedLocalhostPorts: sortedObject(plan.suggestedLocalhostPorts),
+  };
+}
+
+function operationPlanFingerprint(plan) {
+  return {
+    command: plan.command,
+    risk: plan.risk,
+    summary: {
+      writeCount: plan.summary?.writeCount,
+      commandCount: plan.summary?.commandCount,
+      localhostPortConflicts: plan.summary?.localhostPortConflicts ?? 0,
+    },
+    commands: plan.commands,
+    writes: (plan.writes ?? []).map((write) => ({
+      action: write.action,
+      relativePath: write.relativePath,
+      effect: write.effect,
+      before: fileFingerprint(write.before),
+      after: fileFingerprint(write.after),
+      rollback: write.rollback?.strategy,
+    })),
+    backups: (plan.backups ?? []).map((backup) => ({
+      strategy: backup.strategy,
+      label: backup.label,
+    })),
+  };
 }
 
 function switchPlanFingerprint(plan) {
@@ -365,6 +709,60 @@ function switchPlanFingerprint(plan) {
     })),
     suggestedLocalhostPorts: sortedObject(plan.suggestedLocalhostPorts),
   };
+}
+
+function removePlanFingerprint(plan) {
+  return {
+    schemaVersion: plan.schemaVersion,
+    command: plan.command,
+    risk: plan.risk,
+    summary: {
+      writeCount: plan.summary?.writeCount,
+      commandCount: plan.summary?.commandCount,
+    },
+    writes: (plan.writes ?? []).map((write) => ({
+      action: write.action,
+      relativePath: write.relativePath,
+      effect: write.effect,
+      before: fileFingerprint(write.before),
+      after: fileFingerprint(write.after),
+      rollback: write.rollback?.strategy,
+    })),
+  };
+}
+
+function assertFreshRemovePreview(projectId, body) {
+  const expectedDigest = body.previewDigest ?? body.planDigest;
+  if (!expectedDigest) {
+    const error = new Error('Remove preview is required before unregistering a project.');
+    error.status = 409;
+    throw error;
+  }
+
+  const currentPlan = removeProject(projectId, { dryRun: true });
+  const currentDigest = removePlanDigest(currentPlan);
+  if (!safeDigestEqual(expectedDigest, currentDigest)) {
+    const error = new Error('Remove preview is stale. Refresh the preview before unregistering this project.');
+    error.status = 409;
+    throw error;
+  }
+}
+
+function assertFreshOnboardingPreview(body, options) {
+  const expectedDigest = body.previewDigest ?? body.planDigest;
+  if (!expectedDigest) {
+    const error = new Error('Onboarding preview is required before registering and preparing a project.');
+    error.status = 409;
+    throw error;
+  }
+
+  const currentPlan = previewProjectOnboarding(body.path, options);
+  const currentDigest = onboardingPlanDigest(currentPlan);
+  if (!safeDigestEqual(expectedDigest, currentDigest)) {
+    const error = new Error('Onboarding preview is stale. Refresh the preview before registering this project.');
+    error.status = 409;
+    throw error;
+  }
 }
 
 function fileFingerprint(snapshot) {
@@ -411,6 +809,261 @@ function pickOptions(body, allowedKeys) {
     .map((key) => [key, body[key]]));
 }
 
+function readPortalUsers() {
+  if (!fs.existsSync(USERS_FILE)) {
+    return { schemaVersion: 1, users: [] };
+  }
+
+  const parsed = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Portal users file must be an object: ${USERS_FILE}`);
+  }
+  if (!Array.isArray(parsed.users)) {
+    throw new Error(`Portal users file must contain users array: ${USERS_FILE}`);
+  }
+  return {
+    schemaVersion: parsed.schemaVersion ?? 1,
+    users: parsed.users.map(validatePortalUserRecord),
+  };
+}
+
+function writePortalUsers(users) {
+  fs.mkdirSync(path.dirname(USERS_FILE), { recursive: true });
+  fs.writeFileSync(USERS_FILE, `${JSON.stringify({ schemaVersion: 1, users }, null, 2)}\n`, { mode: 0o600 });
+  if (process.platform !== 'win32') {
+    fs.chmodSync(USERS_FILE, 0o600);
+  }
+}
+
+function validatePortalUserRecord(user) {
+  if (!user || typeof user !== 'object' || Array.isArray(user)) {
+    throw new Error('Portal user must be an object');
+  }
+  const username = validateUsername(user.username);
+  const role = validatePortalRole(user.role);
+  if (typeof user.passwordHash !== 'string' || !user.passwordHash) {
+    throw new Error(`Portal user ${username} is missing passwordHash`);
+  }
+  return {
+    username,
+    role,
+    passwordHash: user.passwordHash,
+    createdAt: typeof user.createdAt === 'string' ? user.createdAt : new Date().toISOString(),
+  };
+}
+
+function validateUsername(value) {
+  const username = String(value ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_.-]{1,62}$/u.test(username)) {
+    throw new Error(`Portal username must use lowercase letters, numbers, dots, underscores or dashes: ${value}`);
+  }
+  return username;
+}
+
+function validatePortalRole(value) {
+  const role = String(value ?? 'viewer').trim().toLowerCase();
+  if (!Object.hasOwn(ROLE_CAPABILITIES, role)) {
+    throw new Error(`Unsupported portal role: ${value}`);
+  }
+  return role;
+}
+
+function validatePassword(value) {
+  const password = String(value ?? '');
+  if (password.length < PASSWORD_MIN_LENGTH) {
+    throw new Error(`Portal password must be at least ${PASSWORD_MIN_LENGTH} characters.`);
+  }
+  return password;
+}
+
+export function createPortalPasswordHash(password, options = {}) {
+  const salt = options.salt ?? crypto.randomBytes(16).toString('base64url');
+  const cost = Number(options.cost ?? 16384);
+  const keyLength = Number(options.keyLength ?? 32);
+  const hash = crypto.scryptSync(String(password), salt, keyLength, { N: cost }).toString('base64url');
+  return `scrypt$N=${cost}$l=${keyLength}$${salt}$${hash}`;
+}
+
+export function verifyPortalPassword(password, storedHash) {
+  const [scheme, costPart, lengthPart, salt, expected] = String(storedHash ?? '').split('$');
+  if (scheme !== 'scrypt' || !costPart?.startsWith('N=') || !lengthPart?.startsWith('l=') || !salt || !expected) {
+    return false;
+  }
+  const cost = Number(costPart.slice(2));
+  const keyLength = Number(lengthPart.slice(2));
+  if (!Number.isInteger(cost) || !Number.isInteger(keyLength)) {
+    return false;
+  }
+
+  const actual = crypto.scryptSync(String(password), salt, keyLength, { N: cost });
+  const expectedBuffer = Buffer.from(expected, 'base64url');
+  return actual.length === expectedBuffer.length && crypto.timingSafeEqual(actual, expectedBuffer);
+}
+
+function createPortalUser(username, password, role = 'viewer') {
+  return {
+    username: validateUsername(username),
+    role: validatePortalRole(role),
+    passwordHash: createPortalPasswordHash(validatePassword(password)),
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function publicUser(user) {
+  return {
+    username: user.username,
+    role: user.role,
+    createdAt: user.createdAt ?? null,
+  };
+}
+
+function listPortalUsers() {
+  return readPortalUsers().users.map(publicUser);
+}
+
+function demoCredentialsPayload(projectId) {
+  const { project } = loadProject(projectId);
+  const users = (project.demoUsers ?? []).slice(0, 20).map((user, index) => {
+    const password = user.password === undefined || user.password === null ? null : String(user.password);
+    return {
+      index,
+      email: safePublicCredentialText(user.email),
+      role: safePublicCredentialText(user.role ?? 'Demo'),
+      hasPassword: Boolean(password),
+      password,
+      credentialRef: safePublicCredentialText(user.passwordRef ?? user.credentialRef),
+      credentialSource: safePublicCredentialText(user.source ?? 'metadata local StackDesk'),
+    };
+  });
+
+  return {
+    projectId: project.id,
+    name: project.name,
+    scope: 'declared-demo-users-only',
+    source: 'StackDesk dev.project.yaml or workspace registry demoUsers metadata',
+    databaseScanned: false,
+    users,
+  };
+}
+
+function safePublicCredentialText(value) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const text = String(value).replace(/\s+/gu, ' ').trim();
+  return text.length > 180 ? `${text.slice(0, 177)}...` : text;
+}
+
+function bootstrapPortalUser(body) {
+  const registry = readPortalUsers();
+  if (registry.users.length > 0) {
+    const error = new Error('Portal users already exist.');
+    error.status = 409;
+    throw error;
+  }
+
+  const user = createPortalUser(body.username ?? 'admin', body.password, 'admin');
+  writePortalUsers([user]);
+  return publicUser(user);
+}
+
+function createManagedPortalUser(body) {
+  const registry = readPortalUsers();
+  const user = createPortalUser(body.username, body.password, body.role ?? 'viewer');
+  if (registry.users.some((item) => item.username === user.username)) {
+    const error = new Error(`Portal user already exists: ${user.username}`);
+    error.status = 409;
+    throw error;
+  }
+
+  writePortalUsers([...registry.users, user]);
+  return publicUser(user);
+}
+
+function loginPortalUser(body) {
+  const username = validateUsername(body.username);
+  const users = readPortalUsers().users;
+  const user = users.find((item) => item.username === username);
+  if (!user || !verifyPortalPassword(body.password, user.passwordHash)) {
+    const error = new Error('Invalid username or password.');
+    error.status = 403;
+    throw error;
+  }
+  return user;
+}
+
+function createPortalSession(user) {
+  const sessionId = crypto.randomBytes(32).toString('base64url');
+  sessions.set(sessionId, {
+    username: user.username,
+    role: user.role,
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  });
+  return sessionId;
+}
+
+function destroyPortalSession(request) {
+  const sessionId = cookieValue(request, SESSION_COOKIE);
+  if (sessionId) {
+    sessions.delete(sessionId);
+  }
+}
+
+export function createPortalSessionForTests(user) {
+  return createPortalSession({
+    username: validateUsername(user.username),
+    role: validatePortalRole(user.role),
+  });
+}
+
+function sessionUserForRequest(request) {
+  const sessionId = cookieValue(request, SESSION_COOKIE);
+  if (!sessionId) {
+    return null;
+  }
+  const session = sessions.get(sessionId);
+  if (!session) {
+    return null;
+  }
+  if (session.expiresAt < Date.now()) {
+    sessions.delete(sessionId);
+    return null;
+  }
+  return {
+    username: session.username,
+    role: session.role,
+  };
+}
+
+function cookieValue(request, name) {
+  const raw = getHeader(request.headers, 'cookie');
+  if (!raw) {
+    return null;
+  }
+  for (const part of String(raw).split(';')) {
+    const [key, ...value] = part.trim().split('=');
+    if (key === name) {
+      return decodeURIComponent(value.join('='));
+    }
+  }
+  return null;
+}
+
+function sessionCookie(sessionId) {
+  return `${SESSION_COOKIE}=${encodeURIComponent(sessionId)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
+}
+
+function expiredSessionCookie() {
+  return `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
+}
+
+function roleHasCapability(role, capability = 'admin') {
+  if (capability === 'admin') {
+    return role === 'admin';
+  }
+  return ROLE_CAPABILITIES[role]?.has(capability) || role === 'admin';
+}
+
 export function verifyPortalWriteToken(providedToken, expectedToken) {
   if (!providedToken || !expectedToken) {
     return false;
@@ -442,35 +1095,36 @@ export function assertSafeWriteRequest(request, options = {}) {
     return;
   }
 
-  const origin = getHeader(request.headers, 'origin');
+  assertAllowedWriteOrigin(request);
+  return assertPortalCapabilityRequest(request, options);
+}
 
-  let hostname;
-  if (origin) {
-    try {
-      hostname = new URL(origin).hostname.toLowerCase();
-    } catch {
-      const error = new Error('Invalid Origin header');
-      error.status = 403;
-      throw error;
+function assertSafeReadRequest(request) {
+  if (!REQUIRE_READ_AUTH || request.method !== 'GET') {
+    return;
+  }
+  return assertPortalCapabilityRequest(request, {
+    capability: 'read',
+    missingAuthMessage: 'Portal login or local token is required',
+  });
+}
+
+function assertPortalCapabilityRequest(request, options = {}) {
+  const capability = options.capability ?? 'admin';
+  const sessionUser = sessionUserForRequest(request);
+  if (sessionUser) {
+    if (roleHasCapability(sessionUser.role, capability)) {
+      return { type: 'session', ...sessionUser };
     }
-
-    const allowedHosts = new Set([
-      new URL(PORTAL_TRAEFIK_URL).hostname.toLowerCase(),
-      'localhost',
-      '127.0.0.1',
-    ]);
-
-    if (!allowedHosts.has(hostname)) {
-      const error = new Error('Origin is not allowed');
-      error.status = 403;
-      throw error;
-    }
+    const error = new Error(`Portal role ${sessionUser.role} cannot perform this action.`);
+    error.status = 403;
+    throw error;
   }
 
   const expectedToken = options.tokenDetails?.token ?? portalWriteToken().token;
   const providedToken = extractProvidedWriteToken(request);
   if (!providedToken) {
-    const error = new Error('Write token is required');
+    const error = new Error(options.missingAuthMessage ?? 'Write token or portal login is required');
     error.status = 401;
     throw error;
   }
@@ -479,6 +1133,62 @@ export function assertSafeWriteRequest(request, options = {}) {
     const error = new Error('Write token is invalid');
     error.status = 403;
     throw error;
+  }
+
+  return { type: 'token', username: 'local-token', role: 'admin' };
+}
+
+function assertAllowedWriteOrigin(request) {
+  const origin = getHeader(request.headers, 'origin');
+
+  if (origin) {
+    try {
+      new URL(origin);
+    } catch {
+      const error = new Error('Invalid Origin header');
+      error.status = 403;
+      throw error;
+    }
+
+    const allowedOrigins = portalAllowedOrigins();
+
+    if (!allowedOrigins.has(origin.toLowerCase())) {
+      const error = new Error('Origin is not allowed');
+      error.status = 403;
+      throw error;
+    }
+  }
+}
+
+function portalAllowedOrigins() {
+  const origins = new Set([
+    new URL(PUBLIC_FALLBACK_URL).origin,
+    `http://localhost:${PORT}`,
+    `http://127.0.0.1:${PORT}`,
+  ]);
+
+  for (const url of [
+    PORTAL_TRAEFIK_URL,
+    'https://stackdesk.test',
+    'http://stackdesk.test',
+    'https://dev-portal.test',
+    'http://dev-portal.test',
+  ]) {
+    addOriginWithLocalSchemePair(origins, url);
+  }
+
+  return new Set([...origins].map((origin) => origin.toLowerCase()));
+}
+
+function addOriginWithLocalSchemePair(origins, value) {
+  try {
+    const parsed = new URL(value);
+    origins.add(parsed.origin);
+    if (['http:', 'https:'].includes(parsed.protocol)) {
+      origins.add(`${parsed.protocol === 'https:' ? 'http' : 'https'}://${parsed.host}`);
+    }
+  } catch {
+    // Invalid configuration is reported by the normal origin check path.
   }
 }
 
@@ -498,19 +1208,24 @@ async function withProjectLock(projectId, action) {
 }
 
 async function handleApi(request, response, url) {
-  assertSafeWriteRequest(request);
   const segments = url.pathname.split('/').filter(Boolean);
 
+  if (request.method === 'GET' && url.pathname.startsWith('/api/') && !isPublicReadApi(url.pathname)) {
+    assertSafeReadRequest(request);
+  }
+
   if (request.method === 'GET' && url.pathname === '/api/overview') {
+    const registry = readRegistry();
     const projects = listProjectsWithStatus();
     sendJson(response, 200, {
       summary: getGlobalSummary({ projects }),
       projects,
       compactProjects: projects.map(compactProjectStatus),
       system: {
-        registry: compactRegistry(readRegistry()),
+        registry: compactRegistry(registry),
         traefik: getTraefikStatus(),
-        portal: portalStatus(),
+        portal: portalStatus(request),
+        docker: dockerRuntimeStatus(registry),
         recipes: listRecipes(),
       },
       events: listEvents(12),
@@ -519,15 +1234,71 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'GET' && url.pathname === '/api/system') {
+    const registry = readRegistry();
     const summary = getGlobalSummary();
     sendJson(response, 200, {
-      registry: compactRegistry(readRegistry()),
+      registry: compactRegistry(registry),
       summary,
       traefik: getTraefikStatus(),
-      portal: portalStatus(),
+      portal: portalStatus(request),
+      docker: dockerRuntimeStatus(registry),
       recipes: listRecipes(),
       events: listEvents(10),
     });
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/fs/directories') {
+    sendJson(response, 200, browseWorkspaceDirectories(url.searchParams.get('path')));
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/auth/status') {
+    sendJson(response, 200, portalAuthStatus(request));
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/auth/users') {
+    assertPortalCapabilityRequest(request, { capability: 'users:admin' });
+    sendJson(response, 200, { users: listPortalUsers() });
+    return;
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/bootstrap') {
+    assertAllowedWriteOrigin(request);
+    const body = await readBody(request);
+    const user = bootstrapPortalUser(body);
+    const sessionId = createPortalSession(user);
+    recordEvent('auth.bootstrap', { username: user.username, role: user.role });
+    sendJson(response, 201, { user }, { 'Set-Cookie': sessionCookie(sessionId) });
+    return;
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/login') {
+    assertAllowedWriteOrigin(request);
+    const body = await readBody(request);
+    const user = loginPortalUser(body);
+    const sessionId = createPortalSession(user);
+    recordEvent('auth.login', { username: user.username, role: user.role });
+    sendJson(response, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(sessionId) });
+    return;
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+    assertAllowedWriteOrigin(request);
+    const user = sessionUserForRequest(request);
+    destroyPortalSession(request);
+    recordEvent('auth.logout', { username: user?.username ?? 'unknown' });
+    sendJson(response, 200, { ok: true }, { 'Set-Cookie': expiredSessionCookie() });
+    return;
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/users') {
+    assertSafeWriteRequest(request, { capability: 'users:admin' });
+    const body = await readBody(request);
+    const user = createManagedPortalUser(body);
+    recordEvent('auth.user-create', { username: user.username, role: user.role });
+    sendJson(response, 201, { user, users: listPortalUsers() });
     return;
   }
 
@@ -562,6 +1333,7 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'POST' && url.pathname === '/api/http/verify') {
+    assertSafeWriteRequest(request, { capability: 'project:operate' });
     const body = await readBody(request);
     const checks = verifyUrls(body.urls ?? body, {
       cwd: ROOT_DIR,
@@ -573,6 +1345,7 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'POST' && url.pathname === '/api/infra/start') {
+    assertSafeWriteRequest(request, { capability: 'infra:operate' });
     const payload = infraUp();
     recordEvent('infra.start', { status: payload.status });
     sendJson(response, 200, payload);
@@ -604,6 +1377,7 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'POST' && url.pathname === '/api/projects/scan') {
+    assertSafeWriteRequest(request, { capability: 'project:configure' });
     const body = await readBody(request);
     const payload = scanProject(body.path);
     recordEvent('project.scan', {
@@ -616,13 +1390,29 @@ async function handleApi(request, response, url) {
     return;
   }
 
-  if (request.method === 'GET' && url.pathname === '/api/projects/preview') {
-    const payload = previewProjectOnboarding(url.searchParams.get('path'), {
-      id: url.searchParams.get('id') ?? undefined,
-      name: url.searchParams.get('name') ?? undefined,
-      mode: url.searchParams.get('mode') ?? 'traefik',
-      start: url.searchParams.get('start') !== '0',
+  if (request.method === 'GET' && url.pathname === '/api/projects/ai/analyze') {
+    const allowProjectEnvKey = url.searchParams.get('allowProjectEnvKey');
+    const payload = await analyzeProjectWithAi(url.searchParams.get('path'), {
+      provider: url.searchParams.get('provider') ?? undefined,
+      model: url.searchParams.get('model') ?? undefined,
+      maxOutputTokens: url.searchParams.get('maxOutputTokens') ?? undefined,
+      allowProjectEnvKey: allowProjectEnvKey === null
+        ? undefined
+        : parseBooleanOption(allowProjectEnvKey, false, 'allowProjectEnvKey'),
     });
+    recordEvent('project.ai-analyze', {
+      id: payload.project?.id,
+      path: payload.project?.path,
+      riskCount: payload.risks?.length ?? 0,
+      provider: payload.provider,
+      remoteOk: payload.remote?.ok ?? null,
+    });
+    sendJson(response, 200, payload);
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/projects/preview') {
+    const payload = onboardingPreviewPayload(url.searchParams.get('path'), onboardingPreviewOptions(url));
     recordEvent('project.preview', {
       id: payload.project?.id ?? payload.scan?.id,
       path: payload.scan?.path,
@@ -635,23 +1425,25 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'POST' && url.pathname === '/api/projects/onboard') {
+    assertSafeWriteRequest(request, { capability: 'project:configure' });
     const body = await readBody(request);
-    const payload = onboardProject(body.path, {
-      ...addProjectOptions(body),
-      mode: body.mode ?? 'traefik',
-      start: body.start !== false,
-    });
+    const options = onboardingApplyOptions(body);
+    assertFreshOnboardingPreview(body, options);
+    const payload = onboardProject(body.path, options);
     recordEvent('project.onboard', {
       id: payload.id,
       path: payload.path,
       mode: payload.activeMode,
-      start: body.start !== false,
+      https: payload.https,
+      start: options.start,
+      previewDigest: body.previewDigest ?? body.planDigest,
     });
-    sendJson(response, 201, payload);
+    sendJson(response, 201, sanitizeProjectOutput(payload));
     return;
   }
 
   if (request.method === 'POST' && url.pathname === '/api/projects') {
+    assertSafeWriteRequest(request, { capability: 'project:configure' });
     const body = await readBody(request);
     const existing = readRegistry().projects.find((project) => project.id === body.id || project.path === body.path);
     if (existing && !body.forceUpdate) {
@@ -661,7 +1453,7 @@ async function handleApi(request, response, url) {
     }
     const payload = addProject(body.path, addProjectOptions(body));
     recordEvent('project.add', { id: payload.id, path: payload.path });
-    sendJson(response, 201, payload);
+    sendJson(response, 201, sanitizeProjectOutput(payload));
     return;
   }
 
@@ -679,6 +1471,21 @@ async function handleApi(request, response, url) {
       return;
     }
 
+    if (request.method === 'DELETE' && !action) {
+      assertSafeWriteRequest(request, { capability: 'project:configure' });
+      const body = await readBody(request);
+      assertFreshRemovePreview(projectId, body);
+      const payload = await withProjectLock(projectId, async () => removeProject(projectId));
+      recordEvent('project.remove', {
+        id: projectId,
+        path: payload.project?.path,
+        registryProjectCount: payload.registryProjectCount,
+        previewDigest: body.previewDigest ?? body.planDigest,
+      });
+      sendJson(response, 200, payload);
+      return;
+    }
+
     if (request.method === 'GET' && action === 'logs') {
       sendJson(response, 200, logsProject(projectId, url.searchParams.get('service'), url.searchParams.get('tail') ?? 200));
       return;
@@ -691,15 +1498,67 @@ async function handleApi(request, response, url) {
       return;
     }
 
+    if (request.method === 'POST' && action === 'backups' && !segments[4]) {
+      assertSafeWriteRequest(request, { capability: 'project:configure' });
+      const body = await readBody(request);
+      const payload = await withProjectLock(projectId, async () => createProjectBackup(projectId, {
+        label: body.label ?? 'manual',
+        dryRun: body.dryRun,
+      }));
+      recordEvent('project.backup', {
+        id: projectId,
+        backupId: payload.backup?.id,
+        label: payload.backup?.label ?? body.label ?? 'manual',
+        fileCount: payload.backup?.fileCount,
+      });
+      sendJson(response, 201, payload);
+      return;
+    }
+
+    if (request.method === 'POST' && action === 'backups' && segments[4] && segments[5] === 'restore') {
+      assertSafeWriteRequest(request, { capability: 'project:configure' });
+      const backupId = decodeURIComponent(segments[4]);
+      const body = await readBody(request);
+      if (body.confirm !== projectId) {
+        const error = new Error('Restore confirmation must match the project id.');
+        error.status = 400;
+        throw error;
+      }
+      const payload = await withProjectLock(projectId, async () => restoreProjectBackup(projectId, backupId, {
+        dryRun: body.dryRun,
+      }));
+      recordEvent('project.backup.restore', {
+        id: projectId,
+        backupId,
+        restoredFiles: payload.restoredFiles?.length ?? 0,
+        preRestoreBackupId: payload.preRestoreBackup?.id,
+      });
+      sendJson(response, 200, payload);
+      return;
+    }
+
     if (request.method === 'GET' && action === 'switch-preview') {
       const mode = url.searchParams.get('mode');
-      const payload = switchPreviewPayload(projectId, mode, switchPreviewOptions(url));
+      const previewOptions = switchPreviewOptions(url);
+      const payload = switchPreviewPayload(projectId, mode, previewOptions);
       recordEvent('project.switch-preview', {
         id: projectId,
         mode,
-        start: ['1', 'true', 'yes'].includes(String(url.searchParams.get('start') ?? '').toLowerCase()),
+        https: previewOptions.https,
+        http: previewOptions.http,
+        start: previewOptions.start,
         writeCount: payload.summary?.writeCount,
         commandCount: payload.summary?.commandCount,
+      });
+      sendJson(response, 200, payload);
+      return;
+    }
+
+    if (request.method === 'GET' && action === 'remove-preview') {
+      const payload = removePreviewPayload(projectId);
+      recordEvent('project.remove-preview', {
+        id: projectId,
+        writeCount: payload.summary?.writeCount,
       });
       sendJson(response, 200, payload);
       return;
@@ -712,8 +1571,22 @@ async function handleApi(request, response, url) {
       return;
     }
 
+    if (request.method === 'POST' && action === 'demo-credentials') {
+      assertSafeWriteRequest(request, { capability: 'credentials:read' });
+      const payload = demoCredentialsPayload(projectId);
+      recordEvent('project.demo-credentials.reveal', {
+        id: projectId,
+        users: payload.users.length,
+        passwordCount: payload.users.filter((user) => user.hasPassword).length,
+        scope: payload.scope,
+      });
+      sendJson(response, 200, payload);
+      return;
+    }
+
     if (request.method === 'POST') {
       const body = await readBody(request);
+      assertSafeWriteRequest(request, { capability: projectActionCapability(action) });
       const payload = await withProjectLock(projectId, async () => {
         if (action === 'prepare') {
           return prepareProject(projectId, body);
@@ -739,15 +1612,40 @@ async function handleApi(request, response, url) {
       recordEvent(`project.${action}`, {
         id: projectId,
         mode: body.mode,
+        https: body.https,
+        http: body.http,
         start: body.start,
         status: payload.status,
       });
-      sendJson(response, 200, payload);
+      sendJson(response, 200, sanitizeProjectActionPayload(action, payload));
       return;
     }
   }
 
   sendJson(response, 404, { error: 'Not found' });
+}
+
+function isPublicReadApi(pathname) {
+  return pathname === '/api/auth/status';
+}
+
+function isProjectWriteAction(action) {
+  return action === 'prepare' || action === 'switch';
+}
+
+function projectActionCapability(action) {
+  if (action === 'start' || action === 'stop' || action === 'restart') {
+    return 'project:operate';
+  }
+  return 'project:configure';
+}
+
+function sanitizeProjectActionPayload(action, payload) {
+  if (!isProjectWriteAction(action) || !payload?.id || payload?.dryRun) {
+    return payload;
+  }
+
+  return sanitizeProjectOutput(payload);
 }
 
 export async function handleApiForTests(method, rawPath, headers = {}, body = null) {

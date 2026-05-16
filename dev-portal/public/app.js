@@ -15,6 +15,20 @@ const detailTitle = $('#detail-title');
 const detailSubtitle = $('#detail-subtitle');
 const detailBody = $('#detail-body');
 const toastsEl = $('#toasts');
+const sessionButton = $('#session-lock');
+const authDialog = $('#auth-dialog');
+const authForm = $('#auth-form');
+const authTitle = $('#auth-title');
+const authCopy = $('#auth-copy');
+const authUsername = $('#auth-username');
+const authPassword = $('#auth-password');
+const authSubmit = $('#auth-submit');
+const folderDialog = $('#folder-dialog');
+const folderBody = $('#folder-body');
+const folderSubtitle = $('#folder-subtitle');
+const scanPathInput = $('#scan-path');
+
+const WRITE_TOKEN_STORAGE_KEY = 'stackdesk.writeToken';
 
 const state = {
   projects: [],
@@ -25,53 +39,145 @@ const state = {
   loading: false,
   lastScan: null,
   lastPreview: null,
-  visibleUsers: new Set(),
+  lastAiAnalysis: null,
   verificationEvidence: new Map(),
   backupHistory: new Map(),
+  demoCredentials: new Map(),
   doctor: null,
   doctorLoading: false,
   doctorError: null,
+  auth: null,
+  folderBrowser: null,
 };
 
 let refreshTimer = null;
+let pendingAuth = null;
 
-async function api(path, options = {}) {
+async function api(path, options = {}, retryAuth = true) {
   const method = String(options.method ?? 'GET').toUpperCase();
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers ?? {}),
   };
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    headers['X-StackDesk-Write-Token'] = getWriteToken();
+    const token = storedWriteToken();
+    if (!token && !state.auth?.session) {
+      await requestAuth();
+    }
+    if (storedWriteToken()) {
+      headers['X-StackDesk-Write-Token'] = storedWriteToken();
+    }
   }
 
   const response = await fetch(path, {
     ...options,
     method,
     headers,
+    credentials: 'same-origin',
   });
   const body = await response.json();
   if (!response.ok) {
+    if (retryAuth && method === 'GET' && (response.status === 401 || response.status === 403) && !state.auth?.session && !storedWriteToken()) {
+      await refreshAuth();
+      await requestAuth();
+      return api(path, options, false);
+    }
     if (response.status === 401 || response.status === 403) {
-      sessionStorage.removeItem('stackdesk.writeToken');
+      sessionStorage.removeItem(WRITE_TOKEN_STORAGE_KEY);
+      updateWriteSessionState();
     }
     throw new Error(body.error ?? 'Request failed');
   }
   return body;
 }
 
-function getWriteToken() {
-  const existing = sessionStorage.getItem('stackdesk.writeToken');
-  if (existing) {
-    return existing;
+async function authApi(path, options = {}) {
+  const response = await fetch(path, {
+    method: options.method ?? 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers ?? {}),
+    },
+    credentials: 'same-origin',
+    body: options.body,
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    throw new Error(body.error ?? 'Auth request failed');
   }
+  return body;
+}
 
-  const token = window.prompt('Introduce el token local de escritura de StackDesk. Puedes verlo en .dev-workspace/portal-write-token.');
+function storedWriteToken() {
+  return sessionStorage.getItem(WRITE_TOKEN_STORAGE_KEY);
+}
+
+function getWriteToken() {
+  const token = window.prompt('Pega el token admin local de StackDesk. Ruta por defecto: .dev-workspace/portal-write-token. Se guarda solo en esta pestana.');
   if (!token) {
     throw new Error('Token de escritura requerido para esta accion.');
   }
-  sessionStorage.setItem('stackdesk.writeToken', token.trim());
+  sessionStorage.setItem(WRITE_TOKEN_STORAGE_KEY, token.trim());
+  updateWriteSessionState();
   return token.trim();
+}
+
+function hasWriteToken() {
+  return Boolean(storedWriteToken());
+}
+
+function updateWriteSessionState() {
+  const session = state.auth?.session;
+  const unlocked = Boolean(session) || hasWriteToken();
+  sessionButton.textContent = session ? `${session.role} · ${session.username}` : (unlocked ? 'Token admin' : 'Entrar');
+  sessionButton.classList.toggle('is-unlocked', unlocked);
+  sessionButton.setAttribute('aria-pressed', String(unlocked));
+  sessionButton.title = unlocked
+    ? 'Sesion activa. Pulsa para cerrar o bloquear el acceso local.'
+    : 'Entra con usuario local para arrancar, parar, crear backups o aplicar cambios.';
+}
+
+function requestAuth() {
+  if (pendingAuth) {
+    return pendingAuth.promise;
+  }
+
+  const hasUsers = state.auth?.hasUsers ?? true;
+  authTitle.textContent = hasUsers ? 'Entrar en StackDesk' : 'Crear admin local';
+  authCopy.textContent = hasUsers
+    ? 'Usa un usuario local. El token de emergencia sigue disponible para recuperacion o automatizaciones.'
+    : 'No hay usuarios locales. Crea el primer admin para operar StackDesk con login normal.';
+  authSubmit.textContent = hasUsers ? 'Entrar' : 'Crear admin';
+  authPassword.value = '';
+  authUsername.value = hasUsers ? (authUsername.value || 'admin') : 'admin';
+
+  pendingAuth = {};
+  pendingAuth.promise = new Promise((resolve, reject) => {
+    pendingAuth.resolve = resolve;
+    pendingAuth.reject = reject;
+  });
+
+  if (!authDialog.open) {
+    authDialog.showModal();
+  }
+
+  return pendingAuth.promise;
+}
+
+function closeAuthDialog() {
+  if (authDialog.open) {
+    authDialog.close();
+  }
+  pendingAuth = null;
+}
+
+async function refreshAuth() {
+  try {
+    state.auth = await authApi('/api/auth/status');
+  } catch {
+    state.auth = null;
+  }
+  updateWriteSessionState();
 }
 
 function escapeHtml(value) {
@@ -264,33 +370,109 @@ function renderSystem() {
   const system = state.system ?? {};
   const traefik = system.traefik ?? {};
   const portal = system.portal ?? {};
-  const events = state.events ?? [];
+  const externalPorts = system.docker?.externalPublishedPorts;
+  const attentionCount = attentionItems().length;
 
   systemPanel.innerHTML = `
-    <div>
-      <h2>Infraestructura</h2>
-      <p>Traefik ${escapeHtml(stateLabel(traefik.state))} · portal ${escapeHtml(stateLabel(portal.state))}</p>
+    <div class="system-header">
+      <div>
+        <h2>Infraestructura</h2>
+        <p>${escapeHtml(summaryLine(traefik, portal, externalPorts, attentionCount))}</p>
+      </div>
+      <div class="system-actions">
+        ${systemLink('Traefik', traefik.urls?.dashboard ?? 'http://traefik.test/dashboard/')}
+        ${systemLink('Portal', portal.urls?.traefik ?? 'https://stackdesk.test')}
+        ${systemLink('Fallback', portal.urls?.fallback ?? portal.urls?.localhost ?? 'http://127.0.0.1:7777')}
+        <button class="button secondary" data-system-action="glossary" type="button">Glosario</button>
+        <button class="button secondary" data-system-action="environment-detail" type="button">Entorno</button>
+      </div>
     </div>
-    <div class="system-links">
-      ${systemLink('Traefik', traefik.urls?.dashboard ?? 'http://traefik.test/dashboard/')}
-      ${systemLink('Portal', portal.urls?.traefik ?? 'http://stackdesk.test')}
-      ${systemLink('Fallback', portal.urls?.fallback ?? portal.urls?.localhost ?? 'http://127.0.0.1:7777')}
-    </div>
-    <div class="system-actions">
-      <button class="button secondary" data-system-action="environment-detail" type="button">Entorno</button>
-    </div>
-    <div class="metric-foot">
+    <div class="system-status-strip">
       <span class="status-badge ${escapeHtml(traefik.state ?? 'stopped')}">Traefik ${escapeHtml(stateLabel(traefik.state))}</span>
       <span class="status-badge running">Portal activo</span>
+      <span class="status-badge ${escapeHtml((externalPorts?.count ?? 0) ? 'partial' : 'running')}">${escapeHtml(externalPorts?.count ?? 0)} puertos externos</span>
+      <span class="status-badge ${escapeHtml(attentionCount ? 'partial' : 'running')}">${escapeHtml(attentionCount)} avisos</span>
     </div>
-    ${renderAttentionList()}
-    ${renderWorkspaceHealth()}
-    ${events.length ? `
-      <div class="event-list">
-        ${events.slice(0, 3).map((event) => `<span class="project-meta">${escapeHtml(event.type)} · ${escapeHtml(event.at)}</span>`).join('')}
-      </div>
-    ` : ''}
+    <div class="infra-grid">
+      ${renderExternalDockerPorts(externalPorts)}
+      ${renderAttentionList()}
+      ${renderWorkspaceHealth()}
+    </div>
   `;
+}
+
+function summaryLine(traefik, portal, externalPorts, attentionCount) {
+  const external = externalPorts?.ok === false ? 'Docker sin lectura' : `${externalPorts?.count ?? 0} puertos externos`;
+  return `Traefik ${stateLabel(traefik.state)} · portal ${stateLabel(portal.state)} · ${external} · ${attentionCount} avisos`;
+}
+
+function renderExternalDockerPorts(runtime) {
+  if (!runtime) {
+    return '';
+  }
+
+  if (!runtime.ok) {
+    return `
+      <div class="ops-card docker-port-panel" data-state="partial">
+        <div class="ops-card-head">
+          <strong>Puertos Docker externos</strong>
+          <span class="status-badge partial">Sin lectura</span>
+        </div>
+        <p>${escapeHtml(runtime.error ?? 'Docker no disponible')}</p>
+      </div>
+    `;
+  }
+
+  const ports = runtime.ports ?? [];
+  if (!ports.length) {
+    return `
+      <div class="ops-card docker-port-panel" data-state="clear">
+        <div class="ops-card-head">
+          <strong>Puertos Docker externos</strong>
+          <span class="status-badge running">0</span>
+        </div>
+        <p>No hay puertos publicados por contenedores fuera del registro de StackDesk.</p>
+      </div>
+    `;
+  }
+
+  const visible = ports.slice(0, 4);
+  return `
+    <div class="ops-card docker-port-panel" data-state="active">
+      <div class="ops-card-head">
+        <strong>Puertos Docker externos</strong>
+        <span class="status-badge partial">${escapeHtml(runtime.count ?? ports.length)}</span>
+      </div>
+      <div class="docker-port-list">
+        ${visible.map((port) => `
+          <span class="docker-port-chip" title="${escapeHtml(targetPortLabel(port))}">
+            <strong>${escapeHtml(hostPortLabel(port))}</strong>
+            <span>${escapeHtml(compactContainerLabel(port))}</span>
+          </span>
+        `).join('')}
+      </div>
+      ${(runtime.count ?? ports.length) > visible.length ? `<p>+${escapeHtml((runtime.count ?? ports.length) - visible.length)} mas. Detalle completo en Entorno.</p>` : ''}
+    </div>
+  `;
+}
+
+function hostPortLabel(port) {
+  const host = port.host && !['0.0.0.0', '::'].includes(String(port.host)) ? `${port.host}:` : ':';
+  return `${host}${port.publishedPort}`;
+}
+
+function containerLabel(port) {
+  const owner = port.composeProject ? `${port.composeProject}/${port.service ?? port.container}` : port.container;
+  return owner || 'contenedor Docker';
+}
+
+function compactContainerLabel(port) {
+  const label = containerLabel(port);
+  return label.length > 24 ? `${label.slice(0, 21)}...` : label;
+}
+
+function targetPortLabel(port) {
+  return `${port.container ?? 'container'} -> ${port.targetPort}/${port.protocol ?? 'tcp'}`;
 }
 
 function doctorTone(report) {
@@ -323,9 +505,9 @@ function renderWorkspaceHealth() {
       : 'Sin ejecutar';
 
   return `
-    <div class="doctor-panel" data-state="${escapeHtml(tone)}">
-      <div class="attention-head">
-        <strong>Workspace health</strong>
+    <div class="ops-card doctor-panel" data-state="${escapeHtml(tone)}">
+      <div class="ops-card-head">
+        <strong>Diagnostico</strong>
         <span class="status-badge ${escapeHtml(state.doctorLoading ? 'partial' : tone)}">${escapeHtml(status)}</span>
       </div>
       ${report ? `
@@ -346,7 +528,7 @@ function renderWorkspaceHealth() {
           </div>
         ` : '<p>Sin acciones pendientes en este diagnostico.</p>'}
       ` : `
-        <p>${state.doctorError ? escapeHtml(state.doctorError) : 'Ejecuta un diagnostico operativo cuando algo no cuadre.'}</p>
+        <p>${state.doctorError ? escapeHtml(state.doctorError) : 'Ejecuta una comprobacion operativa cuando algo no cuadre.'}</p>
       `}
       <div class="doctor-actions">
         <button class="button secondary" data-system-action="doctor" type="button" ${state.doctorLoading ? 'disabled aria-disabled="true"' : ''}>
@@ -399,6 +581,15 @@ function projectInsights(project) {
     ));
   }
 
+  if (hasLocalhostPortConflicts(project)) {
+    insights.push(projectInsight(
+      'warning',
+      'Localhost ocupado',
+      localhostPortConflictInsightDetail(project),
+      true,
+    ));
+  }
+
   if ((serviceSummary.unhealthy ?? 0) > 0) {
     insights.push(projectInsight('critical', 'Servicios unhealthy', `${serviceSummary.unhealthy} servicios reportan health negativo.`, true));
   } else if (serviceTotal === 0) {
@@ -418,13 +609,13 @@ function projectInsights(project) {
       insights.push(projectInsight('ok', 'HTTP verificado', `${evidence.ok}/${evidence.total} URLs alcanzables.`));
     }
   } else if (activeUrl && project.state === 'running') {
-    insights.push(projectInsight('warning', 'Sin verificacion HTTP', 'Ejecuta Verificar para guardar evidencia de alcance.'));
+    insights.push(projectInsight('warning', 'Sin verificacion HTTP', 'Pulsa Verificar para probar las URLs configuradas.'));
   }
 
   if (backupCount > 0) {
     insights.push(projectInsight('ok', 'Backups disponibles', `${backupCount} snapshots registrados.`));
   } else {
-    insights.push(projectInsight('warning', 'Sin backups', 'Aun no hay snapshot de seguridad registrado.'));
+    insights.push(projectInsight('warning', 'Sin backups', 'Crea un snapshot antes de tocar configuracion.'));
   }
 
   return insights.sort((left, right) => insightRank(left) - insightRank(right));
@@ -488,6 +679,18 @@ function hostPortExposureSummary(project) {
   return `${visible}${extra > 0 ? ` y ${extra} más` : ''}`;
 }
 
+function hasLocalhostPortConflicts(project) {
+  return (project?.localhostPortConflicts?.count ?? 0) > 0
+    && project?.localhostPortConflicts?.state === 'external-conflicts';
+}
+
+function localhostPortConflictInsightDetail(project) {
+  const conflicts = project?.localhostPortConflicts?.conflicts ?? [];
+  const visible = [...new Set(conflicts.map((conflict) => `:${conflict.port}`))].slice(0, 4).join(', ');
+  const extra = (project?.localhostPortConflicts?.count ?? conflicts.length) - conflicts.slice(0, 3).length;
+  return `Cambiar a localhost chocaría con ${visible}${extra > 0 ? ` y ${extra} más` : ''}.`;
+}
+
 function insightRank(item) {
   return {
     critical: 0,
@@ -498,7 +701,7 @@ function insightRank(item) {
 }
 
 function renderProjectInsights(project, options = {}) {
-  const limit = options.limit ?? 3;
+  const limit = options.limit ?? 2;
   const insights = projectInsights(project);
   const visible = insights.slice(0, limit);
 
@@ -532,7 +735,8 @@ function attentionItems() {
       items.push({
         tone: insight.tone === 'critical' ? 'misconfigured' : 'partial',
         title: project.name ?? project.id,
-        detail: `${insight.title}: ${insight.detail}`,
+        detail: insight.title,
+        hint: insight.detail,
       });
     }
   }
@@ -542,12 +746,12 @@ function attentionItems() {
 
 function renderAttentionList() {
   const items = attentionItems();
-  const visibleItems = items.slice(0, 5);
+  const visibleItems = items.slice(0, 3);
 
   if (!items.length) {
     return `
-      <div class="attention-panel" data-state="clear">
-        <div class="attention-head">
+      <div class="ops-card attention-panel" data-state="clear">
+        <div class="ops-card-head">
           <strong>Atencion</strong>
           <span class="status-badge running">Limpio</span>
         </div>
@@ -557,16 +761,16 @@ function renderAttentionList() {
   }
 
   return `
-    <div class="attention-panel" data-state="active">
-      <div class="attention-head">
+    <div class="ops-card attention-panel" data-state="active">
+      <div class="ops-card-head">
         <strong>Atencion</strong>
         <span class="status-badge partial">${escapeHtml(items.length)} items</span>
       </div>
-      <div class="attention-list">
+      <div class="attention-list compact">
         ${visibleItems.map((item) => `
           <div class="attention-item" data-tone="${escapeHtml(item.tone)}">
             <strong>${escapeHtml(item.title)}</strong>
-            <span>${escapeHtml(item.detail)}</span>
+            <span title="${escapeHtml(item.hint ?? item.detail)}">${escapeHtml(item.detail)}</span>
           </div>
         `).join('')}
         ${items.length > visibleItems.length ? `<span class="project-meta">+${escapeHtml(items.length - visibleItems.length)} mas</span>` : ''}
@@ -629,7 +833,6 @@ function emptyFact(label, value, note, tone) {
 function renderProjectCard(project) {
   const services = project.services ?? [];
   const users = project.demoUsers ?? [];
-  const usersVisible = state.visibleUsers.has(project.id);
   const summary = project.serviceSummary ?? {};
   const activeUrl = primaryUrl(project);
   const evidence = verificationEvidenceFor(project);
@@ -644,10 +847,12 @@ function renderProjectCard(project) {
             <span>${escapeHtml(project.id)}</span>
             <span>${escapeHtml(project.recipe ?? project.type)}</span>
             <span>${escapeHtml(project.activeMode)}</span>
+            <span>${escapeHtml(project.https ? 'https' : 'http')}</span>
             <span>${escapeHtml(project.modeStrategy ?? 'legacy-override')}</span>
             ${project.modeStatus && !project.modeStatus.matches ? `<span>override: ${escapeHtml(project.modeStatus.detectedMode ?? 'custom')}</span>` : ''}
             <span>${escapeHtml(summary.running ?? 0)}/${escapeHtml(summary.total ?? services.length)} servicios</span>
             <span>${escapeHtml(project.backupSummary?.count ?? 0)} backups</span>
+            <span>${escapeHtml(users.length)} usuarios demo</span>
           </div>
         </div>
         <span class="status-badge ${escapeHtml(project.state)}">${escapeHtml(stateLabel(project.state))}</span>
@@ -662,36 +867,18 @@ function renderProjectCard(project) {
         `).join('')}
       </div>
 
-      <div class="service-list">
-        ${services.slice(0, 6).map((service) => `
-          <div class="service-pill ${escapeHtml(serviceStateClass(service))}">
-            <strong>${escapeHtml(serviceName(service))}</strong>
-            <span>${escapeHtml(serviceStatus(service))}</span>
-          </div>
-        `).join('') || '<div class="service-pill stopped"><strong>sin contenedores</strong><span>compose ps vacio</span></div>'}
-      </div>
+      ${renderCardServiceOverview(project)}
 
       ${renderProjectInsights(project)}
       ${renderVerificationEvidence(evidence)}
 
       <div class="project-footer">
-        <div class="users-block">
-          <div class="users-head">
-            <span>${escapeHtml(users.length)} usuarios demo</span>
-            <button class="button ghost tiny" data-action="toggle-users" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`${usersVisible ? 'Ocultar' : 'Mostrar'} usuarios demo de ${project.name ?? project.id}`)}">
-              ${usersVisible ? 'Ocultar' : 'Mostrar'}
-            </button>
-          </div>
-          <div class="user-list ${usersVisible ? '' : 'is-hidden'}">
-            ${renderDemoUsers(users)}
-          </div>
-        </div>
-
         <div class="row-actions">
           ${primaryProjectAction(project, activeUrl)}
           ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
           ${actionButton(project, 'stop', 'Parar', 'danger')}
           <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Verificar URLs de ${project.name ?? project.id}`)}">Verificar</button>
+          <button class="button secondary" data-action="create-backup" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Crear backup de ${project.name ?? project.id}`)}">Backup</button>
           <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Logs de ${project.name ?? project.id}`)}">Logs</button>
           <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle de ${project.name ?? project.id}`)}">Detalle</button>
         </div>
@@ -701,12 +888,36 @@ function renderProjectCard(project) {
   `;
 }
 
+function renderCardServiceOverview(project) {
+  const services = project.services ?? [];
+  const summary = project.serviceSummary ?? {};
+  const total = summary.total ?? services.length;
+  const running = summary.running ?? services.filter((service) => serviceStateClass(service) === 'running').length;
+  const unhealthy = summary.unhealthy ?? services.filter((service) => /unhealthy/iu.test(serviceStatus(service))).length;
+  const visible = services.slice(0, 4);
+
+  return `
+    <div class="service-overview" data-tone="${escapeHtml(unhealthy > 0 ? 'misconfigured' : (running === total && total > 0 ? 'running' : 'partial'))}">
+      <div class="service-overview-head">
+        <strong>Servicios</strong>
+        <span>${escapeHtml(running)}/${escapeHtml(total || services.length)} activos${unhealthy ? ` · ${escapeHtml(unhealthy)} unhealthy` : ''}</span>
+      </div>
+      <div class="service-strip">
+        ${visible.map((service) => `
+          <span title="${escapeHtml(`${serviceName(service)} · ${serviceStatus(service)}`)}">${escapeHtml(serviceName(service))}</span>
+        `).join('') || '<span>sin contenedores</span>'}
+        ${services.length > visible.length ? `<span>+${escapeHtml(services.length - visible.length)}</span>` : ''}
+      </div>
+    </div>
+  `;
+}
+
 function renderVerificationEvidence(evidence) {
   if (!evidence || evidence.total === 0) {
     return `
       <div class="verify-evidence" data-state="empty">
-        <strong>Verificacion</strong>
-        <span>${evidence ? 'Sin URLs verificables.' : 'Sin comprobacion HTTP reciente.'}</span>
+        <strong>Verificacion HTTP</strong>
+        <span>${evidence ? 'Sin URLs verificables.' : 'Sin comprobacion reciente. Verificar prueba las URLs con curl y guarda evidencia en esta sesion.'}</span>
       </div>
     `;
   }
@@ -720,7 +931,7 @@ function renderVerificationEvidence(evidence) {
   return `
     <div class="verify-evidence" data-state="${escapeHtml(evidence.ok === evidence.total ? 'ok' : 'attention')}">
       <strong>${escapeHtml(evidence.ok)}/${escapeHtml(evidence.total)} HTTP ok</strong>
-      <span>${escapeHtml(details)} · ${escapeHtml(evidence.checkedAtLabel)}</span>
+      <span>${escapeHtml(details)} · ${escapeHtml(evidence.checkedAtLabel)} · evidencia de sesion</span>
     </div>
   `;
 }
@@ -742,16 +953,75 @@ function summarizeVerification(checks, project = null) {
   };
 }
 
-function renderDemoUsers(users = []) {
-  return users.map((user) => `
+function renderDemoUsers(users = [], projectId = null) {
+  return users.map((user, index) => {
+    const credential = revealedDemoCredential(projectId, index);
+    return `
     <div class="user-card">
       <strong>${escapeHtml(user.role ?? 'Demo')}</strong>
       <span>${escapeHtml(user.email ?? 'sin email')}</span>
-      <span class="credential-state ${user.hasPassword ? 'has-secret' : 'empty'}">
-        ${user.hasPassword ? 'Password guardado · redacted' : 'Sin password registrado'}
+      <span class="credential-state ${escapeHtml(userCredentialTone(user, credential))}">
+        ${escapeHtml(userCredentialLabel(user, credential))}
       </span>
+      <small>${escapeHtml(userCredentialSource(user, credential))}</small>
     </div>
-  `).join('') || '<span class="project-meta">Sin usuarios registrados</span>';
+  `;
+  }).join('') || '<span class="project-meta">Sin usuarios registrados</span>';
+}
+
+function renderDemoUsersNote(projectId = null) {
+  const revealed = projectId ? state.demoCredentials.has(projectId) : false;
+  return `
+    <p class="users-note">
+      Solo son credenciales demo declaradas en StackDesk; no se escanea la base de datos ni se listan usuarios reales. ${revealed ? 'Passwords visibles solo en esta sesion del navegador.' : 'Los passwords solo se revelan con rol admin o token local.'}
+    </p>
+  `;
+}
+
+function renderDemoCredentialButton(project) {
+  const users = project.demoUsers ?? [];
+  if (!users.some((user) => user.hasPassword)) {
+    return '';
+  }
+  const revealed = state.demoCredentials.has(project.id);
+  return `
+    <button class="button ghost tiny" data-action="${revealed ? 'hide-demo-credentials' : 'reveal-demo-credentials'}" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`${revealed ? 'Ocultar' : 'Revelar'} passwords demo de ${project.name ?? project.id}`)}">
+      ${revealed ? 'Ocultar passwords' : 'Revelar passwords'}
+    </button>
+  `;
+}
+
+function revealedDemoCredential(projectId, index) {
+  if (!projectId) {
+    return null;
+  }
+  return state.demoCredentials.get(projectId)?.users?.[index] ?? null;
+}
+
+function userCredentialTone(user, credential = null) {
+  if (credential?.password) {
+    return 'revealed';
+  }
+  if (user.credentialRef) {
+    return 'reference';
+  }
+  return user.hasPassword ? 'has-secret' : 'empty';
+}
+
+function userCredentialLabel(user, credential = null) {
+  if (credential?.password) {
+    return `Password: ${credential.password}`;
+  }
+  if (user.credentialRef) {
+    return `Referencia: ${user.credentialRef}`;
+  }
+  return user.hasPassword ? 'Password guardado - oculto' : 'Sin password registrado';
+}
+
+function userCredentialSource(user, credential = null) {
+  const ref = credential?.credentialRef ?? user.credentialRef;
+  const source = credential?.credentialSource ?? user.credentialSource ?? 'metadata local StackDesk';
+  return ref ? `Ref: ${ref} · ${source}` : source;
 }
 
 function primaryProjectAction(project, activeUrl) {
@@ -795,11 +1065,8 @@ function isActionDisabled(project, action) {
   if (action === 'stop') {
     return currentState === 'stopped';
   }
-  if (action === 'switch-traefik') {
-    return project?.activeMode === 'traefik' && project?.modeStatus?.matches !== false;
-  }
-  if (action === 'switch-localhost') {
-    return project?.activeMode === 'localhost' && project?.modeStatus?.matches !== false;
+  if (action === 'switch-traefik' || action === 'switch-localhost' || action === 'switch-traefik-https' || action === 'switch-traefik-http') {
+    return false;
   }
   return false;
 }
@@ -817,18 +1084,28 @@ function actionHint(project, action) {
   if (action === 'stop') {
     return 'El proyecto no esta arrancado.';
   }
-  if (action === 'switch-traefik' || action === 'switch-localhost') {
-    return 'Este modo ya esta activo.';
+  if (action === 'switch-traefik' || action === 'switch-localhost' || action === 'switch-traefik-https' || action === 'switch-traefik-http') {
+    return 'Abre un preview para cambiar o reaplicar el modo.';
   }
   return 'No disponible con el estado actual.';
 }
 
 function switchModeFromAction(action) {
-  if (action === 'switch-traefik') {
+  if (action === 'switch-traefik' || action === 'switch-traefik-https' || action === 'switch-traefik-http') {
     return 'traefik';
   }
   if (action === 'switch-localhost') {
     return 'localhost';
+  }
+  return null;
+}
+
+function switchTlsOptionFromAction(action) {
+  if (action === 'switch-traefik-https') {
+    return true;
+  }
+  if (action === 'switch-traefik-http') {
+    return false;
   }
   return null;
 }
@@ -858,6 +1135,7 @@ async function refresh(options = {}) {
     state.projects = overview.projects ?? [];
     state.summary = overview.summary ?? null;
     state.system = overview.system ?? null;
+    state.auth = overview.system?.portal?.auth ?? state.auth;
     state.events = overview.events ?? [];
     const projectIds = new Set(state.projects.map((project) => project.id));
     for (const projectId of state.verificationEvidence.keys()) {
@@ -872,6 +1150,7 @@ async function refresh(options = {}) {
       }
     }
     renderAll();
+    updateWriteSessionState();
   } catch (error) {
     showToast('No se pudo refrescar', error.message, 'error');
     projectsEl.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
@@ -895,14 +1174,28 @@ function projectById(id) {
 async function handleProjectAction(action, id, button) {
   const project = projectById(id);
 
-  if (action === 'toggle-users') {
-    if (state.visibleUsers.has(id)) {
-      state.visibleUsers.delete(id);
-    } else {
-      state.visibleUsers.add(id);
-    }
+  if (action === 'reveal-demo-credentials') {
+    const payload = await api(`/api/projects/${encodeURIComponent(id)}/demo-credentials`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    state.demoCredentials.set(id, payload);
     renderProjects();
-    return;
+    if (detailDialog.open) {
+      showProjectDetail(projectById(id) ?? project);
+    }
+    showToast('Passwords demo visibles', `${id}: ${payload.users.filter((user) => user.hasPassword).length} credenciales declaradas`);
+    return { keepDetail: true };
+  }
+
+  if (action === 'hide-demo-credentials') {
+    state.demoCredentials.delete(id);
+    renderProjects();
+    if (detailDialog.open) {
+      showProjectDetail(projectById(id) ?? project);
+    }
+    showToast('Passwords ocultos', `${id}: credenciales demo ocultas`);
+    return { keepDetail: true };
   }
 
   if (action === 'detail') {
@@ -932,27 +1225,112 @@ async function handleProjectAction(action, id, button) {
     return;
   }
 
-  if (action === 'switch-traefik' || action === 'switch-localhost') {
+  if (action === 'create-backup') {
+    const label = window.prompt('Etiqueta del backup', 'manual');
+    if (label === null) {
+      return { keepDetail: true };
+    }
+    button?.classList.add('is-loading');
+    const payload = await api(`/api/projects/${encodeURIComponent(id)}/backups`, {
+      method: 'POST',
+      body: JSON.stringify({ label: label.trim() || 'manual' }),
+    });
+    state.backupHistory.delete(id);
+    showToast('Backup creado', `${id}: ${payload.backup?.fileCount ?? 0} archivos guardados`);
+    await refresh({ silent: true });
+    if (detailDialog.open) {
+      showProjectDetail(projectById(id) ?? project);
+    }
+    return { keepDetail: true };
+  }
+
+  if (action === 'restore-backup') {
+    const backupId = button?.dataset?.backupId;
+    if (!backupId) {
+      throw new Error('Backup no seleccionado.');
+    }
+    const expected = project?.id ?? id;
+    const typed = window.prompt(`Restaurar ${backupId} copiara archivos de configuracion sobre el proyecto. Se creara un backup pre-restore antes. Escribe ${expected} para continuar.`);
+    if (typed !== expected) {
+      throw new Error('Restauracion cancelada o confirmacion incorrecta.');
+    }
+    button?.classList.add('is-loading');
+    const payload = await api(`/api/projects/${encodeURIComponent(id)}/backups/${encodeURIComponent(backupId)}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm: expected }),
+    });
+    state.verificationEvidence.delete(id);
+    state.backupHistory.delete(id);
+    showToast('Backup restaurado', `${id}: ${payload.restoredFiles?.length ?? 0} archivos restaurados`);
+    await refresh({ silent: true });
+    if (detailDialog.open) {
+      showProjectDetail(projectById(id) ?? project);
+    }
+    return { keepDetail: true };
+  }
+
+  if (action === 'switch-traefik' || action === 'switch-localhost' || action === 'switch-traefik-https' || action === 'switch-traefik-http') {
     const mode = switchModeFromAction(action);
-    const plan = await api(`/api/projects/${encodeURIComponent(id)}/switch-preview?mode=${encodeURIComponent(mode)}&start=0`);
+    const tlsOption = switchTlsOptionFromAction(action);
+    const tlsQuery = tlsOption === null ? '' : (tlsOption ? '&https=1' : '&http=1');
+    const [plan, startPlan] = await Promise.all([
+      api(`/api/projects/${encodeURIComponent(id)}/switch-preview?mode=${encodeURIComponent(mode)}&start=0${tlsQuery}`),
+      api(`/api/projects/${encodeURIComponent(id)}/switch-preview?mode=${encodeURIComponent(mode)}&start=1${tlsQuery}`),
+    ]);
     showProjectDetail(project, {
-      title: `Preview cambio a ${mode}`,
-      content: renderSwitchPreview(project, mode, plan),
+      title: tlsOption === null ? `Preview cambio a ${mode}` : `Preview ${tlsOption ? 'HTTPS' : 'HTTP'} en Traefik`,
+      content: renderSwitchPreview(project, mode, plan, startPlan, { https: tlsOption }),
     });
     return { keepDetail: true };
+  }
+
+  if (action === 'remove-preview') {
+    const plan = await api(`/api/projects/${encodeURIComponent(id)}/remove-preview`);
+    showProjectDetail(project, {
+      title: 'Preview desregistrar',
+      content: renderRemovePreview(project, plan),
+    });
+    return { keepDetail: true };
+  }
+
+  if (action === 'apply-remove') {
+    const expected = project?.id ?? id;
+    const typed = window.prompt(`Escribe ${expected} para desregistrar este proyecto de StackDesk. No se borraran archivos, contenedores ni volumenes.`);
+    if (typed !== expected) {
+      throw new Error('Confirmacion cancelada o incorrecta.');
+    }
+
+    button?.classList.add('is-loading');
+    const previewDigest = button?.dataset?.previewDigest;
+    await api(`/api/projects/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ previewDigest }),
+    });
+    state.verificationEvidence.delete(id);
+    state.backupHistory.delete(id);
+    state.demoCredentials.delete(id);
+    if (detailDialog.open) {
+      detailDialog.close();
+    }
+    showToast('Proyecto desregistrado', `${id}: ya no aparece en el inventario de StackDesk`);
+    await refresh({ silent: true });
+    return;
   }
 
   if (action === 'apply-switch') {
     const mode = button?.dataset?.mode;
     const start = button?.dataset?.start === 'true';
     const previewDigest = button?.dataset?.previewDigest;
+    const https = button?.dataset?.https === 'true' ? true : undefined;
+    const http = button?.dataset?.http === 'true' ? true : undefined;
     button?.classList.add('is-loading');
     state.verificationEvidence.delete(id);
     await api(`/api/projects/${encodeURIComponent(id)}/switch`, {
       method: 'POST',
-      body: JSON.stringify({ mode, start, previewDigest }),
+      body: JSON.stringify({ mode, start, previewDigest, https, http }),
     });
-    showToast('Modo actualizado', start ? `${id} ahora usa ${mode} y se arrancara` : `${id} ahora usa ${mode}`);
+    const schemeCopy = https === true ? ' con HTTPS' : (http === true ? ' con HTTP' : '');
+    showToast('Modo actualizado', start ? `${id} ahora usa ${mode}${schemeCopy} y se arrancara` : `${id} ahora usa ${mode}${schemeCopy}`);
     await refresh({ silent: true });
     return;
   }
@@ -984,6 +1362,7 @@ function showProjectDetail(project, extra = null) {
       <div class="detail-grid">
         ${field('Estado', stateLabel(project.state))}
         ${field('Modo', project.activeMode)}
+        ${field('Traefik HTTPS', project.https ? 'Activo' : 'No activo')}
         ${field('Receta', project.recipe ?? project.type)}
         ${field('Estrategia', project.modeStrategy ?? 'legacy-override')}
         ${field('Modo aplicado', project.modeStatus?.matches ? 'Sincronizado' : project.modeStatus?.reason ?? 'Sin comprobar')}
@@ -998,17 +1377,24 @@ function showProjectDetail(project, extra = null) {
         ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
         ${actionButton(project, 'stop', 'Parar', 'danger')}
         ${actionButton(project, 'switch-traefik', 'Preview Traefik', 'secondary')}
+        ${project.https ? actionButton(project, 'switch-traefik-http', 'Preview HTTP', 'secondary') : actionButton(project, 'switch-traefik-https', 'Preview HTTPS', 'secondary')}
         ${actionButton(project, 'switch-localhost', 'Preview Localhost', 'secondary')}
       </div>
     </section>
     <section class="detail-section">
       <h3>Evidencia</h3>
+      <p class="section-copy">La verificacion HTTP ejecuta comprobaciones seguras contra las URLs configuradas del proyecto. No modifica contenedores ni archivos; solo guarda el resultado en esta sesion del portal.</p>
       ${renderProjectInsights(project, { limit: 6, density: 'detail' })}
       ${renderVerificationEvidence(verificationEvidenceFor(project))}
       ${renderHostPortExposure(project)}
+      ${renderLocalhostPortConflicts(project)}
     </section>
     <section class="detail-section">
       <h3>Backups</h3>
+      <p class="section-copy">Los backups son snapshots de archivos de configuracion que StackDesk puede tocar: .env, Compose, override, Vite config y dev.project.yaml. No incluyen bases de datos ni volumenes Docker.</p>
+      <div class="dialog-action-row">
+        <button class="button primary" data-action="create-backup" data-id="${escapeHtml(project.id)}" type="button">Crear backup ahora</button>
+      </div>
       <div id="backup-history" data-project-id="${escapeHtml(project.id)}">
         ${renderBackupHistory(project, state.backupHistory.get(project.id))}
       </div>
@@ -1032,8 +1418,19 @@ function showProjectDetail(project, extra = null) {
     </section>
     <section class="detail-section">
       <h3>Usuarios demo</h3>
+      <div class="users-detail-head">
+        ${renderDemoCredentialButton(project)}
+      </div>
+      ${renderDemoUsersNote(project.id)}
       <div class="user-list">
-        ${renderDemoUsers(project.demoUsers ?? [])}
+        ${renderDemoUsers(project.demoUsers ?? [], project.id)}
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Registro</h3>
+      <p class="users-note">Desregistrar solo quita este proyecto del inventario de StackDesk. No para contenedores, no borra archivos y no elimina volumenes Docker.</p>
+      <div class="dialog-action-row">
+        <button class="button danger" data-action="remove-preview" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Preview para desregistrar ${project.name ?? project.id}`)}">Preview desregistrar</button>
       </div>
     </section>
     ${extra ? `<section class="detail-section"><h3>${escapeHtml(extra.title)}</h3>${extra.content}</section>` : ''}
@@ -1095,6 +1492,31 @@ function renderHostPortExposure(project) {
   `;
 }
 
+function renderLocalhostPortConflicts(project) {
+  if (!hasLocalhostPortConflicts(project)) {
+    return '';
+  }
+
+  const conflicts = project.localhostPortConflicts.conflicts ?? [];
+  return `
+    <div class="notice-list">
+      <div class="notice">
+        <strong>Localhost ocupado</strong>
+        <span>Este stack funciona por Traefik, pero un cambio a localhost chocaría con contenedores no registrados en StackDesk.</span>
+      </div>
+      <div class="result-table">
+        ${conflicts.map((conflict) => `
+          <div class="result-row">
+            <strong>${escapeHtml(conflict.role)}</strong>
+            <span>:${escapeHtml(conflict.port)} lo publica ${escapeHtml(conflict.container ?? 'contenedor externo')} ${conflict.composeProject ? `(${escapeHtml(conflict.composeProject)})` : ''}</span>
+            <span class="result-fail">busy</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderBackupHistory(project, history = null) {
   if (history?.loading) {
     return '<span class="project-meta">Cargando historial de backups...</span>';
@@ -1115,8 +1537,11 @@ function renderBackupHistory(project, history = null) {
       ${backups.map((backup) => `
         <div class="backup-item">
           <div class="backup-head">
-            <strong>${escapeHtml(backup.label)}</strong>
-            <span>${escapeHtml(new Date(backup.createdAt).toLocaleString())}</span>
+            <div>
+              <strong>${escapeHtml(backup.label)}</strong>
+              <span>${escapeHtml(new Date(backup.createdAt).toLocaleString())}</span>
+            </div>
+            <button class="button ghost tiny" data-action="restore-backup" data-id="${escapeHtml(project.id)}" data-backup-id="${escapeHtml(backup.id)}" type="button" aria-label="${escapeHtml(`Restaurar backup ${backup.label} de ${project.name ?? project.id}`)}">Restaurar</button>
           </div>
           <div class="backup-files">
             ${(backup.files ?? []).slice(0, 5).map((file) => `<span>${escapeHtml(backupDisplayPath(file.source ?? file.name, 'archivo no mostrado'))} · ${escapeHtml(formatBytes(file.bytes))}</span>`).join('')}
@@ -1214,7 +1639,7 @@ function showDoctorDetail() {
   }
 
   detailKicker.textContent = 'Sistema';
-  detailTitle.textContent = 'Workspace health';
+  detailTitle.textContent = 'Diagnostico';
   detailSubtitle.textContent = `${report.summary.failedErrors} errores · ${report.summary.failedWarnings} warnings`;
   detailBody.innerHTML = `
     <section class="detail-section">
@@ -1248,6 +1673,7 @@ function showEnvironmentDetail() {
   const registry = system.registry ?? {};
   const portal = system.portal ?? {};
   const traefik = system.traefik ?? {};
+  const tls = traefik.tls ?? {};
   const diagnostics = state.doctor?.environment?.diagnostics ?? {};
   const security = portal.security ?? {};
   const processInfo = portal.process ?? {};
@@ -1289,12 +1715,32 @@ function showEnvironmentDetail() {
       </div>
     </section>
     <section class="detail-section">
+      <h3>HTTPS local</h3>
+      <div class="environment-grid">
+        ${field('Puerto', tls.websecurePort ? `:${tls.websecurePort}` : 'No configurado')}
+        ${field('Certificado', tls.certConfigured ? 'Generado' : 'Pendiente')}
+        ${field('CA local', tls.caBacked ? 'Disponible' : 'Pendiente')}
+        ${field('Trust store', tls.trustStore?.store ?? 'No detectado')}
+        ${field('Scope', tls.trustStore?.scope ?? 'Manual')}
+        ${field('Comando', tls.trustCommand ?? './devctl tls trust')}
+      </div>
+      <div class="notice-list">
+        <div class="notice">
+          <strong>Candado limpio</strong>
+          <span>HTTPS funciona sin confianza local, pero el navegador avisara hasta ejecutar el comando de trust desde el host.</span>
+        </div>
+      </div>
+    </section>
+    ${renderExternalDockerPortsDetail(system.docker?.externalPublishedPorts)}
+    <section class="detail-section">
       <h3>Seguridad</h3>
       <div class="environment-grid">
         ${field('Token escritura', security.writeTokenRequired ? 'Requerido' : 'No requerido')}
         ${field('Origen token', security.writeTokenSource ?? 'No configurado')}
         ${field('Token file', compactSensitivePath(security.writeTokenFile))}
         ${field('Header', security.writeTokenHeader ?? 'X-StackDesk-Write-Token')}
+        ${field('Usuarios locales', portal.auth?.hasUsers ? 'Configurados' : 'Sin crear')}
+        ${field('Sesion', portal.auth?.session ? `${portal.auth.session.role}: ${portal.auth.session.username}` : 'Sin login')}
         ${field('Host probes', diagnosticProbeLabel(diagnostics.hostProbes))}
         ${field('Host tools', diagnosticProbeLabel(diagnostics.hostToolProbes))}
       </div>
@@ -1305,6 +1751,7 @@ function showEnvironmentDetail() {
         </div>
       </div>
     </section>
+    ${renderPortalUsersSection(portal.auth)}
     <section class="detail-section">
       <h3>Recetas activas</h3>
       <div class="capability-list">
@@ -1315,6 +1762,119 @@ function showEnvironmentDetail() {
   if (!detailDialog.open) {
     detailDialog.showModal();
   }
+}
+
+function renderExternalDockerPortsDetail(runtime) {
+  if (!runtime) {
+    return '';
+  }
+  if (!runtime.ok) {
+    return `
+      <section class="detail-section">
+        <h3>Puertos Docker externos</h3>
+        <div class="empty-state">${escapeHtml(runtime.error ?? 'Docker no disponible')}</div>
+      </section>
+    `;
+  }
+
+  const ports = runtime.ports ?? [];
+  return `
+    <section class="detail-section">
+      <h3>Puertos Docker externos</h3>
+      ${ports.length ? `
+        <div class="result-table">
+          ${ports.map((port) => `
+            <div class="result-row">
+              <strong>${escapeHtml(hostPortLabel(port))}</strong>
+              <span>${escapeHtml(`${containerLabel(port)} · ${targetPortLabel(port)}`)}</span>
+              <span>${escapeHtml(port.image ?? 'imagen n/a')}</span>
+            </div>
+          `).join('')}
+        </div>
+        ${(runtime.count ?? ports.length) > ports.length ? `<span class="project-meta">+${escapeHtml((runtime.count ?? ports.length) - ports.length)} puertos truncados</span>` : ''}
+      ` : '<span class="project-meta">No hay puertos externos publicados.</span>'}
+    </section>
+  `;
+}
+
+function renderPortalUsersSection(auth = {}) {
+  const session = auth?.session;
+  const isAdmin = session?.role === 'admin';
+  const users = auth?.users ?? [];
+
+  if (!auth?.hasUsers) {
+    return `
+      <section class="detail-section">
+        <h3>Usuarios locales</h3>
+        ${renderPortalRoleGrid(auth)}
+        <div class="empty-state">Pulsa Entrar para crear el primer admin local.</div>
+      </section>
+    `;
+  }
+
+  return `
+    <section class="detail-section">
+      <h3>Usuarios locales</h3>
+      <div class="portal-user-panel">
+        ${renderPortalRoleGrid(auth)}
+        <div class="portal-user-list">
+          ${users.length ? users.map(renderPortalUser).join('') : '<span class="project-meta">Entra como admin para ver y crear usuarios locales.</span>'}
+        </div>
+        ${isAdmin ? `
+          <form class="portal-user-form" data-system-form="create-portal-user">
+            <label>
+              <span>Usuario</span>
+              <input name="username" autocomplete="off" placeholder="ops">
+            </label>
+            <label>
+              <span>Rol</span>
+              <select name="role">
+                <option value="operator">operator</option>
+                <option value="viewer">viewer</option>
+                <option value="admin">admin</option>
+              </select>
+            </label>
+            <label>
+              <span>Password</span>
+              <input name="password" type="password" autocomplete="new-password" placeholder="min. 8 caracteres">
+            </label>
+            <button class="button primary" type="submit">Crear usuario</button>
+          </form>
+        ` : ''}
+      </div>
+    </section>
+  `;
+}
+
+function renderPortalUser(user) {
+  return `
+    <div class="portal-user-row">
+      <strong>${escapeHtml(user.username)}</strong>
+      <span>${escapeHtml(user.role)}</span>
+    </div>
+  `;
+}
+
+function renderPortalRoleGrid(auth = {}) {
+  const roles = auth.roles ?? ['admin', 'operator', 'viewer'];
+  return `
+    <div class="role-grid">
+      ${roles.map((role) => `
+        <div class="role-card">
+          <strong>${escapeHtml(role)}</strong>
+          <span>${escapeHtml(roleDescription(role))}</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function roleDescription(role) {
+  return {
+    admin: 'Configura proyectos, gestiona usuarios y revela credenciales demo declaradas.',
+    operator: 'Arranca, para, reinicia y opera infraestructura sin cambiar configuracion.',
+    viewer: 'Supervisa estado, URLs, logs y usuarios demo sin ejecutar acciones.',
+  }[role] ?? 'Rol local';
 }
 
 function renderDoctorNextActions(actions) {
@@ -1330,21 +1890,27 @@ function renderDoctorNextActions(actions) {
   `;
 }
 
-function renderScan(result, preview = null) {
+function renderScan(result, preview = null, analysis = state.lastAiAnalysis) {
   state.lastScan = result;
   state.lastPreview = preview;
+  state.lastAiAnalysis = analysis;
   const existing = state.projects.find((project) => project.id === result.id || project.path === result.path);
   scanResult.classList.remove('is-hidden');
-  scanResult.textContent = JSON.stringify(preview ?? result, null, 2);
+  scanResult.textContent = JSON.stringify(analysis ?? preview ?? result, null, 2);
   scanResult.classList.add('is-hidden');
   const scanSummary = renderScanOverview(result, preview, existing);
+  const assistantPanel = analysis ? renderAiAnalysis(analysis) : '';
+  const aiButton = '<button class="button secondary" data-scan-action="ai-analyze" type="button">Analizar con IA</button>';
 
   if (result.needsReview) {
     scanActions.innerHTML = `
       ${scanSummary}
+      ${assistantPanel}
       ${renderScanWarnings(result)}
       <div class="scan-action-bar">
+        ${aiButton}
         <button class="button secondary" data-scan-action="toggle-json" type="button">Ver JSON</button>
+        ${scanClearButton()}
       </div>
     `;
     return;
@@ -1353,10 +1919,13 @@ function renderScan(result, preview = null) {
   if (existing) {
     scanActions.innerHTML = `
       ${scanSummary}
+      ${assistantPanel}
       <div class="notice">Ya registrado como ${escapeHtml(existing.id)}.</div>
       <div class="scan-action-bar">
+        ${aiButton}
         <button class="button secondary" data-action="detail" data-id="${escapeHtml(existing.id)}" type="button">Ver detalle</button>
         <button class="button secondary" data-scan-action="toggle-json" type="button">Ver JSON</button>
+        ${scanClearButton()}
       </div>
     `;
     return;
@@ -1366,14 +1935,22 @@ function renderScan(result, preview = null) {
 
   scanActions.innerHTML = `
     ${scanSummary}
+    ${assistantPanel}
     ${renderScanWarnings(result)}
     ${planPreview}
     <div class="scan-action-bar">
+      ${aiButton}
       <button class="button secondary" data-scan-action="register" type="button">Registrar sin preparar</button>
       <button class="button primary" data-scan-action="prepare-start" type="button">Preparar y arrancar en Traefik</button>
+      <button class="button secondary" data-scan-action="prepare-start-https" type="button">Traefik HTTPS</button>
       <button class="button ghost" data-scan-action="toggle-json" type="button">Ver JSON</button>
+      ${scanClearButton()}
     </div>
   `;
+}
+
+function scanClearButton() {
+  return '<button class="button ghost" data-scan-action="clear" type="button">Limpiar</button>';
 }
 
 function renderScanOverview(result, preview, existing) {
@@ -1388,7 +1965,7 @@ function renderScanOverview(result, preview, existing) {
     <section class="scan-shell" data-confidence="${escapeHtml(confidence)}">
       <div class="scan-hero">
         <div class="scan-identity">
-          <span class="eyebrow">Onboarding preview</span>
+          <span class="eyebrow">Preview de alta</span>
           <h3>${escapeHtml(result.name ?? result.id)}</h3>
           <p>${escapeHtml(compactPath(result.path))}</p>
         </div>
@@ -1423,6 +2000,121 @@ function scanFact(label, value, note) {
       <small>${escapeHtml(note)}</small>
     </div>
   `;
+}
+
+function renderAiAnalysis(analysis) {
+  const risks = analysis.risks ?? [];
+  const recommendations = analysis.recommendations ?? [];
+  const scripts = analysis.scripts ?? [];
+  const questions = analysis.questions ?? [];
+  const manifest = analysis.manifestSuggestion;
+  const highRiskCount = risks.filter((risk) => ['danger', 'misconfigured'].includes(risk.severity)).length;
+  const confidence = analysis.confidence ?? 0;
+  const providerLabel = analysis.provider === 'openai'
+    ? `OpenAI${analysis.model ? ` · ${analysis.model}` : ''}`
+    : 'Asistente local';
+  const remoteStatus = analysis.remote?.ok === false
+    ? `<span class="status-badge partial">Fallback local</span>`
+    : '';
+
+  return `
+    <section class="ai-panel" aria-label="Analisis inteligente">
+      <div class="ai-head">
+        <div>
+          <span class="eyebrow">${escapeHtml(providerLabel)}</span>
+          <h3>Analisis de onboarding</h3>
+          <p>${escapeHtml(analysis.summary ?? 'Analisis generado localmente.')}</p>
+        </div>
+        <div class="ai-score">
+          <strong>${escapeHtml(confidence)}%</strong>
+          <span>confianza</span>
+          ${remoteStatus}
+        </div>
+      </div>
+      <div class="ai-privacy">
+        ${escapeHtml(analysis.privacy?.note ?? 'Analisis local: no se envian archivos a proveedores externos.')}
+      </div>
+      <div class="ai-grid">
+        <div class="ai-block">
+          <div class="ai-block-head">
+            <strong>Riesgos</strong>
+            <span class="status-badge ${escapeHtml(highRiskCount ? 'misconfigured' : (risks.length ? 'partial' : 'running'))}">${escapeHtml(risks.length)}</span>
+          </div>
+          ${risks.length ? risks.slice(0, 6).map(renderAiRisk).join('') : '<p>Sin riesgos relevantes detectados.</p>'}
+        </div>
+        <div class="ai-block">
+          <div class="ai-block-head">
+            <strong>Recomendaciones</strong>
+            <span class="status-badge running">${escapeHtml(recommendations.length)}</span>
+          </div>
+          ${recommendations.slice(0, 5).map(renderAiRecommendation).join('')}
+        </div>
+      </div>
+      <div class="ai-grid compact">
+        <div class="ai-block">
+          <div class="ai-block-head">
+            <strong>Scripts revisados</strong>
+            <span class="status-badge ${escapeHtml(scripts.some((script) => script.risk === 'danger') ? 'misconfigured' : 'running')}">${escapeHtml(scripts.length)}</span>
+          </div>
+          ${scripts.length ? scripts.slice(0, 5).map(renderAiScript).join('') : '<p>No se detectaron scripts de setup o arranque.</p>'}
+        </div>
+        <div class="ai-block">
+          <div class="ai-block-head">
+            <strong>Manifest sugerido</strong>
+            <span class="status-badge ${escapeHtml(manifest ? 'running' : 'partial')}">${escapeHtml(manifest ? 'Listo' : 'Pendiente')}</span>
+          </div>
+          ${manifest ? `
+            <div class="ai-manifest">
+              <span>${escapeHtml(manifest.id)} · ${escapeHtml(manifest.recipe ?? manifest.type)}</span>
+              <strong>${escapeHtml(manifest.appService)} -> ${escapeHtml(manifest.urls?.traefik ?? 'sin URL')}</strong>
+              <small>${escapeHtml(manifest.modeStrategy ?? 'compose')}</small>
+            </div>
+          ` : '<p>Faltan senales para generar un manifest fiable.</p>'}
+          ${questions.length ? `<div class="ai-questions">${questions.slice(0, 4).map((question) => `<span>${escapeHtml(question)}</span>`).join('')}</div>` : ''}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderAiRisk(risk) {
+  return `
+    <div class="ai-item" data-tone="${escapeHtml(aiTone(risk.severity))}">
+      <strong>${escapeHtml(risk.title)}</strong>
+      <span>${escapeHtml(risk.detail)}</span>
+      ${risk.evidence ? `<code>${escapeHtml(risk.evidence)}</code>` : ''}
+    </div>
+  `;
+}
+
+function renderAiRecommendation(item) {
+  return `
+    <div class="ai-item" data-tone="${escapeHtml(aiTone(item.tone))}">
+      <strong>${escapeHtml(item.title)}</strong>
+      <span>${escapeHtml(item.detail)}</span>
+    </div>
+  `;
+}
+
+function renderAiScript(script) {
+  return `
+    <div class="ai-script" data-risk="${escapeHtml(script.risk)}">
+      <span>${escapeHtml(script.file)} · ${escapeHtml(script.name)}</span>
+      <strong>${escapeHtml(script.risk)}</strong>
+      <code>${escapeHtml(script.command)}</code>
+    </div>
+  `;
+}
+
+function aiTone(value) {
+  return {
+    danger: 'misconfigured',
+    review: 'partial',
+    info: 'stopped',
+    running: 'running',
+    partial: 'partial',
+    misconfigured: 'misconfigured',
+  }[value] ?? 'stopped';
 }
 
 function renderDetectedPorts(result) {
@@ -1485,13 +2177,36 @@ function renderPortConflicts(source) {
         ${conflicts.map((conflict) => `
           <div class="port-item">
             <strong>${escapeHtml(`:${conflict.port}`)}</strong>
-            <span>${escapeHtml(`${conflict.role} coincide con ${conflict.projectId}`)}</span>
-            <small>${suggestions[conflict.role] ? `Sugerido ${escapeHtml(suggestions[conflict.role])}` : escapeHtml(conflict.conflictingRole ?? 'registrado')}</small>
+            <span>${escapeHtml(`${conflict.role} coincide con ${portConflictOwner(conflict)}`)}</span>
+            <small>${suggestions[conflict.role] ? `Sugerido ${escapeHtml(suggestions[conflict.role])}` : escapeHtml(portConflictSource(conflict))}</small>
           </div>
         `).join('')}
       </div>
     </div>
   `;
+}
+
+function portConflictOwner(conflict) {
+  if (conflict.projectId) {
+    return `proyecto ${conflict.projectId}`;
+  }
+  if (conflict.composeProject || conflict.service) {
+    return `${conflict.composeProject ?? 'compose externo'}/${conflict.service ?? 'servicio'}`;
+  }
+  if (conflict.container) {
+    return conflict.container;
+  }
+  return 'otro contenedor';
+}
+
+function portConflictSource(conflict) {
+  if (conflict.conflictingRole) {
+    return conflict.conflictingRole;
+  }
+  if (conflict.container) {
+    return conflict.container;
+  }
+  return 'registrado';
 }
 
 function renderCapabilityChips(capabilities = []) {
@@ -1573,26 +2288,57 @@ function renderPlanPreview(preview, options = {}) {
   `;
 }
 
-function renderSwitchPreview(project, mode, plan) {
+function renderSwitchPreview(project, mode, plan, startPlan = null, options = {}) {
   const preview = operationPreviewFromPlan(plan);
-  const start = plan.commands?.some((command) => command.includes('up')) ?? false;
-  const dryRunCommand = devctlSwitchCommand(project.id, mode, { dryRun: true, start });
-  const applyCommand = devctlSwitchCommand(project.id, mode, { start });
+  const startPreview = startPlan ? operationPreviewFromPlan(startPlan) : null;
+  const dryRunCommand = devctlSwitchCommand(project.id, mode, { dryRun: true, start: false, https: options.https });
+  const applyCommand = devctlSwitchCommand(project.id, mode, { start: false, https: options.https });
+  const dryRunStartCommand = devctlSwitchCommand(project.id, mode, { dryRun: true, start: true, https: options.https });
+  const applyStartCommand = devctlSwitchCommand(project.id, mode, { start: true, https: options.https });
+  const sameMode = project.activeMode === mode;
+  const startBlocked = (startPlan?.portConflicts?.length ?? startPlan?.summary?.localhostPortConflicts ?? 0) > 0;
+  const tlsDataset = options.https === true
+    ? 'data-https="true"'
+    : (options.https === false ? 'data-http="true"' : '');
 
   return `
     <div class="switch-preview">
       <div class="switch-preview-copy">
         <span class="eyebrow">Modo seguro</span>
-        <p>Revisa archivos, backups y comandos antes de cambiar de ${escapeHtml(project.activeMode)} a ${escapeHtml(mode)}.</p>
+        <p>${escapeHtml(sameMode
+          ? `Revisa archivos, backups y comandos antes de reaplicar ${mode}. Util para reparar un override o confirmar que Traefik/localhost esta alineado.`
+          : `Revisa archivos, backups y comandos antes de cambiar de ${project.activeMode} a ${mode}.`)}</p>
       </div>
       <div class="switch-command-grid">
         ${switchCommandCard('Preview CLI', dryRunCommand)}
         ${switchCommandCard('Aplicar CLI', applyCommand)}
+        ${switchCommandCard('Preview + arranque', dryRunStartCommand)}
+        ${switchCommandCard('Aplicar + arranque', applyStartCommand)}
       </div>
       ${renderPortConflicts(plan)}
-      ${renderPlanPreview(preview, { title: 'Plan de cambio de modo' })}
+      ${renderPlanPreview(preview, { title: 'Plan solo archivos' })}
+      ${startPreview ? renderPlanPreview(startPreview, { title: 'Plan con arranque/recreacion' }) : ''}
       <div class="switch-preview-actions">
-        <button class="button primary" data-action="apply-switch" data-id="${escapeHtml(project.id)}" data-mode="${escapeHtml(mode)}" data-start="${escapeHtml(String(start))}" data-preview-digest="${escapeHtml(plan.planDigest)}" type="button">Aplicar cambio</button>
+        <button class="button secondary" data-action="apply-switch" data-id="${escapeHtml(project.id)}" data-mode="${escapeHtml(mode)}" data-start="false" ${tlsDataset} data-preview-digest="${escapeHtml(plan.planDigest)}" type="button">${escapeHtml(sameMode ? 'Reaplicar solo archivos' : 'Aplicar solo archivos')}</button>
+        ${startPlan ? `<button class="button primary" data-action="apply-switch" data-id="${escapeHtml(project.id)}" data-mode="${escapeHtml(mode)}" data-start="true" ${tlsDataset} data-preview-digest="${escapeHtml(startPlan.planDigest)}" type="button" ${startBlocked ? 'disabled aria-disabled="true" title="Resuelve los conflictos localhost antes de aplicar y arrancar."' : ''}>${escapeHtml(sameMode ? 'Reaplicar y arrancar' : 'Aplicar y arrancar')}</button>` : ''}
+        <button class="button ghost" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Cancelar</button>
+      </div>
+      ${startBlocked ? '<span class="project-meta">Arranque bloqueado por conflictos localhost. Puedes aplicar solo archivos o ajustar puertos antes de arrancar.</span>' : ''}
+    </div>
+  `;
+}
+
+function renderRemovePreview(project, plan) {
+  const preview = operationPreviewFromPlan(plan);
+  return `
+    <div class="switch-preview">
+      <div class="switch-preview-copy">
+        <span class="eyebrow">Accion reversible por YAML</span>
+        <p>Esta accion elimina ${escapeHtml(project.name ?? project.id)} del registro central. Si sus contenedores siguen levantados, StackDesk los mostrara como Docker externo hasta que los pares o los vuelvas a registrar.</p>
+      </div>
+      ${renderPlanPreview(preview, { title: 'Plan de desregistro' })}
+      <div class="switch-preview-actions">
+        <button class="button danger" data-action="apply-remove" data-id="${escapeHtml(project.id)}" data-preview-digest="${escapeHtml(plan.planDigest)}" type="button">Desregistrar proyecto</button>
         <button class="button ghost" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Cancelar</button>
       </div>
     </div>
@@ -1617,6 +2363,8 @@ function devctlSwitchCommand(projectId, mode, options = {}) {
     shellToken(projectId),
     '--mode',
     shellToken(mode),
+    options.https === true ? '--https' : null,
+    options.https === false ? '--http' : null,
     options.dryRun ? '--dry-run' : null,
     options.start ? '--start' : null,
   ].filter(Boolean).join(' ');
@@ -1672,6 +2420,103 @@ function renderDiffPreview(diffs) {
           <pre>${escapeHtml(write.diff.lines.slice(0, 8).join('\n'))}</pre>
         </div>
       `).join('')}
+    </div>
+  `;
+}
+
+async function openFolderBrowser(pathValue = '') {
+  if (!folderDialog.open) {
+    folderDialog.showModal();
+  }
+  await loadFolderBrowser(pathValue || scanPathInput.value.trim());
+}
+
+async function loadFolderBrowser(pathValue = '') {
+  folderBody.innerHTML = '<div class="empty-state">Leyendo carpetas...</div>';
+  try {
+    const payload = await api(`/api/fs/directories?path=${encodeURIComponent(pathValue)}`);
+    state.folderBrowser = payload;
+    folderSubtitle.textContent = `${payload.relativePath} · ${payload.entries.length} carpetas`;
+    folderBody.innerHTML = renderFolderBrowser(payload);
+  } catch (error) {
+    folderBody.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function renderFolderBrowser(payload) {
+  return `
+    <section class="folder-browser">
+      <div class="folder-current">
+        <div>
+          <span class="field-label">Carpeta actual</span>
+          <strong>${escapeHtml(payload.relativePath)}</strong>
+        </div>
+        <div class="folder-actions">
+          ${payload.parent ? `<button class="button secondary" data-folder-action="open" data-path="${escapeHtml(payload.parent)}" type="button">Subir</button>` : ''}
+          <button class="button primary" data-folder-action="choose" data-path="${escapeHtml(payload.path)}" type="button">Usar esta carpeta</button>
+        </div>
+      </div>
+      <div class="folder-list">
+        ${payload.entries.map((entry) => `
+          <button class="folder-row" data-candidate="${entry.projectCandidate ? 'true' : 'false'}" data-folder-action="open" data-path="${escapeHtml(entry.path)}" type="button">
+            <span>
+              <strong>${escapeHtml(entry.name)}</strong>
+              <small>${escapeHtml(entry.relativePath)}</small>
+            </span>
+            <span class="folder-tags">
+              ${entry.hasCompose ? '<b>compose</b>' : ''}
+              ${entry.hasEnv ? '<b>.env</b>' : ''}
+            </span>
+          </button>
+        `).join('') || '<div class="empty-state">Sin subcarpetas.</div>'}
+      </div>
+    </section>
+  `;
+}
+
+function showGlossary() {
+  detailKicker.textContent = 'Referencia';
+  detailTitle.textContent = 'Glosario';
+  detailSubtitle.textContent = 'Estados, avisos y etiquetas del portal.';
+  detailBody.innerHTML = `
+    <section class="detail-section">
+      <h3>Estados</h3>
+      <div class="glossary-grid">
+        ${glossaryItem('Activo', 'Todos los servicios esperados estan running.')}
+        ${glossaryItem('Parado', 'No hay contenedores activos para ese proyecto.')}
+        ${glossaryItem('Parcial', 'Hay servicios levantados, pero no todos o con warnings.')}
+        ${glossaryItem('Error', 'StackDesk no puede leer o validar correctamente el proyecto.')}
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Modos</h3>
+      <div class="glossary-grid">
+        ${glossaryItem('traefik', 'El proyecto se abre con dominio .test y no deberia publicar app ports directos.')}
+        ${glossaryItem('localhost', 'El proyecto publica puertos directos en tu maquina. Util como fallback.')}
+        ${glossaryItem('compose-file-chain', 'StackDesk arranca Compose usando el archivo base y el modo elegido.')}
+        ${glossaryItem('legacy-override', 'StackDesk mantiene docker-compose.override.yml para respetar proyectos existentes.')}
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Avisos</h3>
+      <div class="glossary-grid">
+        ${glossaryItem('Puertos Docker externos', 'Puertos publicados por contenedores que no estan registrados como proyectos StackDesk.')}
+        ${glossaryItem('Localhost ocupado', 'Cambiar ese proyecto a localhost chocaria con puertos ya publicados.')}
+        ${glossaryItem('Puertos host activos', 'Un proyecto en modo Traefik sigue publicando puertos directos. Puede ser intencional o legacy.')}
+        ${glossaryItem('Sin verificacion HTTP', 'El proyecto esta arriba, pero aun no has pulsado Verificar para guardar evidencia.')}
+      </div>
+    </section>
+  `;
+  if (!detailDialog.open) {
+    detailDialog.showModal();
+  }
+}
+
+function glossaryItem(title, body) {
+  return `
+    <div class="glossary-item">
+      <strong>${escapeHtml(title)}</strong>
+      <span>${escapeHtml(body)}</span>
     </div>
   `;
 }
@@ -1735,15 +2580,80 @@ detailBody.addEventListener('click', async (event) => {
   }
 });
 
+detailBody.addEventListener('submit', async (event) => {
+  const form = event.target.closest('form[data-system-form="create-portal-user"]');
+  if (!form) {
+    return;
+  }
+
+  event.preventDefault();
+  const submitButton = form.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  try {
+    const data = new FormData(form);
+    const payload = {
+      username: String(data.get('username') ?? '').trim(),
+      role: String(data.get('role') ?? 'viewer'),
+      password: String(data.get('password') ?? ''),
+    };
+    await api('/api/auth/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    form.reset();
+    await refresh({ silent: true });
+    showEnvironmentDetail();
+    showToast('Usuario creado', `${payload.username} tiene rol ${payload.role}.`);
+  } catch (error) {
+    showToast('No se pudo crear usuario', error.message, 'error');
+  } finally {
+    submitButton.disabled = false;
+  }
+});
+
 scanForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const projectPath = $('#scan-path').value.trim();
+  const projectPath = scanPathInput.value.trim();
   await runScan(projectPath);
 });
 
+scanPathInput.addEventListener('click', () => {
+  if (!scanPathInput.value.trim()) {
+    openFolderBrowser();
+  }
+});
+
+$('#folder-picker').addEventListener('click', () => openFolderBrowser(scanPathInput.value.trim()));
+
+$('#scan-clear').addEventListener('click', () => {
+  clearScanPanel({ clearInput: true, toast: true });
+  scanPathInput.focus();
+});
+
+$('#glossary').addEventListener('click', showGlossary);
+
+folderBody.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-folder-action]');
+  if (!button) {
+    return;
+  }
+
+  const folderPath = button.dataset.path;
+  if (button.dataset.folderAction === 'choose') {
+    scanPathInput.value = folderPath;
+    folderDialog.close();
+    scanPathInput.focus();
+    return;
+  }
+
+  if (button.dataset.folderAction === 'open') {
+    await loadFolderBrowser(folderPath);
+  }
+});
+
 async function runScan(projectPath) {
-  scanActions.innerHTML = '';
-  scanResult.classList.add('is-hidden');
+  clearScanPanel({ clearInput: false, removeQuery: false });
+  state.lastAiAnalysis = null;
 
   try {
     const scan = await api(`/api/projects/scan?path=${encodeURIComponent(projectPath)}`);
@@ -1771,7 +2681,17 @@ scanActions.addEventListener('click', async (event) => {
   }
 
   const button = event.target.closest('button[data-scan-action]');
-  if (!button || !state.lastScan) {
+  if (!button) {
+    return;
+  }
+
+  if (button.dataset.scanAction === 'clear') {
+    clearScanPanel({ clearInput: true, toast: true });
+    scanPathInput.focus();
+    return;
+  }
+
+  if (!state.lastScan) {
     return;
   }
 
@@ -1781,19 +2701,54 @@ scanActions.addEventListener('click', async (event) => {
     return;
   }
 
+  if (button.dataset.scanAction === 'ai-analyze') {
+    button.disabled = true;
+    const previousText = button.textContent;
+    button.textContent = 'Analizando...';
+    try {
+      const analysis = await api(`/api/projects/ai/analyze?path=${encodeURIComponent(state.lastScan.path)}`);
+      state.lastAiAnalysis = analysis;
+      renderScan(state.lastScan, state.lastPreview, analysis);
+    } catch (error) {
+      showToast('Analisis fallido', error.message, 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = previousText;
+    }
+    return;
+  }
+
   button.disabled = true;
   try {
     let project;
-    if (button.dataset.scanAction === 'prepare-start') {
+    if (button.dataset.scanAction === 'prepare-start' || button.dataset.scanAction === 'prepare-start-https') {
+      const wantsHttps = button.dataset.scanAction === 'prepare-start-https';
+      const previewParams = new URLSearchParams({
+        path: state.lastScan.path,
+        id: state.lastScan.id,
+        name: state.lastScan.name,
+        mode: 'traefik',
+        start: '1',
+      });
+      if (wantsHttps) {
+        previewParams.set('https', '1');
+      }
+      const preview = await api(`/api/projects/preview?${previewParams.toString()}`);
+      state.lastPreview = preview;
+      const onboardBody = {
+        path: state.lastScan.path,
+        id: state.lastScan.id,
+        name: state.lastScan.name,
+        mode: 'traefik',
+        start: true,
+        previewDigest: preview.planDigest,
+      };
+      if (wantsHttps) {
+        onboardBody.https = true;
+      }
       project = await api('/api/projects/onboard', {
         method: 'POST',
-        body: JSON.stringify({
-          path: state.lastScan.path,
-          id: state.lastScan.id,
-          name: state.lastScan.name,
-          mode: 'traefik',
-          start: true,
-        }),
+        body: JSON.stringify(onboardBody),
       });
     } else {
       project = await api('/api/projects', {
@@ -1807,10 +2762,7 @@ scanActions.addEventListener('click', async (event) => {
     }
 
     showToast('Proyecto registrado', project.id);
-    state.lastScan = null;
-    state.lastPreview = null;
-    scanActions.innerHTML = '';
-    scanResult.classList.add('is-hidden');
+    clearScanPanel({ clearInput: true });
     await refresh({ silent: true });
   } catch (error) {
     showToast('Registro fallido', error.message, 'error');
@@ -1818,6 +2770,34 @@ scanActions.addEventListener('click', async (event) => {
     button.disabled = false;
   }
 });
+
+function clearScanPanel(options = {}) {
+  const clearInput = options.clearInput === true;
+  const removeQuery = options.removeQuery !== false;
+  state.lastScan = null;
+  state.lastPreview = null;
+  state.lastAiAnalysis = null;
+  scanActions.innerHTML = '';
+  scanResult.textContent = '';
+  scanResult.classList.add('is-hidden');
+
+  if (clearInput) {
+    scanPathInput.value = '';
+  }
+
+  if (removeQuery) {
+    const nextUrl = new URL(window.location.href);
+    if (nextUrl.searchParams.has('scan')) {
+      nextUrl.searchParams.delete('scan');
+      const next = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+      window.history.replaceState({}, '', next || window.location.pathname);
+    }
+  }
+
+  if (options.toast) {
+    showToast('Preview limpiado', 'El analisis de carpeta se ha retirado.');
+  }
+}
 
 $('#refresh').addEventListener('click', () => refresh({ silent: true }));
 
@@ -1834,6 +2814,11 @@ systemPanel.addEventListener('click', async (event) => {
 
   if (button.dataset.systemAction === 'environment-detail') {
     showEnvironmentDetail();
+    return;
+  }
+
+  if (button.dataset.systemAction === 'glossary') {
+    showGlossary();
     return;
   }
 
@@ -1865,6 +2850,77 @@ $('#pause-refresh').addEventListener('click', (event) => {
   renderAll();
 });
 
+authForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  authSubmit.disabled = true;
+  try {
+    const payload = {
+      username: authUsername.value.trim(),
+      password: authPassword.value,
+    };
+    const path = state.auth?.hasUsers === false ? '/api/auth/bootstrap' : '/api/auth/login';
+    await authApi(path, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await refreshAuth();
+    pendingAuth?.resolve();
+    closeAuthDialog();
+  } catch (error) {
+    showToast('Acceso fallido', error.message, 'error');
+  } finally {
+    authSubmit.disabled = false;
+  }
+});
+
+$('#auth-token').addEventListener('click', () => {
+  try {
+    getWriteToken();
+    pendingAuth?.resolve();
+    closeAuthDialog();
+    showToast('Token admin local', 'Acciones de escritura desbloqueadas en esta pestana.');
+  } catch (error) {
+    showToast('Token cancelado', error.message, 'warning');
+  }
+});
+
+$('#auth-cancel').addEventListener('click', () => {
+  pendingAuth?.reject(new Error('Acceso cancelado.'));
+  closeAuthDialog();
+});
+
+sessionButton.addEventListener('click', async () => {
+  if (state.auth?.session) {
+    try {
+      await authApi('/api/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+    } catch (error) {
+      showToast('No se pudo cerrar sesion', error.message, 'error');
+    }
+    await refreshAuth();
+    showToast('Sesion cerrada', 'Las acciones de escritura volveran a pedir acceso.', 'warning');
+    return;
+  }
+
+  if (hasWriteToken()) {
+    sessionStorage.removeItem(WRITE_TOKEN_STORAGE_KEY);
+    updateWriteSessionState();
+    showToast('Sesion bloqueada', 'Las acciones de escritura volveran a pedir el token.', 'warning');
+    return;
+  }
+
+  try {
+    await requestAuth();
+    showToast('Sesion local', 'Acciones desbloqueadas para tu rol.');
+  } catch (error) {
+    showToast('Sesion bloqueada', error.message, 'warning');
+  } finally {
+    updateWriteSessionState();
+  }
+});
+
 $('#infra-start').addEventListener('click', async (event) => {
   event.currentTarget.disabled = true;
   try {
@@ -1891,6 +2947,8 @@ function startAutoRefresh() {
 }
 
 async function boot() {
+  updateWriteSessionState();
+  await refreshAuth();
   await refresh();
   const initialScanPath = new URLSearchParams(window.location.search).get('scan');
   if (initialScanPath) {

@@ -31,9 +31,10 @@ RUN corepack enable \
 COPY --chown=node:node _dev ./_dev
 COPY --chown=node:node _infra ./_infra
 COPY --chown=node:node dev-portal ./dev-portal
-COPY --chown=node:node devctl LICENSE ./
+COPY --chown=node:node scripts/docker-socket-proxy.mjs ./scripts/docker-socket-proxy.mjs
+COPY --chown=node:node devctl stackdesk LICENSE ./
 
-RUN chmod +x /app/devctl
+RUN chmod +x /app/devctl /app/stackdesk
 
 USER node
 EXPOSE 7777

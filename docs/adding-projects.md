@@ -29,6 +29,43 @@ Use the same commands with `DEV_WORKSPACE_ROOT=/path/to/workspace` when the proj
 
 `onboard` applies that same path in one operation. StackDesk takes a backup, holds the workspace lock once, and rolls back already-applied file writes if a later file write fails.
 
+## AI-Assisted Review
+
+Before onboarding an unfamiliar project, run the assistant:
+
+```sh
+./devctl ai analyze /path/to/project
+```
+
+The same action is available in the portal after scanning a folder with **Analizar con IA**.
+
+By default this pass is intentionally local-only. It does not call an external LLM or send source files away from the machine. It combines StackDesk scan signals with safe script inspection to produce:
+
+- stack and service summary
+- detected risks
+- setup/start script classification
+- manifest suggestion
+- questions to answer before preparing the project
+- next recommended StackDesk commands
+
+Treat it as a reviewer, not an executor. It never runs project scripts. Destructive-looking commands such as `migrate:fresh`, `db:drop`, `docker compose down -v`, Docker volume deletion or `rm -rf` are surfaced as high-risk findings so an admin can decide what belongs in documentation versus what StackDesk may automate.
+
+For a stronger second opinion, enable OpenAI explicitly:
+
+```sh
+./devctl ai analyze /path/to/project --provider openai
+```
+
+Set `OPENAI_API_KEY` in your shell or process environment first. OpenAI mode sends only a redacted context pack with scan signals, service/port metadata, script summaries and local findings. It does not send `.env` contents, source files or the API key. If a trusted local project already has `OPENAI_API_KEY` in its `.env`, StackDesk can use it only when requested:
+
+```sh
+./devctl ai analyze /path/to/trusted-project --provider openai --allow-project-env-key
+```
+
+If OpenAI is unavailable, times out or returns invalid data, StackDesk falls back to the local rule-engine analysis and marks `remote.ok=false` in the JSON output.
+
+Optional OpenAI tuning uses StackDesk-specific settings so application `.env` values do not silently control the tool: `STACKDESK_AI_MODEL`, `STACKDESK_AI_MAX_OUTPUT_TOKENS`, `--model` and `--max-output-tokens`.
+
 ## Migrating An Older StackDesk Workspace
 
 Older private builds stored the central registry in `_dev/projects.yaml`. Current StackDesk uses `.dev-workspace/projects.yaml` so local state is separated from tool source code.
@@ -90,7 +127,7 @@ If any of those are missing, scan marks the project as `needsReview` and `add` r
 
 When possible, scan also reads safe port metadata from `.env` and Compose. `APP_PORT`, `PORT`, `VITE_PORT`, `FORWARD_VITE_PORT`, `FORWARD_MAILPIT_PORT` and `FORWARD_MAILPIT_DASHBOARD_PORT` are used to preserve existing localhost workflows instead of falling back to generic defaults.
 
-Scan also compares the candidate project's localhost ports with projects already registered in the workspace. A collision is reported as a warning with structured `portConflicts` and `suggestedLocalhostPorts` data, but it does not block `add`, `preview` or `onboard` by default. This keeps Traefik onboarding smooth while making localhost-mode conflicts visible before a project is started.
+Scan also compares the candidate project's localhost ports with projects already registered in the workspace. Mode previews and the dashboard also inspect active Docker containers and flag ports published by unregistered stacks, such as another Compose project outside StackDesk. The portal's infrastructure panel lists those external Docker publishes so an admin can see what is already occupying localhost before registering or switching a project. Collisions are reported as warnings with structured `portConflicts`, `localhostPortConflicts` and `suggestedLocalhostPorts` data, but they do not block Traefik onboarding by default. This keeps Traefik onboarding smooth while making localhost-mode conflicts visible before a project is started.
 
 If you plan to use localhost mode, resolve those warnings by changing the project's `.env` values, passing explicit ports such as `--app-port 8082` or `--vite-host-port 5174` during onboarding, or accepting one of the suggested free ports.
 
@@ -117,6 +154,10 @@ modes:
     composeFile: compose.modes/compose.traefik.yaml
   localhost:
     composeFile: compose.modes/compose.localhost.yaml
+demoUsers:
+  - role: Admin demo
+    email: admin@example.test
+    passwordRef: 1password:team/my-app-admin
 ```
 
 Do not include machine-specific absolute paths in the manifest. The central registry stores local paths.
@@ -124,6 +165,19 @@ Do not include machine-specific absolute paths in the manifest. The central regi
 ## Modes
 
 `traefik` mode adds labels, connects the app service to the external `web` Docker network, and resets inherited app `ports` so the project is reached through Traefik rather than direct host publishing.
+
+Traefik HTTPS is opt-in per project. Use `--https` when previewing, onboarding or switching:
+
+```sh
+./devctl preview /path/to/project --https
+./devctl onboard /path/to/project --mode traefik --https --start
+./devctl switch <id> --mode traefik --https --dry-run
+./devctl switch <id> --mode traefik --https --start
+```
+
+When HTTPS is enabled, StackDesk writes `https://<project>.test` URLs, `websecure` Traefik routers, `tls=true` labels and secure Vite/HMR env values such as client port `443`. Existing legacy mode files are adapted in place instead of being replaced wholesale, so comments and project-specific service labels are preserved where possible. Use `--http` to switch a Traefik project back to HTTP.
+
+Traefik itself listens on `80` and `443`. `./devctl tls init` or `make tls-init` generates a local StackDesk root CA, a Traefik server certificate under `_infra/traefik/certs/`, and a dynamic `tls-local.yaml`. For a clean local browser padlock, review `./devctl tls trust --dry-run` and then run `./devctl tls trust`; StackDesk installs the local root CA in the supported OS/user trust store. `./devctl tls untrust` removes that trust entry without deleting local certificate files. This is optional: HTTPS routing still works without trust, but browsers show a warning. When the registry gains new hosts, `tls trust` can refresh the server certificate while preserving the already trusted root CA.
 
 `localhost` mode keeps a direct local workflow available. For generic Compose projects it is conservative and may be a no-op because the base project may already publish ports.
 
@@ -147,8 +201,31 @@ Project IDs are unique inside a workspace. Adding a different folder with an exi
 
 ## Safety
 
-`add`, `prepare`, `switch`, `onboard` and `migrate-legacy` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement, rollback-on-write-failure and a workspace lock. Dry-runs include rollback metadata and redact secret-like values from diffs.
+`add`, `prepare`, `switch`, `remove`, `onboard` and `migrate-legacy` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement, rollback-on-write-failure and a workspace lock. Dry-runs include rollback metadata and redact secret-like values from diffs.
 
-In the portal, Traefik/localhost mode buttons open the same switch plan first. Applying the plan is a separate write action protected by the local write token, and StackDesk rejects stale apply requests if files or registry state changed after the preview.
+In the portal, Traefik/localhost mode buttons open the same switch plan first. Applying the plan is a separate write action protected by a local session role or the admin token fallback, and StackDesk rejects stale apply requests if files or registry state changed after the preview. The portal offers both "apply files only" and "apply and start" so Docker is only touched when you choose that path.
+
+To clean the inventory without editing YAML by hand, use `./devctl remove <project-id>` or the project detail view. This only unregisters the project from StackDesk. It does not stop containers, delete project files or remove Docker volumes.
 
 Use `./devctl backups <project-id>` or the project detail view to inspect backup history. StackDesk returns labels, timestamps, file names and byte counts only; it does not expose backup file contents.
+
+Manual snapshots are available with `./devctl backup <project-id>` and the portal `Backup` action. A StackDesk backup copies only local configuration files that StackDesk may touch: `.env`, Compose files, `docker-compose.override.yml`, Vite config and `dev.project.yaml`. It does not back up databases, Docker volumes, uploads or application data.
+
+Restore is intentionally narrow: `./devctl restore <project-id> <backup-id>` or the portal restore button copies those backed-up config files back into the project, and first creates a `pre-restore-*` snapshot. Restoring a StackDesk backup does not start containers, stop containers, run migrations or alter Docker volumes.
+
+## Demo Users And Credentials
+
+`demoUsers` are StackDesk metadata declared in `dev.project.yaml` or the workspace registry. StackDesk does not inspect the project database and cannot know which users are real production-like users unless you declare them here, so only add accounts that are safe for local onboarding.
+
+Prefer references over raw secrets:
+
+```yaml
+demoUsers:
+  - role: Admin demo
+    email: admin@example.test
+    passwordRef: 1password:team/my-app-admin
+```
+
+Raw `password` values remain local and are redacted from API/status output, status cards, events and normal project responses. The portal can reveal them only through the explicit "Revelar passwords" action, protected by a local `admin` session or the emergency admin token. `operator` and `viewer` users cannot reveal demo passwords. Do not commit real secrets to public repositories.
+
+For portal access, the first login can create a local `admin` user. Admins can then add simple local users from the environment panel: `admin` for configuration, user management and revealing declared demo credentials; `operator` for start/stop/restart and infra operations; and `viewer` for supervision. The token in `.dev-workspace/portal-write-token` or `DEV_PORTAL_WRITE_TOKEN` remains as an emergency/admin automation fallback. If the portal is exposed on a shared admin host, set `DEV_PORTAL_REQUIRE_READ_AUTH=1` so read APIs also require login or token auth.

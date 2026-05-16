@@ -9,6 +9,8 @@ node_modules/
 .stackdesk-rehearsal/
 _dev/projects.yaml
 _dev/backups/
+_infra/traefik/certs/
+_infra/traefik/dynamic/tls-local.yaml
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

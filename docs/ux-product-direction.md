@@ -1,20 +1,16 @@
-# UX And Product Direction
+# UX And Admin Direction
 
-The portal should feel like a finished local workspace product, not an internal Docker helper.
+The portal should feel like a compact local/private admin console, not a SaaS product and not a raw Docker helper.
 
 ## Product Name Direction
 
-Working product name:
+Current name:
 
-- Stackroom
-
-Repository/package name can stay descriptive:
-
-- `stackdesk`
+- StackDesk / `stackdesk`
 
 Positioning line:
 
-> Stackroom keeps every local Compose app reachable.
+> StackDesk keeps local Compose stacks reachable, visible and safe to operate.
 
 ## First-Run Experience
 
@@ -22,7 +18,7 @@ The empty workspace is the real homepage for open-source users.
 
 It should show:
 
-- clear one-line value proposition
+- clear one-line operational purpose
 - environment status: Docker, Traefik, DNS, workspace root
 - checklist: run doctor, start Traefik, add project, verify URLs
 - primary action: Add project
@@ -78,7 +74,7 @@ The preview step is mandatory for trust. It should show:
 
 The public README should open with:
 
-1. product name and promise
+1. name and operational purpose
 2. screenshot/GIF
 3. why it exists
 4. quickstart
@@ -99,4 +95,3 @@ Before public launch:
 - verify panel
 - project detail/logs
 - misconfigured project recovery
-

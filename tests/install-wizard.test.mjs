@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { createInstallPlan, hasFailedActionResult, parseArgs } from '../scripts/install-wizard.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+
+function tempWorkspace() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'stackdesk-install-wizard-'));
+}
+
+test('guided installer builds a non-destructive dry-run plan', () => {
+  const workspace = tempWorkspace();
+  const options = parseArgs(['--dry-run', '--non-interactive', '--json', '--no-start', '--workspace', workspace]);
+  const plan = createInstallPlan(options);
+
+  assert.equal(plan.workspace.workspace, workspace);
+  assert.equal(plan.system.packageManager, 'pnpm@11.0.8');
+  assert.ok(plan.checks.some((check) => check.id === 'docker-cli'));
+  assert.ok(plan.checks.some((check) => check.id === 'docker-daemon'));
+  assert.equal(plan.actions.some((action) => action.id === 'start-traefik'), false);
+  assert.equal(plan.actions.some((action) => action.id === 'start-portal'), false);
+});
+
+test('guided installer plans workspace creation before initialization', () => {
+  const workspace = path.join(tempWorkspace(), 'new-workspace');
+  const options = parseArgs(['--dry-run', '--non-interactive', '--no-start', '--workspace', workspace]);
+  const plan = createInstallPlan(options);
+
+  assert.equal(fs.existsSync(workspace), false);
+  assert.ok(plan.actions.some((action) => action.id === 'create-workspace'));
+  assert.ok(plan.actions.some((action) => action.id === 'init-workspace'));
+});
+
+test('guided installer can offer local certificate trust as an explicit action', () => {
+  const workspace = tempWorkspace();
+  const options = parseArgs(['--dry-run', '--non-interactive', '--trust-local-cert', '--workspace', workspace]);
+  const plan = createInstallPlan(options);
+  const trustAction = plan.actions.find((action) => action.id === 'trust-local-cert');
+
+  assert.ok(trustAction);
+  assert.deepEqual(trustAction.command, ['./devctl', 'tls', 'trust']);
+  assert.equal(trustAction.requiresExplicitConfirmation, true);
+});
+
+test('install shell wrapper can emit JSON without prompting', () => {
+  const workspace = tempWorkspace();
+  const result = spawnSync('sh', [
+    path.join(repoRoot, 'scripts', 'install.sh'),
+    '--dry-run',
+    '--non-interactive',
+    '--json',
+    '--no-start',
+    '--workspace',
+    workspace,
+  ], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    timeout: 60000,
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.workspace.workspace, workspace);
+  assert.ok(Array.isArray(report.checks));
+  assert.ok(Array.isArray(report.actionResults));
+  assert.equal(report.actionResults.every((item) => item.skipped), true);
+});
+
+test('guided installer strict mode treats failed confirmed actions as failures', () => {
+  assert.equal(hasFailedActionResult({ id: 'init-workspace', ok: false }), true);
+  assert.equal(hasFailedActionResult({ id: 'start-traefik', ok: true, waitForDocker: { ok: false } }), true);
+  assert.equal(hasFailedActionResult({ id: 'start-traefik', ok: true, waitForDocker: { ok: true } }), false);
+  assert.equal(hasFailedActionResult({ id: 'start-traefik', skipped: true, ok: false }), false);
+});

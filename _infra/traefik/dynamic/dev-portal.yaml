@@ -1,10 +1,16 @@
 http:
   routers:
     dev-portal:
-      rule: "Host(`stackdesk.test`)"
+      rule: "Host(`stackdesk.test`) || Host(`dev-portal.test`)"
       entryPoints:
         - web
       service: dev-portal
+    dev-portal-secure:
+      rule: "Host(`stackdesk.test`) || Host(`dev-portal.test`)"
+      entryPoints:
+        - websecure
+      service: dev-portal
+      tls: {}
   services:
     dev-portal:
       loadBalancer:

@@ -15,12 +15,14 @@
         <div class="brand">
           <img class="brand-icon" src="/portal-icon.svg" alt="" aria-hidden="true">
           <div class="brand-block">
-            <span class="eyebrow">One Desk For Every Stack</span>
+            <span class="eyebrow">Admin local de stacks</span>
             <h1>StackDesk</h1>
-            <p id="status-line">Sincronizando proyectos locales.</p>
+            <p id="status-line">Inventario local de Docker Compose y Traefik.</p>
           </div>
         </div>
         <div class="topbar-actions">
+          <button class="button secondary session-button" id="session-lock" type="button" aria-pressed="false">Entrar</button>
+          <button class="button secondary" id="glossary" type="button">Glosario</button>
           <button class="button secondary" id="infra-start" type="button">Traefik</button>
           <button class="button secondary" id="pause-refresh" type="button" aria-pressed="false">Pausar</button>
           <button class="button primary" id="refresh" type="button">Actualizar</button>
@@ -33,12 +35,16 @@
         <section class="control-panel" aria-label="Controles del portal">
           <div class="scan-panel">
             <div>
-              <h2>Registrar proyecto</h2>
-              <p>Escanea una carpeta local y prepara su entrada en el portal.</p>
+              <h2>Registrar carpeta</h2>
+              <p>Escanea un proyecto Compose y prepara su modo Traefik o localhost.</p>
             </div>
             <form id="scan-form" class="scan-form">
-              <input id="scan-path" name="path" placeholder="/path/to/project" aria-label="Ruta del proyecto">
-              <button class="button secondary" type="submit">Escanear</button>
+              <input id="scan-path" name="path" placeholder="Pega una ruta o elige carpeta" aria-label="Ruta del proyecto">
+              <div class="scan-form-actions">
+                <button class="button secondary" id="folder-picker" type="button">Elegir carpeta</button>
+                <button class="button secondary" type="submit">Escanear</button>
+                <button class="button ghost" id="scan-clear" type="button">Limpiar</button>
+              </div>
             </form>
             <div id="scan-actions" class="scan-actions" aria-live="polite"></div>
             <pre id="scan-result" class="raw-result is-hidden"></pre>
@@ -70,6 +76,41 @@
         <button class="icon-button" value="close" aria-label="Cerrar">Cerrar</button>
       </form>
       <div id="detail-body" class="detail-body"></div>
+    </dialog>
+
+    <dialog id="auth-dialog" class="auth-dialog" aria-labelledby="auth-title" aria-describedby="auth-copy">
+      <form id="auth-form" class="auth-card">
+        <div>
+          <span class="eyebrow">Login local</span>
+          <h2 id="auth-title">Entrar en StackDesk</h2>
+          <p id="auth-copy">Usa tu usuario local. El token queda como acceso de emergencia para admins.</p>
+        </div>
+        <label>
+          <span>Usuario</span>
+          <input id="auth-username" name="username" autocomplete="username" value="admin">
+        </label>
+        <label>
+          <span>Password</span>
+          <input id="auth-password" name="password" type="password" autocomplete="current-password">
+        </label>
+        <div class="auth-actions">
+          <button class="button primary" id="auth-submit" type="submit">Entrar</button>
+          <button class="button secondary" id="auth-token" type="button">Token emergencia</button>
+          <button class="button ghost" id="auth-cancel" type="button">Cancelar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="folder-dialog" class="detail-dialog folder-dialog" aria-labelledby="folder-title" aria-describedby="folder-subtitle">
+      <form method="dialog" class="dialog-head">
+        <div>
+          <span class="eyebrow">Workspace</span>
+          <h2 id="folder-title">Seleccionar carpeta</h2>
+          <p id="folder-subtitle">Solo rutas dentro del workspace configurado.</p>
+        </div>
+        <button class="icon-button" value="close" aria-label="Cerrar selector">Cerrar</button>
+      </form>
+      <div id="folder-body" class="detail-body"></div>
     </dialog>
 
     <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>

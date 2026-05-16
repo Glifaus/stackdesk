@@ -1,6 +1,6 @@
 # Technical Architecture
 
-The current prototype proves the workflow, but the OSS version needs a cleaner architecture before broad feature work.
+The current codebase proves the workflow and is usable as a local/admin tool, but the next OSS phase needs a cleaner internal architecture before broad feature work.
 
 ## Diagnosis
 
@@ -16,7 +16,7 @@ Today most product behavior lives in `_dev/lib/devctl-core.mjs`. It mixes:
 - portal DTO shaping
 - Laravel/Sail assumptions
 
-That was fine for validating the idea. It will not scale to many project types.
+That was fine for validating the idea. The public surface is now protected by tests, but internal modularity should improve before StackDesk grows many more project types.
 
 ## Target Package Layout
 
@@ -136,11 +136,11 @@ Initial recipes:
 
 ## Known Risks
 
-- Docker socket in the portal container is powerful and needs a safer long-term model.
+- Docker control remains powerful even through the current `docker-socket-proxy` sidecar; shared/admin-server installs should keep auth enabled and avoid public exposure.
 - Current `.env` read/write code can lose formatting or edge cases.
 - Current string-generated Compose files need stronger escaping/validation.
 - Current status checks scale linearly with project count.
-- Current UI write protection uses Origin checks plus a local write token for every mutating request.
+- Current UI write protection uses Origin checks plus local `admin`/`operator` sessions, with a local admin token fallback for automation and recovery.
 
 ## Preferred Safety Direction
 
@@ -148,4 +148,4 @@ Default OSS modes:
 
 - CLI mode: runs Docker from the host, no portal socket required.
 - Portal read-only mode: dashboard can inspect state but not mutate.
-- Portal write mode: explicit local token plus helper process/socket proxy.
+- Portal write mode: explicit local session or token fallback plus the bundled Docker socket proxy.

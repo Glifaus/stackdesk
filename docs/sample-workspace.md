@@ -41,7 +41,7 @@ DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl status
 
 Open:
 
-- `http://stackdesk.test` for the portal
+- `https://stackdesk.test` for the portal
 - `http://hello-web.test`
 - `http://node-health-api.test`
 - `http://traefik.test/dashboard/`

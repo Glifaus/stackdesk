@@ -1,11 +1,14 @@
 import { spawnSync } from 'node:child_process';
 
+const DEFAULT_COMMAND_TIMEOUT_MS = 120000;
+
 export function createProcessCommandRunner() {
   return {
-    run({ command, args = [], cwd, env = {} }) {
+    run({ command, args = [], cwd, env = {}, timeout }) {
       return spawnSync(command, args, {
         cwd,
         encoding: 'utf8',
+        timeout: normalizeTimeout(timeout),
         env: {
           ...process.env,
           FORCE_COLOR: '0',
@@ -26,6 +29,7 @@ export function createRecordingCommandRunner(routes = []) {
         command: request.command,
         args: request.args ?? [],
         cwd: request.cwd,
+        timeout: request.timeout,
       };
       calls.push(normalized);
 
@@ -48,11 +52,23 @@ export function createRecordingCommandRunner(routes = []) {
 }
 
 export function normalizeCommandResult(result = {}) {
+  const failedWithoutStatus = result.error || result.signal;
   return {
-    status: Number.isInteger(result.status) ? result.status : 0,
+    status: Number.isInteger(result.status) ? result.status : failedWithoutStatus ? 1 : 0,
     stdout: result.stdout ?? '',
-    stderr: result.stderr ?? result.error?.message ?? '',
+    stderr: result.stderr || result.error?.message || '',
+    signal: result.signal ?? null,
+    error: result.error ?? null,
   };
+}
+
+function normalizeTimeout(timeout) {
+  const value = timeout ?? process.env.STACKDESK_COMMAND_TIMEOUT_MS ?? DEFAULT_COMMAND_TIMEOUT_MS;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return DEFAULT_COMMAND_TIMEOUT_MS;
+  }
+  return Math.min(parsed, 30 * 60 * 1000);
 }
 
 function commandRouteMatches(route, request) {

@@ -164,7 +164,7 @@ MVP non-goals:
 - automatic DB migrations
 - automatic DNS resolver installation on every OS
 
-## 8. Current Prototype Assets
+## 8. Current Product Assets
 
 Already extracted into this repository:
 
@@ -177,15 +177,15 @@ Already extracted into this repository:
 - `_infra/traefik/dynamic/dev-portal.yaml`
 - `Makefile`
 
-Important prototype characteristics:
+Important current characteristics:
 
 - the core is Node.js with pinned pnpm and supply-chain guardrails
 - manifests currently use a JSON parser even though the extension is `.yaml`
 - the portal is static HTML/CSS/JS with a Node HTTP server
 - Docker commands are whitelisted in core functions
 - state is local and file-based
-- Docker socket access is required for the portal container
-- Traefik is configured for local HTTP only
+- the portal reaches Docker through the bundled `docker-socket-proxy` sidecar
+- Traefik supports local HTTP and optional local HTTPS with StackDesk-managed certificates
 
 ## 9. Architecture Target
 
@@ -372,16 +372,16 @@ Hard rules:
 - no unmasked demo passwords in API responses by default
 - one lock per project action
 
-Docker socket risk:
+Docker API risk:
 
-- mounting `/var/run/docker.sock` gives broad host control
-- MVP can accept this with clear local-only docs
-- product should support a safer helper daemon or direct CLI mode later
+- Docker control gives broad host power even when narrowed through a proxy
+- the containerized portal now uses a local `docker-socket-proxy` sidecar rather than mounting the socket directly
+- public docs must keep the local/private admin boundary clear
 
 Security roadmap:
 
 - split read-only portal from privileged helper
-- require local token for write requests
+- require local sessions or token fallback for write requests
 - signed action intents
 - audit log for all write operations
 - optional read-only dashboard mode

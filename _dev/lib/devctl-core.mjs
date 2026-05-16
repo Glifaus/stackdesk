@@ -42,8 +42,31 @@ const MAX_LOG_TAIL = 1000;
 const MAX_OUTPUT_LENGTH = 2000;
 const MAX_SHORT_TEXT_LENGTH = 240;
 const MAX_PLAN_DIFF_LINES = 80;
+const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
+const DEFAULT_OPENAI_MODEL = 'gpt-5.2';
+const DEFAULT_OPENAI_TIMEOUT_MS = 25000;
+const DEFAULT_OPENAI_MAX_OUTPUT_TOKENS = 3200;
 const BACKUP_METADATA_FILE = '.stackdesk-backup.json';
+const BACKUP_CANDIDATE_FILES = [
+  '.env',
+  '.env.example',
+  'compose.yaml',
+  'compose.yml',
+  'docker-compose.yml',
+  'docker-compose.override.yml',
+  'vite.config.js',
+  'vite.config.ts',
+  'dev.project.yaml',
+];
 const TRAEFIK_COMPOSE_FILE = path.join(REPO_DIR, '_infra', 'traefik', 'compose.yaml');
+const TRAEFIK_CERTS_DIR = path.resolve(process.env.STACKDESK_TRAEFIK_CERTS_DIR ?? path.join(REPO_DIR, '_infra', 'traefik', 'certs'));
+const TRAEFIK_LOCAL_ROOT_CA_FILE = path.join(TRAEFIK_CERTS_DIR, 'stackdesk-local-root-ca.crt');
+const TRAEFIK_LOCAL_ROOT_CA_KEY_FILE = path.join(TRAEFIK_CERTS_DIR, 'stackdesk-local-root-ca.key');
+const TRAEFIK_LOCAL_CERT_FILE = path.join(TRAEFIK_CERTS_DIR, 'stackdesk-local.crt');
+const TRAEFIK_LOCAL_KEY_FILE = path.join(TRAEFIK_CERTS_DIR, 'stackdesk-local.key');
+const TRAEFIK_LOCAL_CSR_FILE = path.join(TRAEFIK_CERTS_DIR, 'stackdesk-local.csr');
+const TRAEFIK_LOCAL_CERT_EXT_FILE = path.join(TRAEFIK_CERTS_DIR, 'stackdesk-local.ext');
+const TRAEFIK_TLS_DYNAMIC_FILE = path.resolve(process.env.STACKDESK_TRAEFIK_TLS_DYNAMIC_FILE ?? path.join(REPO_DIR, '_infra', 'traefik', 'dynamic', 'tls-local.yaml'));
 const DEV_PORTAL_COMPOSE_FILE = path.join(REPO_DIR, 'dev-portal', 'compose.yaml');
 const TRAEFIK_PROJECT = process.env.TRAEFIK_PROJECT ?? 'stackdesk-traefik';
 const TRAEFIK_DASHBOARD_URL = process.env.TRAEFIK_DASHBOARD_URL ?? 'http://traefik.test/dashboard/';
@@ -52,6 +75,16 @@ const DEV_PORTAL_PORT = parsePort(process.env.DEV_PORTAL_PORT, 7777);
 const DEV_PORTAL_FALLBACK_URL = process.env.PUBLIC_FALLBACK_URL ?? `http://127.0.0.1:${DEV_PORTAL_PORT}`;
 const MINIMUM_NODE_VERSION = '22.13.0';
 const CURRENT_SCHEMA_VERSION = 1;
+const TLS_LOCAL_ROOT_CA_SUBJECT = 'StackDesk Local Root CA';
+const TLS_LOCAL_SERVER_SUBJECT = 'StackDesk Local Development';
+const TLS_DEFAULT_DNS_NAMES = [
+  'stackdesk.test',
+  'dev-portal.test',
+  'traefik.test',
+  'localhost',
+  'host.docker.internal',
+];
+const TLS_DEFAULT_IP_ADDRESSES = ['127.0.0.1'];
 const MODE_STRATEGIES = new Set(['legacy-override', 'compose-file-chain']);
 const RECIPE_DEFINITIONS = [
   {
@@ -263,6 +296,9 @@ function validateProjectShape(project, label = 'Project') {
   if (project.vitePort !== undefined) {
     validatePortNumber(project.vitePort, `${label} vitePort`);
   }
+  if (project.https !== undefined && typeof project.https !== 'boolean') {
+    throw new Error(`${label} https must be a boolean`);
+  }
   for (const [key, value] of Object.entries(project.localhostPorts ?? {})) {
     validatePortNumber(value, `${label} localhostPorts.${key}`);
   }
@@ -271,6 +307,19 @@ function validateProjectShape(project, label = 'Project') {
   }
   if (project.modes !== undefined && (!project.modes || typeof project.modes !== 'object' || Array.isArray(project.modes))) {
     throw new Error(`${label} modes must be an object`);
+  }
+  if (project.demoUsers !== undefined && !Array.isArray(project.demoUsers)) {
+    throw new Error(`${label} demoUsers must be an array`);
+  }
+  for (const [index, user] of (project.demoUsers ?? []).entries()) {
+    if (!user || typeof user !== 'object' || Array.isArray(user)) {
+      throw new Error(`${label} demoUsers.${index + 1} must be an object`);
+    }
+    for (const key of ['email', 'role', 'password', 'passwordRef', 'credentialRef', 'source']) {
+      if (user[key] !== undefined && typeof user[key] !== 'string') {
+        throw new Error(`${label} demoUsers.${index + 1}.${key} must be a string`);
+      }
+    }
   }
   for (const [mode, config] of Object.entries(project.modes ?? {})) {
     if (!config || typeof config !== 'object' || Array.isArray(config)) {
@@ -314,6 +363,24 @@ function optionEnabled(value, fallback = true) {
   }
   if (value === false || value === 'false' || value === '0') {
     return false;
+  }
+  return fallback;
+}
+
+function requestedHttpsOption(options = {}, fallback = false) {
+  if (options.http !== undefined) {
+    return false;
+  }
+  if (options.https !== undefined) {
+    return optionEnabled(options.https, true);
+  }
+  if (typeof options.host === 'string') {
+    if (options.host.trim().toLowerCase().startsWith('https://')) {
+      return true;
+    }
+    if (options.host.trim().toLowerCase().startsWith('http://')) {
+      return false;
+    }
   }
   return fallback;
 }
@@ -1191,6 +1258,7 @@ export function normalizeProject(project) {
   const recipe = project.recipe ?? (project.type === 'laravel-sail' ? 'laravel-sail' : 'generic-compose');
   const composeFile = project.composeFile ?? 'compose.yaml';
   resolveProjectFile({ path: projectPath }, composeFile, 'composeFile');
+  const https = projectHttpsEnabled(project);
 
   return {
     ...project,
@@ -1207,6 +1275,7 @@ export function normalizeProject(project) {
     vitePort,
     activeMode: project.activeMode ?? 'traefik',
     modeStrategy: project.modeStrategy ?? 'legacy-override',
+    https,
     preserveEnv: [...new Set([...(project.preserveEnv ?? []), ...DEFAULT_PRESERVE_ENV])],
     modes: project.modes ?? {},
     urls: project.urls ?? {},
@@ -1673,6 +1742,8 @@ export function doctorWorkspace(options = {}) {
   if (hostProbes) {
     const traefikPort = checkHostPort(80);
     add('host-port-80', traefikPort.ok, hostPortMessage('Host port 80', traefikPort), traefikPort, 'warning', hostPortHint(traefikPort, 'Traefik .test URLs'));
+    const traefikHttpsPort = checkHostPort(443);
+    add('host-port-443', traefikHttpsPort.ok, hostPortMessage('Host port 443', traefikHttpsPort), traefikHttpsPort, 'warning', hostPortHint(traefikHttpsPort, 'Traefik HTTPS .test URLs'));
     const portalPort = checkHostPort(DEV_PORTAL_PORT);
     add(`host-port-${DEV_PORTAL_PORT}`, portalPort.ok, hostPortMessage(`Host port ${DEV_PORTAL_PORT}`, portalPort), portalPort, 'warning', hostPortHint(portalPort, DEV_PORTAL_FALLBACK_URL));
 
@@ -1833,6 +1904,491 @@ export function scanProject(inputPath) {
   };
 }
 
+export async function analyzeProjectWithAi(inputPath, options = {}) {
+  const localAnalysis = buildLocalAiAnalysis(inputPath, options);
+  const provider = normalizeAiProvider(options.provider ?? options.aiProvider);
+
+  if (provider === 'local') {
+    return localAnalysis;
+  }
+
+  if (provider !== 'openai') {
+    throw new Error(`Unsupported AI provider: ${provider}`);
+  }
+
+  try {
+    return await analyzeProjectWithOpenAi(localAnalysis, options);
+  } catch (error) {
+    return {
+      ...localAnalysis,
+      remote: {
+        requestedProvider: 'openai',
+        ok: false,
+        error: compactText(error.message, MAX_SHORT_TEXT_LENGTH),
+      },
+      privacy: {
+        ...localAnalysis.privacy,
+        mode: 'local-fallback',
+        note: 'Se pidio OpenAI, pero no pudo completarse. StackDesk devolvio el analisis local sin enviar archivos del proyecto.',
+      },
+    };
+  }
+}
+
+function buildLocalAiAnalysis(inputPath, options = {}) {
+  const scan = scanProject(inputPath);
+  const project = scan.needsReview && !scan.composeFile
+    ? null
+    : buildProjectFromScan(scan, options);
+  const scripts = inspectProjectScripts(scan.path);
+  const risks = aiRiskFindings(scan, scripts);
+  const recommendations = aiRecommendations(scan, project, scripts, risks);
+  const questions = aiOpenQuestions(scan, scripts);
+  const manifestSuggestion = project ? projectRegistryApiDetails(project) : null;
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    command: 'ai-analyze',
+    provider: 'local-rule-engine',
+    generatedAt: new Date().toISOString(),
+    privacy: {
+      mode: 'local-only',
+      sendsProjectFiles: false,
+      note: 'Analisis generado localmente con senales de StackDesk y metadatos de scripts seleccionados. No se envian archivos a proveedores externos.',
+    },
+    project: {
+      id: scan.id,
+      name: scan.name,
+      path: scan.path,
+      recipe: scan.recipe,
+      type: scan.type,
+      confidence: scan.confidence,
+      needsReview: scan.needsReview,
+      appService: scan.appService,
+      composeFile: scan.composeFile,
+      composeServices: scan.composeServices,
+      detectedPorts: scan.detectedPorts,
+      warnings: scan.warnings,
+    },
+    summary: aiProjectSummary(scan, scripts, risks),
+    confidence: aiConfidence(scan, scripts, risks),
+    signals: aiSignals(scan, scripts),
+    risks,
+    scripts,
+    recommendations,
+    questions,
+    manifestSuggestion,
+    nextActions: aiNextActions(scan, recommendations, risks),
+  };
+}
+
+function normalizeAiProvider(value) {
+  const provider = String(
+    value
+      ?? process.env.STACKDESK_AI_PROVIDER
+      ?? 'local',
+  ).trim().toLowerCase();
+
+  if (['openai', 'real', 'remote'].includes(provider)) {
+    return 'openai';
+  }
+  return provider || 'local';
+}
+
+async function analyzeProjectWithOpenAi(localAnalysis, options = {}) {
+  const projectPath = localAnalysis.project?.path;
+  const projectEnv = shouldReadProjectEnvForAi(options) && projectPath
+    ? readDotEnv(projectPath)
+    : {};
+  const apiKey = resolveOpenAiApiKey(projectEnv, options);
+  const model = resolveOpenAiModel(projectEnv, options);
+  const timeoutMs = resolveOpenAiTimeoutMs(projectEnv, options);
+  const maxOutputTokens = resolveOpenAiMaxOutputTokens(options);
+  const fetchImpl = options.openAiFetch ?? globalThis.fetch;
+
+  if (!apiKey) {
+    throw new Error('OpenAI API key not configured. Set OPENAI_API_KEY or pass --allow-project-env-key for trusted local projects.');
+  }
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('OpenAI provider requires a fetch implementation.');
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let responseJson;
+
+  try {
+    const response = await fetchImpl(OPENAI_RESPONSES_URL, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        'content-type': 'application/json',
+      },
+      signal: controller.signal,
+      body: JSON.stringify(openAiAnalysisRequestBody(localAnalysis, model, maxOutputTokens)),
+    });
+
+    responseJson = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = responseJson?.error?.message ?? response.statusText ?? `HTTP ${response.status}`;
+      throw new Error(`OpenAI request failed: ${message}`);
+    }
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error(`OpenAI request timed out after ${timeoutMs}ms`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const parsed = parseOpenAiAnalysis(responseJson);
+  return mergeOpenAiAnalysis(localAnalysis, parsed, {
+    model,
+    responseId: responseJson.id ?? null,
+    usage: responseJson.usage ?? null,
+  });
+}
+
+function shouldReadProjectEnvForAi(options = {}) {
+  return optionEnabled(
+    options.allowProjectEnvKey
+      ?? options.allowProjectEnv
+      ?? process.env.STACKDESK_AI_USE_PROJECT_ENV,
+    false,
+  );
+}
+
+function resolveOpenAiApiKey(projectEnv, options = {}) {
+  return String(
+    options.openAiApiKey
+      ?? options.openaiApiKey
+      ?? process.env.OPENAI_API_KEY
+      ?? (shouldReadProjectEnvForAi(options) ? projectEnv.OPENAI_API_KEY : '')
+      ?? '',
+  ).trim();
+}
+
+function resolveOpenAiModel(projectEnv, options = {}) {
+  return String(
+    options.model
+      ?? options.openAiModel
+      ?? process.env.STACKDESK_AI_MODEL
+      ?? process.env.OPENAI_MODEL
+      ?? process.env.AI_MODEL
+      ?? (shouldReadProjectEnvForAi(options) ? projectEnv.OPENAI_MODEL : '')
+      ?? DEFAULT_OPENAI_MODEL,
+  ).trim() || DEFAULT_OPENAI_MODEL;
+}
+
+function resolveOpenAiTimeoutMs(projectEnv, options = {}) {
+  const value = options.timeoutMs
+    ?? options.openAiTimeoutMs
+    ?? process.env.STACKDESK_AI_TIMEOUT_MS
+    ?? process.env.OPENAI_REQUEST_TIMEOUT
+    ?? (shouldReadProjectEnvForAi(options) ? projectEnv.OPENAI_REQUEST_TIMEOUT : undefined);
+  const timeout = Number.parseInt(value, 10);
+  if (!Number.isInteger(timeout) || timeout < 1000) {
+    return DEFAULT_OPENAI_TIMEOUT_MS;
+  }
+  return Math.min(timeout, 120000);
+}
+
+function resolveOpenAiMaxOutputTokens(options = {}) {
+  const value = options.maxOutputTokens
+    ?? options.openAiMaxOutputTokens
+    ?? process.env.STACKDESK_AI_MAX_OUTPUT_TOKENS;
+  const tokens = Number.parseInt(value, 10);
+  if (!Number.isInteger(tokens) || tokens < 800) {
+    return DEFAULT_OPENAI_MAX_OUTPUT_TOKENS;
+  }
+  return Math.min(tokens, 8000);
+}
+
+function openAiAnalysisRequestBody(localAnalysis, model, maxOutputTokens) {
+  return {
+    model,
+    instructions: [
+      'Eres el asistente de onboarding de StackDesk para admins que gestionan proyectos Docker Compose locales.',
+      'Devuelve solo JSON valido con el schema solicitado.',
+      'Trabaja con el contexto redactado recibido; no pidas secretos, no inventes credenciales y no recomiendes comandos destructivos como flujo automatico.',
+      'Prioriza valor real: detectar servicio web, puertos, riesgos de scripts, modo Traefik/localhost y siguientes acciones seguras.',
+      'Responde en espanol claro, conciso y operativo.',
+    ].join('\n'),
+    input: JSON.stringify(buildOpenAiContextPack(localAnalysis)),
+    text: {
+      format: {
+        type: 'json_schema',
+        name: 'stackdesk_ai_analysis',
+        strict: false,
+        schema: openAiAnalysisSchema(),
+      },
+    },
+    max_output_tokens: maxOutputTokens,
+    metadata: {
+      tool: 'stackdesk',
+      context: 'redacted-analysis-v1',
+    },
+  };
+}
+
+function buildOpenAiContextPack(localAnalysis) {
+  return {
+    schemaVersion: 1,
+    project: {
+      id: localAnalysis.project?.id,
+      name: localAnalysis.project?.name,
+      recipe: localAnalysis.project?.recipe,
+      type: localAnalysis.project?.type,
+      confidence: localAnalysis.project?.confidence,
+      needsReview: localAnalysis.project?.needsReview,
+      appService: localAnalysis.project?.appService,
+      composeFile: localAnalysis.project?.composeFile,
+      composeServices: (localAnalysis.project?.composeServices ?? []).slice(0, 20),
+      detectedPorts: localAnalysis.project?.detectedPorts ?? {},
+      warnings: (localAnalysis.project?.warnings ?? []).map((warning) => redactCommandText(warning)),
+    },
+    localSummary: localAnalysis.summary,
+    localConfidence: localAnalysis.confidence,
+    signals: (localAnalysis.signals ?? []).slice(0, 12),
+    risks: (localAnalysis.risks ?? []).map(redactAiFinding).slice(0, 30),
+    scripts: (localAnalysis.scripts ?? []).map(redactAiScript).slice(0, 30),
+    recommendations: (localAnalysis.recommendations ?? []).slice(0, 12),
+    questions: (localAnalysis.questions ?? []).slice(0, 8),
+    manifestSuggestion: localAnalysis.manifestSuggestion
+      ? {
+          id: localAnalysis.manifestSuggestion.id,
+          recipe: localAnalysis.manifestSuggestion.recipe,
+          type: localAnalysis.manifestSuggestion.type,
+          appService: localAnalysis.manifestSuggestion.appService,
+          composeProject: localAnalysis.manifestSuggestion.composeProject,
+          modeStrategy: localAnalysis.manifestSuggestion.modeStrategy,
+          urls: localAnalysis.manifestSuggestion.urls,
+        }
+      : null,
+  };
+}
+
+function redactAiFinding(finding) {
+  return {
+    severity: finding.severity,
+    title: redactCommandText(finding.title),
+    detail: redactCommandText(finding.detail),
+    evidence: finding.evidence ? redactCommandText(finding.evidence) : undefined,
+  };
+}
+
+function redactAiScript(script) {
+  return {
+    source: script.source,
+    file: script.file,
+    name: script.name,
+    command: redactCommandText(script.command),
+    risk: script.risk,
+    category: script.category,
+    reason: redactCommandText(script.reason),
+  };
+}
+
+function openAiAnalysisSchema() {
+  const textField = { type: 'string', maxLength: 600 };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['summary', 'confidence', 'risks', 'recommendations', 'questions', 'nextActions'],
+    properties: {
+      summary: { type: 'string', maxLength: 900 },
+      confidence: { type: 'number', minimum: 0, maximum: 100 },
+      risks: {
+        type: 'array',
+        maxItems: 12,
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['severity', 'title', 'detail'],
+          properties: {
+            severity: { type: 'string', enum: ['danger', 'review', 'info'] },
+            title: textField,
+            detail: textField,
+            evidence: textField,
+          },
+        },
+      },
+      recommendations: {
+        type: 'array',
+        maxItems: 8,
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['tone', 'title', 'detail'],
+          properties: {
+            tone: { type: 'string', enum: ['running', 'partial', 'misconfigured'] },
+            title: textField,
+            detail: textField,
+          },
+        },
+      },
+      questions: {
+        type: 'array',
+        maxItems: 6,
+        items: textField,
+      },
+      nextActions: {
+        type: 'array',
+        maxItems: 6,
+        items: textField,
+      },
+    },
+  };
+}
+
+function parseOpenAiAnalysis(responseJson) {
+  if (responseJson?.status === 'incomplete') {
+    throw new Error(`OpenAI response incomplete: ${responseJson.incomplete_details?.reason ?? 'unknown reason'}`);
+  }
+
+  const text = extractOpenAiOutputText(responseJson);
+  if (!text) {
+    throw new Error('OpenAI returned no output text.');
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    const jsonObject = extractJsonObjectText(text);
+    if (jsonObject && jsonObject !== text) {
+      try {
+        return JSON.parse(jsonObject);
+      } catch {
+        // Fall through to the clearer original parser error.
+      }
+    }
+    throw new Error(`OpenAI returned invalid JSON: ${error.message}`);
+  }
+}
+
+function extractJsonObjectText(value) {
+  const text = String(value ?? '').trim()
+    .replace(/^```(?:json)?\s*/iu, '')
+    .replace(/\s*```$/u, '')
+    .trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) {
+    return null;
+  }
+  return text.slice(start, end + 1);
+}
+
+function extractOpenAiOutputText(responseJson) {
+  if (typeof responseJson?.output_text === 'string') {
+    return responseJson.output_text;
+  }
+
+  const chunks = [];
+  for (const output of responseJson?.output ?? []) {
+    for (const content of output?.content ?? []) {
+      if (content?.type === 'output_text' && typeof content.text === 'string') {
+        chunks.push(content.text);
+      }
+    }
+  }
+  return chunks.join('\n').trim();
+}
+
+function mergeOpenAiAnalysis(localAnalysis, parsed, metadata) {
+  const remoteRisks = normalizeRemoteRisks(parsed?.risks);
+  const remoteRecommendations = normalizeRemoteRecommendations(parsed?.recommendations);
+  const remoteQuestions = normalizeTextList(parsed?.questions, 6);
+  const remoteNextActions = normalizeTextList(parsed?.nextActions, 6);
+
+  return {
+    ...localAnalysis,
+    provider: 'openai',
+    model: metadata.model,
+    generatedAt: new Date().toISOString(),
+    privacy: {
+      mode: 'redacted-external',
+      sendsProjectFiles: false,
+      sendsRedactedContext: true,
+      note: 'Analisis reforzado con OpenAI usando solo senales y metadatos redactados. No se envia .env completo, codigo fuente ni secretos.',
+    },
+    summary: compactText(parsed?.summary ?? localAnalysis.summary, 900),
+    confidence: clampPercentage(parsed?.confidence, localAnalysis.confidence),
+    risks: mergeAiItems(localAnalysis.risks ?? [], remoteRisks).slice(0, 30),
+    recommendations: mergeAiItems(remoteRecommendations, localAnalysis.recommendations ?? []).slice(0, 12),
+    questions: mergeTextItems(remoteQuestions, localAnalysis.questions ?? []).slice(0, 8),
+    nextActions: mergeTextItems(remoteNextActions, localAnalysis.nextActions ?? []).slice(0, 8),
+    remote: {
+      requestedProvider: 'openai',
+      ok: true,
+      responseId: metadata.responseId,
+      usage: metadata.usage,
+      context: 'redacted-analysis-v1',
+    },
+  };
+}
+
+function normalizeRemoteRisks(items) {
+  return Array.isArray(items) ? items.map((item) => ({
+    severity: ['danger', 'review', 'info'].includes(item?.severity) ? item.severity : 'review',
+    title: compactText(redactCommandText(item?.title ?? 'Riesgo detectado'), 120),
+    detail: compactText(redactCommandText(item?.detail ?? ''), 600),
+    ...(item?.evidence ? { evidence: compactText(redactCommandText(item.evidence), 320) } : {}),
+  })).filter((item) => item.title && item.detail) : [];
+}
+
+function normalizeRemoteRecommendations(items) {
+  return Array.isArray(items) ? items.map((item) => ({
+    tone: ['running', 'partial', 'misconfigured'].includes(item?.tone) ? item.tone : 'partial',
+    title: compactText(redactCommandText(item?.title ?? 'Recomendacion'), 120),
+    detail: compactText(redactCommandText(item?.detail ?? ''), 600),
+  })).filter((item) => item.title && item.detail) : [];
+}
+
+function normalizeTextList(items, limit) {
+  return Array.isArray(items)
+    ? items.map((item) => compactText(redactCommandText(item), 600)).filter(Boolean).slice(0, limit)
+    : [];
+}
+
+function clampPercentage(value, fallback) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return fallback;
+  }
+  return Math.max(0, Math.min(100, Math.round(numeric)));
+}
+
+function mergeAiItems(primary, secondary) {
+  const seen = new Set();
+  const merged = [];
+  for (const item of [...primary, ...secondary]) {
+    const key = `${item.title ?? ''}::${item.detail ?? ''}`.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+}
+
+function mergeTextItems(primary, secondary) {
+  const seen = new Set();
+  const merged = [];
+  for (const value of [...primary, ...secondary]) {
+    const item = compactText(value, 600);
+    const key = item.toLowerCase();
+    if (!item || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+}
+
 export function addProject(inputPath, options = {}) {
   const scan = scanProject(inputPath);
   if (scan.needsReview && !options.force) {
@@ -1850,6 +2406,30 @@ export function addProject(inputPath, options = {}) {
   return withWorkspaceLock(() => {
     executePlannedWrites(planAddProjectWrites(project, { replace: options.replace }), options);
     return project;
+  });
+}
+
+export function removeProject(projectId, options = {}) {
+  const registry = readRegistry();
+  const project = registry.projects.find((item) => item.id === projectId);
+  if (!project) {
+    throw new Error(`Project is not registered: ${projectId}`);
+  }
+
+  if (isDryRun(options)) {
+    return planRemoveProject(project);
+  }
+
+  return withWorkspaceLock(() => {
+    executePlannedWrites(planRemoveProjectWrites(project), options);
+    const nextRegistry = readRegistry();
+    return {
+      removed: true,
+      id: project.id,
+      project: projectRegistryApiDetails(project),
+      registryProjectCount: nextRegistry.projects.length,
+      note: 'Project unregistered from StackDesk. Project files, containers and Docker volumes were not removed.',
+    };
   });
 }
 
@@ -1917,6 +2497,8 @@ export function previewProjectOnboarding(inputPath, options = {}) {
     start: options.start !== false,
     stopFirst: Boolean(options.stopFirst || options.start !== false),
     host: options.host ? normalizeDevHost(options.host) : null,
+    https: options.https,
+    http: options.http,
     replace: options.replace,
   });
   const plans = [addPlan, preparePlan, switchPlan];
@@ -1958,14 +2540,7 @@ export function onboardProject(inputPath, options = {}) {
     throw new Error(`Unsupported mode: ${mode}`);
   }
   const host = options.host ? normalizeDevHost(options.host) : null;
-  const switchedProject = normalizeProject({
-    ...project,
-    activeMode: mode,
-    urls: {
-      ...project.urls,
-      traefik: host ? `http://${host}` : project.urls.traefik,
-    },
-  });
+  const switchedProject = projectWithModeOptions(project, mode, { ...options, host });
 
   return withWorkspaceLock(() => {
     backupProject(switchedProject, 'onboard');
@@ -2017,15 +2592,22 @@ function summarizeCombinedPlansWithPorts(plans, portCheck) {
   };
 }
 
-function projectPortCheck(project) {
+function projectPortCheck(project, options = {}) {
   const registry = safeReadRegistryForPortChecks();
-  const conflicts = registry ? findLocalhostPortConflicts(project, registry) : [];
-  const suggestions = registry ? suggestLocalhostPorts(project, registry, conflicts) : {};
+  const runtimeConflicts = options.includeRuntime ? detectRuntimeLocalhostPortConflicts(project, registry) : null;
+  const conflicts = [
+    ...(registry ? findLocalhostPortConflicts(project, registry) : []),
+    ...(runtimeConflicts?.conflicts ?? []),
+  ];
+  const suggestions = registry ? suggestLocalhostPorts(project, registry, conflicts, {
+    extraUsedPorts: runtimeConflicts?.usedPorts ?? [],
+  }) : {};
   const registryWarning = registry ? [] : ['Could not check localhost port collisions because the workspace registry is not readable.'];
 
   return {
     conflicts,
     suggestions,
+    runtimeConflicts,
     warnings: [
       ...registryWarning,
       ...portConflictWarnings(conflicts),
@@ -2128,12 +2710,208 @@ function findLocalhostPortConflicts(project, registry) {
   ));
 }
 
-function suggestLocalhostPorts(project, registry, conflicts) {
+function detectRuntimeLocalhostPortConflicts(project, registry = safeReadRegistryForPortChecks()) {
+  const candidateEntries = localhostPortEntries(project);
+  if (!candidateEntries.length) {
+    return {
+      ok: true,
+      state: 'no-localhost-ports',
+      count: 0,
+      conflicts: [],
+      usedPorts: [],
+      skipped: false,
+      truncated: 0,
+    };
+  }
+
+  const runtime = listExternalDockerPublishedPorts(registry, project);
+  if (!runtime.ok) {
+    return {
+      ok: true,
+      state: 'unknown',
+      count: 0,
+      conflicts: [],
+      usedPorts: [],
+      skipped: true,
+      commandStatus: runtime.commandStatus,
+      error: runtime.error,
+      truncated: 0,
+    };
+  }
+
+  const conflicts = [];
+  const seen = new Set();
+  for (const candidate of candidateEntries) {
+    for (const published of runtime.ports) {
+      if (candidate.port !== published.publishedPort) {
+        continue;
+      }
+
+      const key = [
+        candidate.role,
+        candidate.port,
+        published.container,
+        hostExposureGroup(published.host),
+        published.targetPort,
+        published.protocol,
+      ].join(':');
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      conflicts.push({
+        source: 'docker',
+        external: true,
+        port: candidate.port,
+        role: candidate.role,
+        container: published.container,
+        containerId: published.containerId,
+        composeProject: published.composeProject,
+        service: published.service,
+        image: published.image,
+        host: published.host,
+        targetPort: published.targetPort,
+        protocol: published.protocol,
+        message: `localhost:${candidate.port} (${candidate.role}) is currently published by ${published.container}.`,
+      });
+    }
+  }
+
+  conflicts.sort((left, right) => (
+    left.port - right.port
+    || left.role.localeCompare(right.role)
+    || String(left.container).localeCompare(String(right.container))
+  ));
+
+  return {
+    ok: conflicts.length === 0,
+    state: conflicts.length ? 'external-conflicts' : 'clean',
+    count: conflicts.length,
+    conflicts: conflicts.slice(0, 20),
+    usedPorts: runtime.ports.map((port) => port.publishedPort),
+    skipped: false,
+    truncated: Math.max(0, conflicts.length - 20),
+  };
+}
+
+export function listExternalDockerPublishedPorts(registry = null, project = null) {
+  const result = runRawCommand('docker', ['ps', '--format', 'json'], REPO_DIR);
+  if (result.status !== 0) {
+    return {
+      ok: false,
+      commandStatus: result.status,
+      error: compactText(result.stderr || result.error?.message, MAX_OUTPUT_LENGTH),
+      ports: [],
+    };
+  }
+
+  const registeredComposeProjects = new Set();
+  for (const entry of registry?.projects ?? []) {
+    try {
+      const existing = normalizeProject(entry);
+      if (existing.composeProject) {
+        registeredComposeProjects.add(existing.composeProject);
+      }
+    } catch {
+      // Invalid registry entries are handled elsewhere; ignore them here.
+    }
+  }
+  if (project?.composeProject) {
+    registeredComposeProjects.add(project.composeProject);
+  }
+
+  const ports = parseDockerPsJsonLines(result.stdout)
+    .filter((container) => !container.composeProject || !registeredComposeProjects.has(container.composeProject))
+    .flatMap((container) => container.publishers.map((publisher) => ({
+      ...publisher,
+      container: container.name,
+      containerId: container.id,
+      composeProject: container.composeProject,
+      service: container.service,
+      image: container.image,
+    })));
+
+  return {
+    ok: true,
+    ports,
+  };
+}
+
+function parseDockerPsJsonLines(raw) {
+  return String(raw ?? '')
+    .trim()
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean)
+    .map((container) => ({
+      id: compactText(container.ID, 32),
+      name: compactText(container.Names ?? container.Name, 160),
+      image: compactText(container.Image, 160),
+      composeProject: compactText(dockerLabelValue(container.Labels, 'com.docker.compose.project'), 120),
+      service: compactText(dockerLabelValue(container.Labels, 'com.docker.compose.service'), 120),
+      publishers: parseDockerPortsText(container.Ports),
+    }));
+}
+
+function dockerLabelValue(labels, key) {
+  const prefix = `${key}=`;
+  for (const label of String(labels ?? '').split(',')) {
+    if (label.startsWith(prefix)) {
+      return label.slice(prefix.length);
+    }
+  }
+  return null;
+}
+
+function parseDockerPortsText(value) {
+  const seen = new Set();
+  return String(value ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .map((part) => part.match(/^(?:(.+):)?(\d+)->(\d+)\/([a-z0-9]+)$/iu))
+    .filter(Boolean)
+    .map((match) => ({
+      host: compactText(match[1] || '0.0.0.0', 120),
+      publishedPort: Number(match[2]),
+      targetPort: Number(match[3]),
+      protocol: compactText(match[4] ?? 'tcp', 20),
+    }))
+    .filter((publisher) => Number.isInteger(publisher.publishedPort) && publisher.publishedPort > 0 && publisher.publishedPort <= 65535)
+    .filter((publisher) => {
+      const key = [
+        hostExposureGroup(publisher.host),
+        publisher.publishedPort,
+        publisher.targetPort,
+        publisher.protocol,
+      ].join(':');
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+}
+
+function suggestLocalhostPorts(project, registry, conflicts, options = {}) {
   if (!conflicts.length) {
     return {};
   }
 
   const usedPorts = new Set();
+  for (const port of options.extraUsedPorts ?? []) {
+    if (Number.isInteger(Number(port))) {
+      usedPorts.add(Number(port));
+    }
+  }
+
   for (const entry of registry.projects ?? []) {
     let existing;
     try {
@@ -2184,13 +2962,18 @@ function portConflictWarnings(conflicts) {
     return [];
   }
 
-  return conflicts.map((conflict) => (
-    `Localhost port ${conflict.port} (${conflict.role}) conflicts with ${conflict.projectId} (${conflict.conflictingRole}).`
-  ));
+  return conflicts.map((conflict) => {
+    if (conflict.source === 'docker') {
+      return `Localhost port ${conflict.port} (${conflict.role}) is currently published by ${conflict.container}.`;
+    }
+    return `Localhost port ${conflict.port} (${conflict.role}) conflicts with ${conflict.projectId} (${conflict.conflictingRole}).`;
+  });
 }
 
 function buildProjectFromScan(scan, options = {}) {
   const recipe = scan.recipe;
+  const https = requestedHttpsOption(options, false);
+  const traefikScheme = https ? 'https' : 'http';
   const webPort = Number(options.webPort ?? scan.detectedPorts?.app?.container ?? defaultWebPortForRecipe(recipe));
   const appPort = Number(options.appPort ?? scan.detectedPorts?.app?.host ?? defaultLocalhostPortForRecipe(recipe));
   const vitePort = Number(options.vitePort ?? scan.detectedPorts?.vite?.container ?? 5173);
@@ -2214,12 +2997,13 @@ function buildProjectFromScan(scan, options = {}) {
     appService: scan.appService ?? defaultAppServiceForRecipe(recipe),
     activeMode: options.mode ?? 'traefik',
     modeStrategy: options.modeStrategy ?? (recipe === 'laravel-sail' ? 'legacy-override' : 'compose-file-chain'),
+    https,
     webPort,
     vitePort,
     urls: {
-      traefik: `http://${scan.id}.test`,
+      traefik: `${traefikScheme}://${scan.id}.test`,
       localhost: `http://localhost:${appPort}`,
-      ...(recipe === 'laravel-sail' ? { mailpit: `http://${scan.id}-mail.test` } : {}),
+      ...(recipe === 'laravel-sail' ? { mailpit: `${traefikScheme}://${scan.id}-mail.test` } : {}),
     },
     localhostPorts,
   });
@@ -2309,6 +3093,15 @@ function planAddProject(project, options = {}) {
   });
 }
 
+function planRemoveProject(project) {
+  return createOperationPlan('remove', {
+    writes: planRemoveProjectWrites(project),
+    warnings: [
+      'This unregisters the project from StackDesk only. It does not stop containers, delete project files or remove Docker volumes.',
+    ],
+  });
+}
+
 function planAddProjectWrites(project, options = {}) {
   return [
     {
@@ -2326,31 +3119,46 @@ function planAddProjectWrites(project, options = {}) {
   ];
 }
 
+function planRemoveProjectWrites(project) {
+  const registry = readRegistry();
+  const nextRegistry = {
+    ...registry,
+    projects: registry.projects.filter((item) => item.id !== project.id),
+  };
+
+  if (nextRegistry.projects.length === registry.projects.length) {
+    throw new Error(`Project is not registered: ${project.id}`);
+  }
+
+  return [
+    {
+      action: 'update',
+      path: REGISTRY_PATH,
+      exists: fs.existsSync(REGISTRY_PATH),
+      content: registryYamlContent(nextRegistry),
+    },
+  ];
+}
+
+export function previewRemoveProject(projectId) {
+  return removeProject(projectId, { dryRun: true });
+}
+
 export function backupProject(project, label = 'backup') {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const safeLabel = normalizeBackupLabel(label);
+  ensurePrivateDirectory(BACKUP_DIR);
   const backupPath = uniqueBackupPath(project.id, safeLabel, stamp);
-  fs.mkdirSync(backupPath, { recursive: true });
+  ensurePrivateDirectory(backupPath);
   const copiedFiles = [];
 
-  const candidates = [
-    '.env',
-    '.env.example',
-    'compose.yaml',
-    'compose.yml',
-    'docker-compose.yml',
-    'docker-compose.override.yml',
-    'vite.config.js',
-    'vite.config.ts',
-    'dev.project.yaml',
-  ];
-
-  for (const file of candidates) {
+  for (const file of BACKUP_CANDIDATE_FILES) {
     const source = path.join(project.path, file);
     if (fs.existsSync(source) && fs.statSync(source).isFile()) {
       const backupName = file.replaceAll('/', '__');
       const destination = path.join(backupPath, backupName);
       fs.copyFileSync(source, destination);
+      chmodQuietly(destination, 0o600);
       copiedFiles.push({
         source: file,
         name: backupName,
@@ -2359,7 +3167,7 @@ export function backupProject(project, label = 'backup') {
     }
   }
 
-  fs.writeFileSync(path.join(backupPath, BACKUP_METADATA_FILE), `${JSON.stringify({
+  writePrivateFile(path.join(backupPath, BACKUP_METADATA_FILE), `${JSON.stringify({
     version: 1,
     projectId: project.id,
     projectName: project.name,
@@ -2369,6 +3177,152 @@ export function backupProject(project, label = 'backup') {
   }, null, 2)}\n`);
 
   return backupPath;
+}
+
+function ensurePrivateDirectory(directoryPath) {
+  fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
+  chmodQuietly(directoryPath, 0o700);
+}
+
+function writePrivateFile(filePath, content) {
+  fs.writeFileSync(filePath, content, { mode: 0o600 });
+  chmodQuietly(filePath, 0o600);
+}
+
+function chmodQuietly(filePath, mode) {
+  try {
+    fs.chmodSync(filePath, mode);
+  } catch {
+    // Some filesystems do not support POSIX modes; backup metadata still stays inside the workspace.
+  }
+}
+
+export function createProjectBackup(projectId, options = {}) {
+  const { registry, project } = loadProject(projectId);
+  const label = normalizeBackupLabel(options.label ?? 'manual');
+
+  if (isDryRun(options)) {
+    return {
+      command: 'backup',
+      dryRun: true,
+      projectId: project.id,
+      label,
+      files: backupCandidateFiles(project),
+      note: 'Dry run only. No backup files were written.',
+    };
+  }
+
+  const backupPath = backupProject(project, label);
+  const entry = backupEntryFromDirectory(project.id, path.basename(backupPath), knownProjectIds(registry, project.id));
+
+  return {
+    command: 'backup',
+    projectId: project.id,
+    backup: entry,
+    backupSummary: backupSummaryForProject(project),
+    note: 'Snapshot created. Only StackDesk-managed config files were copied; Docker volumes and databases were not touched.',
+  };
+}
+
+export function restoreProjectBackup(projectId, backupId, options = {}) {
+  const { registry, project } = loadProject(projectId);
+  const backup = resolveProjectBackupEntry(project.id, backupId, knownProjectIds(registry, project.id));
+  const files = restorableBackupFiles(project, backup).filter((file) => fs.existsSync(file.backupPath));
+
+  if (!files.length) {
+    throw new Error(`Backup has no restorable StackDesk-managed files: ${backupId}`);
+  }
+
+  if (isDryRun(options)) {
+    return {
+      command: 'restore-backup',
+      dryRun: true,
+      projectId: project.id,
+      backup,
+      files: files.map((file) => ({
+        source: file.source,
+        bytes: file.bytes,
+      })),
+      note: 'Dry run only. Restore would copy these files back into the project path.',
+    };
+  }
+
+  const preRestorePath = backupProject(project, `pre-restore-${backup.label}`);
+  const preRestoreBackup = backupEntryFromDirectory(project.id, path.basename(preRestorePath), knownProjectIds(registry, project.id));
+  const restoredFiles = [];
+
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(file.destinationPath), { recursive: true });
+    fs.copyFileSync(file.backupPath, file.destinationPath);
+    restoredFiles.push({
+      source: file.source,
+      bytes: fs.statSync(file.destinationPath).size,
+    });
+  }
+
+  return {
+    command: 'restore-backup',
+    projectId: project.id,
+    restoredFrom: backup,
+    preRestoreBackup,
+    restoredFiles,
+    backupSummary: backupSummaryForProject(project),
+    note: 'Backup restored. A pre-restore snapshot was created first. Docker containers, volumes and databases were not touched.',
+  };
+}
+
+function backupCandidateFiles(project) {
+  return BACKUP_CANDIDATE_FILES.map((file) => {
+    const source = path.join(project.path, file);
+    return {
+      source: file,
+      exists: fs.existsSync(source) && fs.statSync(source).isFile(),
+      bytes: fs.existsSync(source) && fs.statSync(source).isFile() ? fs.statSync(source).size : 0,
+    };
+  }).filter((file) => file.exists);
+}
+
+function resolveProjectBackupEntry(projectId, backupId, projectIds) {
+  const safeId = String(backupId ?? '').trim();
+  if (!safeId || safeId.includes('/') || safeId.includes('\\') || safeId.includes('\0')) {
+    throw new Error(`Invalid backup id: ${backupId}`);
+  }
+
+  const entry = backupEntryFromDirectory(projectId, safeId, projectIds);
+  if (!entry) {
+    throw new Error(`Backup not found for ${projectId}: ${backupId}`);
+  }
+  return entry;
+}
+
+function restorableBackupFiles(project, backup) {
+  const backupPath = path.resolve(BACKUP_DIR, backup.id);
+  const relative = path.relative(BACKUP_DIR, backupPath);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(`Backup resolves outside backup directory: ${backup.id}`);
+  }
+
+  return (backup.files ?? []).map((file) => {
+    const source = safeBackupMetadataPath(file.source);
+    const name = safeBackupMetadataPath(file.name);
+    if (!BACKUP_CANDIDATE_FILES.includes(source) || !name || name === 'unknown') {
+      return null;
+    }
+
+    const backupFilePath = path.resolve(backupPath, name);
+    const backupRelative = path.relative(backupPath, backupFilePath);
+    if (backupRelative.startsWith('..') || path.isAbsolute(backupRelative)) {
+      return null;
+    }
+
+    return {
+      source,
+      name,
+      bytes: safeByteCount(file.bytes),
+      backupPath: backupFilePath,
+      destinationPath: resolveProjectFile(project, source, `backup.${backup.id}.${source}`),
+    };
+  }).filter(Boolean);
 }
 
 function normalizeBackupLabel(label) {
@@ -2558,17 +3512,20 @@ function backupStampToIso(stamp) {
   return `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}.000Z`;
 }
 
-function planPrepareWrites(project) {
+function planPrepareWrites(project, options = {}) {
   const traefikPath = path.join(project.path, 'compose.modes', 'compose.traefik.yaml');
   const localhostPath = path.join(project.path, 'compose.modes', 'compose.localhost.yaml');
   const manifestPath = path.join(project.path, 'dev.project.yaml');
+  const refreshTraefik = options.refreshTraefik === true;
 
   return [
     {
-      action: 'create-if-missing',
+      action: refreshTraefik ? 'update' : 'create-if-missing',
       path: traefikPath,
       exists: fs.existsSync(traefikPath),
-      content: fs.existsSync(traefikPath) ? fs.readFileSync(traefikPath, 'utf8') : generateTraefikCompose(project),
+      content: fs.existsSync(traefikPath)
+        ? (refreshTraefik ? modeComposeContent(project, 'traefik', traefikPath, { adaptTls: true }) : fs.readFileSync(traefikPath, 'utf8'))
+        : generateTraefikCompose(project),
     },
     {
       action: 'create-if-missing',
@@ -2614,14 +3571,7 @@ export function switchProject(projectId, mode, options = {}) {
 
   return withWorkspaceLock(() => {
     const { project } = loadProject(projectId);
-    const nextProject = normalizeProject({
-      ...project,
-      activeMode: mode,
-      urls: {
-        ...project.urls,
-        traefik: host ? `http://${host}` : project.urls.traefik,
-      },
-    });
+    const nextProject = projectWithModeOptions(project, mode, { ...options, host });
     const modeInputs = validateModeInputs(nextProject, mode);
 
     if (options.stopFirst) {
@@ -2640,16 +3590,9 @@ export function switchProject(projectId, mode, options = {}) {
 }
 
 function planSwitchProject(project, mode, options = {}) {
-  const nextProject = normalizeProject({
-    ...project,
-    activeMode: mode,
-    urls: {
-      ...project.urls,
-      traefik: options.host ? `http://${options.host}` : project.urls.traefik,
-    },
-  });
+  const nextProject = projectWithModeOptions(project, mode, options);
   const portCheck = mode === 'localhost'
-    ? projectPortCheck(nextProject)
+    ? projectPortCheck(nextProject, { includeRuntime: true })
     : { conflicts: [], suggestions: {}, warnings: [] };
   const plan = createOperationPlan('switch', {
     writes: planSwitchWrites(nextProject, mode, options),
@@ -2672,13 +3615,34 @@ function planSwitchProject(project, mode, options = {}) {
   };
 }
 
+function projectWithModeOptions(project, mode, options = {}) {
+  const https = requestedHttpsOption(options, projectHttpsEnabled(project));
+  const host = options.host ?? traefikHost(project);
+  return normalizeProject({
+    ...project,
+    activeMode: mode,
+    https,
+    urls: {
+      ...project.urls,
+      traefik: traefikUrl(host, https),
+      ...(project.urls?.mailpit || project.recipe === 'laravel-sail'
+        ? { mailpit: traefikUrl(mailpitHost(project), https) }
+        : {}),
+    },
+  });
+}
+
 function planSwitchWrites(project, mode, options = {}) {
   const modeInputs = options.modeInputs ?? validateModeInputs(project, mode);
   const envPlan = buildEnvForMode(project, mode, modeInputs.modeConfig.envTemplate, { host: options.host });
 
   return [
-    ...planPrepareWrites(project),
-    ...planModeApplyWrites(project, mode, modeInputs),
+    ...planPrepareWrites(project, {
+      refreshTraefik: mode === 'traefik' && (options.https !== undefined || options.http !== undefined),
+    }),
+    ...planModeApplyWrites(project, mode, modeInputs, {
+      adaptTls: mode === 'traefik' && (options.https !== undefined || options.http !== undefined),
+    }),
     {
       action: 'update',
       path: envPlan.path,
@@ -2725,6 +3689,7 @@ export function statusProject(projectId) {
   const serviceSummary = summarizeServices(services);
   const modeStatus = detectModeStatus(project);
   const hostPortExposure = detectHostPortExposure(project, services);
+  const localhostPortConflicts = detectRuntimeLocalhostPortConflicts(project);
   const serviceState = deriveServiceState(result.status, serviceSummary);
   const state = !modeStatus.matches && serviceState === 'running' ? 'partial' : serviceState;
 
@@ -2733,6 +3698,7 @@ export function statusProject(projectId) {
     state,
     modeStatus,
     hostPortExposure,
+    localhostPortConflicts,
     backupSummary: backupSummaryForProject(project),
     serviceSummary,
     services,
@@ -2763,6 +3729,7 @@ export function compactProjectStatus(project) {
     path: compactText(project.path, 500),
     activeMode: compactText(project.activeMode, 40),
     modeStrategy: compactText(project.modeStrategy, 80),
+    https: projectHttpsEnabled(project),
     composeFile: compactText(project.composeFile, 160),
     composeProject: compactText(project.composeProject, 120),
     appService: compactText(project.appService, 120),
@@ -2771,6 +3738,7 @@ export function compactProjectStatus(project) {
     urls: compactUrlMap(project.urls),
     modeStatus: project.modeStatus ?? detectModeStatus(project),
     hostPortExposure: project.hostPortExposure ?? detectHostPortExposure(project, services),
+    localhostPortConflicts: project.localhostPortConflicts ?? detectRuntimeLocalhostPortConflicts(project),
     backupSummary: project.backupSummary ?? backupSummaryForProject(project),
     serviceSummary,
     services: services.slice(0, MAX_COMPACT_SERVICES).map(compactServiceStatus),
@@ -2851,7 +3819,204 @@ export function getTraefikStatus(options = {}) {
     commandStatus: result.status,
     error: result.stderr ? compactText(result.stderr, MAX_OUTPUT_LENGTH) : null,
     updatedAt: new Date().toISOString(),
+    tls: traefikTlsStatus(),
   };
+}
+
+export function traefikTlsStatus() {
+  const rootCaExists = fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_FILE);
+  const rootCaKeyExists = fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_KEY_FILE);
+  const certExists = fs.existsSync(TRAEFIK_LOCAL_CERT_FILE);
+  const keyExists = fs.existsSync(TRAEFIK_LOCAL_KEY_FILE);
+  const dynamicConfigExists = fs.existsSync(TRAEFIK_TLS_DYNAMIC_FILE);
+  const caBacked = rootCaExists && rootCaKeyExists;
+  const trustPlan = localCertificateTrustPlan('trust', {
+    certFile: caBacked ? TRAEFIK_LOCAL_ROOT_CA_FILE : TRAEFIK_LOCAL_CERT_FILE,
+    subject: caBacked ? TLS_LOCAL_ROOT_CA_SUBJECT : TLS_LOCAL_SERVER_SUBJECT,
+    detectLinuxStore: false,
+  });
+
+  return {
+    enabled: true,
+    websecurePort: 443,
+    certConfigured: certExists && keyExists && dynamicConfigExists,
+    caBacked,
+    rootCaFile: relativeDisplayPath(TRAEFIK_LOCAL_ROOT_CA_FILE),
+    rootCaKeyFile: relativeDisplayPath(TRAEFIK_LOCAL_ROOT_CA_KEY_FILE),
+    certFile: relativeDisplayPath(TRAEFIK_LOCAL_CERT_FILE),
+    keyFile: relativeDisplayPath(TRAEFIK_LOCAL_KEY_FILE),
+    dynamicConfigFile: relativeDisplayPath(TRAEFIK_TLS_DYNAMIC_FILE),
+    rootCaExists,
+    rootCaKeyExists,
+    certExists,
+    keyExists,
+    dynamicConfigExists,
+    cleanPadlockRequiresTrust: true,
+    trustCommand: './devctl tls trust',
+    untrustCommand: './devctl tls untrust',
+    trustStore: {
+      platform: trustPlan.platform,
+      supported: trustPlan.supported,
+      store: trustPlan.store,
+      scope: trustPlan.scope,
+      certificate: relativeDisplayPath(trustPlan.certFile),
+      subject: trustPlan.subject,
+      mayPrompt: trustPlan.mayPrompt,
+      requiresAdmin: trustPlan.requiresAdmin,
+    },
+    trust: certExists && keyExists
+      ? 'local certificate generated; run ./devctl tls trust for a clean local browser padlock'
+      : 'Traefik will serve HTTPS with its default self-signed certificate until local certs are initialized',
+    urls: {
+      portal: 'https://stackdesk.test',
+      dashboard: 'https://traefik.test/dashboard/',
+    },
+  };
+}
+
+export function initTraefikTls(options = {}) {
+  const forceServerCertificate = optionEnabled(options.force, false);
+  const rotateRootCertificate = optionEnabled(options.rotateRoot, false) || optionEnabled(options.forceRoot, false);
+  const certificateNames = localCertificateNames();
+  const needsRootCertificate = rotateRootCertificate
+    || !fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_FILE)
+    || !fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_KEY_FILE);
+  const certificateCoversNames = localCertificateCoversNames(TRAEFIK_LOCAL_CERT_FILE, certificateNames);
+  const needsCert = forceServerCertificate
+    || needsRootCertificate
+    || !fs.existsSync(TRAEFIK_LOCAL_CERT_FILE)
+    || !fs.existsSync(TRAEFIK_LOCAL_KEY_FILE)
+    || !certificateCoversNames;
+  const opensslCommands = localCertificateOpenSslCommands({ includeRoot: needsRootCertificate });
+
+  if (isDryRun(options)) {
+    return {
+      command: 'tls-init',
+      dryRun: true,
+      rootCaFile: TRAEFIK_LOCAL_ROOT_CA_FILE,
+      rootCaKeyFile: TRAEFIK_LOCAL_ROOT_CA_KEY_FILE,
+      certFile: TRAEFIK_LOCAL_CERT_FILE,
+      keyFile: TRAEFIK_LOCAL_KEY_FILE,
+      dynamicConfigFile: TRAEFIK_TLS_DYNAMIC_FILE,
+      names: certificateNames,
+      certificateCoversNames,
+      rootCertificateGenerated: needsRootCertificate,
+      commands: needsCert ? opensslCommands.map((entry) => [entry.command, ...entry.args]) : [],
+      writes: [
+        ...(needsCert ? [{ path: TRAEFIK_LOCAL_CERT_EXT_FILE, action: 'write', exists: fs.existsSync(TRAEFIK_LOCAL_CERT_EXT_FILE) }] : []),
+        { path: TRAEFIK_TLS_DYNAMIC_FILE, action: 'write', exists: fs.existsSync(TRAEFIK_TLS_DYNAMIC_FILE) },
+      ],
+      note: 'Generates or refreshes the local Traefik server certificate. Existing local root CA files are preserved unless missing or --rotate-root is used.',
+    };
+  }
+
+  fs.mkdirSync(TRAEFIK_CERTS_DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(TRAEFIK_TLS_DYNAMIC_FILE), { recursive: true });
+
+  let certificateGenerated = false;
+  if (needsCert) {
+    fs.writeFileSync(TRAEFIK_LOCAL_CERT_EXT_FILE, localCertificateExtensionContent(certificateNames));
+    for (const entry of opensslCommands) {
+      runCommand(entry.command, entry.args, REPO_DIR);
+    }
+    fs.rmSync(TRAEFIK_LOCAL_CSR_FILE, { force: true });
+    fs.chmodSync(TRAEFIK_LOCAL_KEY_FILE, 0o600);
+    if (fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_KEY_FILE)) {
+      fs.chmodSync(TRAEFIK_LOCAL_ROOT_CA_KEY_FILE, 0o600);
+    }
+    certificateGenerated = true;
+  }
+
+  fs.writeFileSync(TRAEFIK_TLS_DYNAMIC_FILE, traefikTlsDynamicYamlContent());
+
+  return {
+    command: 'tls-init',
+    certificateGenerated,
+    tls: traefikTlsStatus(),
+    note: 'Local TLS is configured for Traefik. Restart Traefik if it was already running. Run ./devctl tls trust if your browser should show a clean padlock.',
+  };
+}
+
+export function trustTraefikTls(options = {}) {
+  return changeLocalCertificateTrust('trust', options);
+}
+
+export function untrustTraefikTls(options = {}) {
+  return changeLocalCertificateTrust('untrust', options);
+}
+
+function changeLocalCertificateTrust(action, options = {}) {
+  const dryRun = isDryRun(options);
+  const certificateNames = localCertificateNames();
+  const certificateCoversNames = localCertificateCoversNames(TRAEFIK_LOCAL_CERT_FILE, certificateNames);
+  const shouldTrust = action === 'trust';
+  const needsCaBackedCertificate = shouldTrust && (
+    optionEnabled(options.force, false)
+    || optionEnabled(options.rotateRoot, false)
+    || optionEnabled(options.forceRoot, false)
+    || !fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_FILE)
+    || !fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_KEY_FILE)
+    || !fs.existsSync(TRAEFIK_LOCAL_CERT_FILE)
+    || !fs.existsSync(TRAEFIK_LOCAL_KEY_FILE)
+    || !certificateCoversNames
+  );
+  const init = needsCaBackedCertificate
+    ? initTraefikTls(options)
+    : null;
+  const trustCertFile = shouldTrust
+    ? TRAEFIK_LOCAL_ROOT_CA_FILE
+    : (fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_FILE) ? TRAEFIK_LOCAL_ROOT_CA_FILE : TRAEFIK_LOCAL_CERT_FILE);
+  const subject = trustCertFile === TRAEFIK_LOCAL_ROOT_CA_FILE
+    ? TLS_LOCAL_ROOT_CA_SUBJECT
+    : TLS_LOCAL_SERVER_SUBJECT;
+  const plan = localCertificateTrustPlan(action, {
+    certFile: trustCertFile,
+    subject,
+    detectLinuxStore: true,
+  });
+
+  if (dryRun) {
+    return {
+      command: action === 'trust' ? 'tls-trust' : 'tls-untrust',
+      dryRun: true,
+      init,
+      trust: plan,
+      note: localCertificateTrustNote(action, plan, init),
+    };
+  }
+
+  if (!plan.supported) {
+    throw new Error(plan.note ?? `Local certificate ${action} is not supported on ${plan.platform}`);
+  }
+
+  for (const command of plan.commands) {
+    runCommand(command[0], command.slice(1), REPO_DIR);
+  }
+
+  return {
+    command: action === 'trust' ? 'tls-trust' : 'tls-untrust',
+    init,
+    trust: {
+      ...plan,
+      commands: plan.commands.map((command) => command.map((item) => compactText(item))),
+    },
+    tls: traefikTlsStatus(),
+    note: localCertificateTrustNote(action, plan, init),
+  };
+}
+
+function localCertificateTrustNote(action, plan, init = null) {
+  if (!plan.supported) {
+    return plan.note ?? 'This operating system trust store is not supported automatically yet.';
+  }
+  if (action === 'trust') {
+    return [
+      `Installs ${relativeDisplayPath(plan.certFile)} in ${plan.store}.`,
+      init ? 'Restart Traefik if it was already running so it serves the CA-backed certificate.' : null,
+      'Restart browsers that were already open.',
+    ].filter(Boolean).join(' ');
+  }
+  return `Removes the StackDesk local certificate from ${plan.store}.`;
 }
 
 export function verifyProject(projectId) {
@@ -2903,13 +4068,14 @@ function buildEnvForMode(project, mode, envTemplate, options = {}) {
     }
   }
 
+  const https = projectHttpsEnabled(project);
+  const scheme = https ? 'https' : 'http';
   const host = options.host
-    ?? project.urls?.traefik?.replace(/^https?:\/\//, '')
-    ?? `${project.id}.test`;
+    ?? traefikHost(project);
   const localhostUrl = project.urls?.localhost ?? `http://localhost:${project.localhostPorts?.app ?? 8080}`;
-  const mailHost = project.urls?.mailpit?.replace(/^https?:\/\//, '') ?? `${project.id}-mail.test`;
+  const mailHost = mailpitHost(project);
   const modeEnv = project.modeEnv?.[mode] ?? {};
-  const generated = generatedEnvForMode(project, mode, { host, localhostUrl, mailHost });
+  const generated = generatedEnvForMode(project, mode, { host, localhostUrl, mailHost, scheme, https });
 
   const next = {
     ...base,
@@ -2946,10 +4112,10 @@ function generatedEnvForMode(project, mode, context) {
   return generatedGenericEnvForMode(project, mode, context);
 }
 
-function generatedGenericEnvForMode(project, mode, { host, localhostUrl }) {
+function generatedGenericEnvForMode(project, mode, { host, localhostUrl, scheme }) {
   if (mode === 'traefik') {
     return {
-      APP_URL: `http://${host}`,
+      APP_URL: `${scheme}://${host}`,
       APP_HOST: host,
     };
   }
@@ -2961,19 +4127,19 @@ function generatedGenericEnvForMode(project, mode, { host, localhostUrl }) {
   };
 }
 
-function generatedLaravelSailEnvForMode(project, mode, { host, localhostUrl, mailHost }) {
+function generatedLaravelSailEnvForMode(project, mode, { host, localhostUrl, mailHost, scheme, https }) {
   if (mode === 'traefik') {
     return {
-      APP_URL: `http://${host}`,
+      APP_URL: `${scheme}://${host}`,
       APP_HOST: host,
-      ASSET_URL: `http://${host}`,
-      VITE_DEV_SERVER_URL: `http://${host}`,
+      ASSET_URL: `${scheme}://${host}`,
+      VITE_DEV_SERVER_URL: `${scheme}://${host}`,
       VITE_PORT: String(project.vitePort),
       VITE_HMR_HOST: host,
-      VITE_HMR_CLIENT_PORT: '80',
+      VITE_HMR_CLIENT_PORT: https ? '443' : '80',
       VITE_HMR_PATH: '/vite-hmr',
       VITE_ORIGIN_HOST: host,
-      VITE_ORIGIN_PROTOCOL: 'http',
+      VITE_ORIGIN_PROTOCOL: scheme,
       MAILPIT_HOST: mailHost,
     };
   }
@@ -2991,14 +4157,14 @@ function generatedLaravelSailEnvForMode(project, mode, { host, localhostUrl, mai
   };
 }
 
-function generatedNodeViteEnvForMode(project, mode, { host, localhostUrl }) {
+function generatedNodeViteEnvForMode(project, mode, { host, localhostUrl, scheme, https }) {
   if (mode === 'traefik') {
     return {
-      APP_URL: `http://${host}`,
+      APP_URL: `${scheme}://${host}`,
       APP_HOST: host,
-      VITE_DEV_SERVER_URL: `http://${host}`,
+      VITE_DEV_SERVER_URL: `${scheme}://${host}`,
       VITE_HMR_HOST: host,
-      VITE_HMR_CLIENT_PORT: '80',
+      VITE_HMR_CLIENT_PORT: https ? '443' : '80',
       VITE_HMR_PATH: '/vite-hmr',
     };
   }
@@ -3013,10 +4179,10 @@ function generatedNodeViteEnvForMode(project, mode, { host, localhostUrl }) {
   };
 }
 
-function generatedNodeApiEnvForMode(project, mode, { host, localhostUrl }) {
+function generatedNodeApiEnvForMode(project, mode, { host, localhostUrl, scheme }) {
   if (mode === 'traefik') {
     return {
-      APP_URL: `http://${host}`,
+      APP_URL: `${scheme}://${host}`,
       APP_HOST: host,
       PORT: String(project.webPort ?? 3000),
     };
@@ -3030,10 +4196,10 @@ function generatedNodeApiEnvForMode(project, mode, { host, localhostUrl }) {
   };
 }
 
-function generatedPythonApiEnvForMode(project, mode, { host, localhostUrl }) {
+function generatedPythonApiEnvForMode(project, mode, { host, localhostUrl, scheme }) {
   if (mode === 'traefik') {
     return {
-      APP_URL: `http://${host}`,
+      APP_URL: `${scheme}://${host}`,
       APP_HOST: host,
       PORT: String(project.webPort ?? 8000),
     };
@@ -3047,10 +4213,10 @@ function generatedPythonApiEnvForMode(project, mode, { host, localhostUrl }) {
   };
 }
 
-function generatedGoApiEnvForMode(project, mode, { host, localhostUrl }) {
+function generatedGoApiEnvForMode(project, mode, { host, localhostUrl, scheme }) {
   if (mode === 'traefik') {
     return {
-      APP_URL: `http://${host}`,
+      APP_URL: `${scheme}://${host}`,
       APP_HOST: host,
       PORT: String(project.webPort ?? 8080),
     };
@@ -3085,7 +4251,7 @@ function validateModeInputs(project, mode) {
   };
 }
 
-function planModeApplyWrites(project, mode, modeInputs = validateModeInputs(project, mode)) {
+function planModeApplyWrites(project, mode, modeInputs = validateModeInputs(project, mode), options = {}) {
   if (project.modeStrategy !== 'legacy-override') {
     return [];
   }
@@ -3095,15 +4261,40 @@ function planModeApplyWrites(project, mode, modeInputs = validateModeInputs(proj
     path: modeInputs.composeTarget,
     source: modeInputs.composeSource,
     exists: fs.existsSync(modeInputs.composeTarget),
-    content: modeComposeContent(project, modeInputs.mode, modeInputs.composeSource),
+    content: modeComposeContent(project, modeInputs.mode, modeInputs.composeSource, { adaptTls: options.adaptTls }),
   }];
 }
 
-function modeComposeContent(project, mode, composeSource) {
+function modeComposeContent(project, mode, composeSource, options = {}) {
   if (fs.existsSync(composeSource)) {
-    return fs.readFileSync(composeSource, 'utf8');
+    const content = fs.readFileSync(composeSource, 'utf8');
+    if (mode === 'traefik' && options.adaptTls) {
+      return adaptTraefikComposeTls(content, projectHttpsEnabled(project));
+    }
+    return content;
   }
   return mode === 'traefik' ? generateTraefikCompose(project) : generateLocalhostCompose(project);
+}
+
+function adaptTraefikComposeTls(content, enabled) {
+  if (!enabled) {
+    return content
+      .replace(/entrypoints=websecure/gu, 'entrypoints=web')
+      .replace(/^\s*-\s*"traefik\.http\.routers\..+?\.tls=true"\s*\n?/gmu, '');
+  }
+
+  const withSecureEntrypoints = content.replace(/entrypoints=web"/gu, 'entrypoints=websecure"');
+  return withSecureEntrypoints.replace(
+    /^(\s*-\s*"traefik\.http\.routers\.(.+?)\.entrypoints=websecure"\s*)$/gmu,
+    (line, fullLine, router) => {
+      const tlsLabel = `traefik.http.routers.${router}.tls=true`;
+      if (withSecureEntrypoints.includes(tlsLabel)) {
+        return fullLine;
+      }
+      const indent = fullLine.match(/^\s*/u)?.[0] ?? '';
+      return `${fullLine}\n${indent}- "${tlsLabel}"`;
+    },
+  );
 }
 
 function baseComposePath(project) {
@@ -3152,6 +4343,7 @@ function runRawCommand(command, args, cwd, options = {}) {
     args,
     cwd,
     env: options.env ?? {},
+    timeout: options.timeout,
   }));
 }
 
@@ -3461,6 +4653,364 @@ function readProjectTextFiles(projectPath, shouldRead, options = {}) {
   }).join('\n');
 }
 
+function inspectProjectScripts(projectPath) {
+  const scripts = [
+    ...inspectPackageScripts(projectPath),
+    ...inspectMakefileTargets(projectPath),
+    ...inspectShellScripts(projectPath),
+  ];
+
+  return scripts
+    .sort((left, right) => riskWeight(right.risk) - riskWeight(left.risk) || left.file.localeCompare(right.file))
+    .slice(0, 40);
+}
+
+function inspectPackageScripts(projectPath) {
+  const packageJson = readPackageJson(projectPath);
+  if (!packageJson?.scripts || typeof packageJson.scripts !== 'object') {
+    return [];
+  }
+
+  return Object.entries(packageJson.scripts).slice(0, 24).map(([name, command]) => {
+    const commandText = redactCommandText(String(command));
+    const classification = classifyScriptCommand(`${name} ${commandText}`);
+    return {
+      source: 'package.json',
+      file: 'package.json',
+      name,
+      command: commandText,
+      risk: classification.risk,
+      category: classification.category,
+      reason: classification.reason,
+    };
+  });
+}
+
+function inspectMakefileTargets(projectPath) {
+  const makefilePath = ['Makefile', 'makefile'].map((file) => path.join(projectPath, file)).find((file) => fs.existsSync(file));
+  if (!makefilePath) {
+    return [];
+  }
+
+  const lines = safeReadText(makefilePath).split(/\r?\n/u);
+  const targets = [];
+  let current = null;
+
+  for (const line of lines) {
+    const targetMatch = line.match(/^([A-Za-z0-9_.-]+)\s*:(?![=])/u);
+    if (targetMatch) {
+      if (current) {
+        targets.push(current);
+      }
+      current = { name: targetMatch[1], commands: [] };
+      continue;
+    }
+    if (current && /^\t/u.test(line)) {
+      current.commands.push(line.trim());
+    }
+  }
+  if (current) {
+    targets.push(current);
+  }
+
+  return targets
+    .filter((target) => !target.name.startsWith('.'))
+    .slice(0, 24)
+    .map((target) => {
+      const commandText = redactCommandText(target.commands.slice(0, 4).join(' && ') || `make ${target.name}`);
+      const classification = classifyScriptCommand(`${target.name} ${commandText}`);
+      return {
+        source: 'make',
+        file: path.basename(makefilePath),
+        name: target.name,
+        command: commandText,
+        risk: classification.risk,
+        category: classification.category,
+        reason: classification.reason,
+      };
+    });
+}
+
+function inspectShellScripts(projectPath) {
+  const candidates = [];
+  for (const name of safeReadDir(projectPath)) {
+    const fullPath = path.join(projectPath, name);
+    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile() && /(?:^setup|^bootstrap|^install|^start|^run|\.sh$)/iu.test(name)) {
+      candidates.push(fullPath);
+    }
+  }
+
+  const scriptsDir = path.join(projectPath, 'scripts');
+  for (const name of safeReadDir(scriptsDir)) {
+    const fullPath = path.join(scriptsDir, name);
+    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile() && /\.(?:sh|bash|zsh)$/iu.test(name)) {
+      candidates.push(fullPath);
+    }
+  }
+
+  return candidates.slice(0, 24).map((file) => {
+    const text = safeReadText(file).slice(0, 16000);
+    const classification = classifyScriptCommand(text);
+    return {
+      source: 'shell',
+      file: path.relative(projectPath, file),
+      name: path.basename(file),
+      command: redactCommandText(representativeScriptLine(text) || path.basename(file)),
+      risk: classification.risk,
+      category: classification.category,
+      reason: classification.reason,
+    };
+  });
+}
+
+function safeReadDir(dirPath) {
+  try {
+    return fs.readdirSync(dirPath);
+  } catch {
+    return [];
+  }
+}
+
+function safeReadText(filePath) {
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function representativeScriptLine(text) {
+  const lines = text.split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#') && !line.startsWith('set '));
+  return lines.find((line) => classifyScriptCommand(line).risk === 'danger')
+    ?? lines.find((line) => classifyScriptCommand(line).risk === 'review')
+    ?? lines[0];
+}
+
+function classifyScriptCommand(value) {
+  const text = String(value ?? '');
+  const dangerous = [
+    { pattern: /\bmigrate:fresh\b/iu, reason: 'Ejecuta Laravel migrate:fresh y puede resetear bases de datos locales.' },
+    { pattern: /\bdb:wipe\b|\bdb:drop\b|\bdrop\s+database\b/iu, reason: 'Puede borrar o vaciar una base de datos.' },
+    { pattern: /\bprisma\s+migrate\s+reset\b/iu, reason: 'Puede resetear una base de datos gestionada por Prisma.' },
+    { pattern: /\brails\s+db:(?:drop|reset)\b/iu, reason: 'Puede borrar o resetear una base de datos Rails.' },
+    { pattern: /\bdocker\s+compose\b[^\n;&|]*\bdown\b[^\n;&|]*(?:-v|--volumes)\b/iu, reason: 'Para Compose y elimina volumenes.' },
+    { pattern: /\bdocker\b[^\n;&|]*\bvolume\s+rm\b/iu, reason: 'Elimina volumenes Docker.' },
+    { pattern: /\brm\s+-rf\s+(?:\/|\$|~|\.)/iu, reason: 'Usa rm -rf y necesita revision manual.' },
+  ];
+  for (const item of dangerous) {
+    if (item.pattern.test(text)) {
+      return { risk: 'danger', category: 'destructive', reason: item.reason };
+    }
+  }
+
+  const review = [
+    { pattern: /\bmigrate\b|\balembic\b|\bsequelize\b|\bknex\b|\bdb:migrate\b/iu, reason: 'Toca esquema de base de datos; revisarlo antes de ejecutarlo automaticamente.', category: 'database' },
+    { pattern: /\bseed\b|\bdb:seed\b|\bfixtures?\b/iu, reason: 'Puede modificar datos locales; conviene mantenerlo explicito.', category: 'database' },
+    { pattern: /\bsudo\b|\bchmod\b|\bchown\b/iu, reason: 'Toca permisos del host u operaciones privilegiadas.', category: 'host' },
+    { pattern: /\brestore\b|\bbackup\b|\bdump\b/iu, reason: 'Parece tooling de backup/restore; verificar rutas destino.', category: 'data' },
+  ];
+  for (const item of review) {
+    if (item.pattern.test(text)) {
+      return { risk: 'review', category: item.category, reason: item.reason };
+    }
+  }
+
+  const safe = [
+    { pattern: /\b(?:npm|pnpm|yarn|bun)\s+(?:install|run|dev|start|build)\b/iu, reason: 'Comando comun de desarrollo Node.', category: 'node' },
+    { pattern: /\bcomposer\s+install\b/iu, reason: 'Instala dependencias PHP sin resetear datos.', category: 'dependencies' },
+    { pattern: /\bdocker\s+compose\b[^\n;&|]*\bup\b/iu, reason: 'Arranca servicios Compose.', category: 'start' },
+    { pattern: /\bsail\s+up\b/iu, reason: 'Arranca servicios Laravel Sail.', category: 'start' },
+  ];
+  for (const item of safe) {
+    if (item.pattern.test(text)) {
+      return { risk: 'safe', category: item.category, reason: item.reason };
+    }
+  }
+
+  return { risk: 'unknown', category: 'unknown', reason: 'No se detecta patron destructivo, pero StackDesk no puede probar la intencion.' };
+}
+
+function redactCommandText(value) {
+  return compactText(String(value ?? '')
+    .replace(/\b(https?:\/\/)([^/\s:@]+):([^@\s/]+)@/giu, '$1[redacted]@')
+    .replace(/([A-Za-z0-9_]*(?:PASSWORD|TOKEN|SECRET|KEY)[A-Za-z0-9_]*\s*=\s*)(["']?)[^\s"']+/giu, '$1$2[redacted]')
+    .replace(/(--(?:api-?key|token|secret|password)\s+)(["']?)[^\s"']+/giu, '$1$2[redacted]')
+    .replace(/(Authorization\s*[:=]\s*)(["']?)(?:Bearer\s+)?[^\s"']+/giu, '$1$2[redacted]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]+/giu, '$1[redacted]')
+    .replace(/\b(?:sk|ghp|github_pat|xox[baprs])_[A-Za-z0-9._-]+/giu, '[redacted-token]'), 320);
+}
+
+function riskWeight(risk) {
+  return {
+    danger: 4,
+    review: 3,
+    unknown: 2,
+    safe: 1,
+  }[risk] ?? 0;
+}
+
+function aiProjectSummary(scan, scripts, risks) {
+  const dangerous = risks.filter((risk) => risk.severity === 'danger').length;
+  const review = risks.filter((risk) => risk.severity === 'review').length;
+  const stack = scan.recipe ? recipeLabel(scan.recipe) : (scan.type ?? 'compose');
+  const service = scan.appService ? `servicio ${scan.appService}` : 'servicio app sin detectar';
+  const posture = scan.needsReview ? 'necesita revision antes de preparar' : 'parece listo para preview/onboarding';
+  const scriptCopy = scripts.length ? `${scripts.length} scripts revisados` : 'sin scripts de arranque detectados';
+
+  return `${scan.name} parece un proyecto ${stack} con ${service}; ${posture}. ${scriptCopy}. ${dangerous} riesgos altos y ${review} puntos para revisar.`;
+}
+
+function recipeLabel(recipe) {
+  return RECIPE_DEFINITIONS.find((item) => item.id === recipe)?.name ?? recipe;
+}
+
+function aiConfidence(scan, scripts, risks) {
+  let score = Math.round((scan.confidence ?? 0.5) * 100);
+  if (scan.composeFile && scan.appService) score += 8;
+  if (scan.hasEnv || scan.hasEnvExample) score += 4;
+  if (scripts.some((script) => script.risk === 'danger')) score -= 18;
+  if (risks.some((risk) => risk.severity === 'danger')) score -= 10;
+  if (scan.needsReview) score -= 20;
+  return Math.max(5, Math.min(98, score));
+}
+
+function aiSignals(scan, scripts) {
+  return [
+    { label: 'Receta', value: scan.recipe ?? scan.type ?? 'unknown', tone: scan.recipe ? 'running' : 'partial' },
+    { label: 'Compose', value: scan.composeFile ?? 'No detectado', tone: scan.composeFile ? 'running' : 'misconfigured' },
+    { label: 'Servicio app', value: scan.appService ?? 'No detectado', tone: scan.appService ? 'running' : 'partial' },
+    { label: 'Env', value: scan.hasEnv ? '.env presente' : (scan.hasEnvExample ? '.env.example presente' : 'Sin env'), tone: scan.hasEnv ? 'running' : 'partial' },
+    { label: 'Scripts', value: `${scripts.length} detectados`, tone: scripts.some((script) => script.risk === 'danger') ? 'misconfigured' : 'running' },
+  ];
+}
+
+function aiRiskFindings(scan, scripts) {
+  const risks = [];
+  if (!scan.composeFile) {
+    risks.push({
+      severity: 'danger',
+      title: 'Sin Compose detectable',
+      detail: 'StackDesk necesita un compose.yaml, compose.yml, docker-compose.yaml o docker-compose.yml para preparar Traefik.',
+    });
+  }
+  if (!scan.appService) {
+    risks.push({
+      severity: 'review',
+      title: 'Servicio app ambiguo',
+      detail: 'No se pudo decidir que servicio debe recibir las labels de Traefik.',
+    });
+  }
+  if (!scan.hasEnv && !scan.hasEnvExample) {
+    risks.push({
+      severity: 'review',
+      title: 'Sin plantilla de entorno',
+      detail: 'No hay .env ni .env.example. StackDesk puede preparar Compose, pero quiza falten variables para arrancar.',
+    });
+  }
+  for (const warning of scan.warnings ?? []) {
+    risks.push({
+      severity: /conflict|No compose|Could not/iu.test(warning) ? 'review' : 'info',
+      title: 'Aviso de scan',
+      detail: warning,
+    });
+  }
+  for (const script of scripts.filter((item) => ['danger', 'review'].includes(item.risk))) {
+    risks.push({
+      severity: script.risk,
+      title: `${script.file}: ${script.name}`,
+      detail: script.reason,
+      evidence: script.command,
+    });
+  }
+  return risks.slice(0, 30);
+}
+
+function aiRecommendations(scan, project, scripts, risks) {
+  const recommendations = [];
+  if (!scan.needsReview) {
+    recommendations.push({
+      tone: 'running',
+      title: 'Usar Traefik como modo inicial',
+      detail: `Preparar ${scan.id}.test evita nuevas colisiones de localhost y mantiene el fallback local separado.`,
+    });
+  }
+  if (scan.portConflicts?.length) {
+    recommendations.push({
+      tone: 'partial',
+      title: 'Resolver fallback localhost antes de arrancar en ese modo',
+      detail: 'Hay puertos ocupados. Traefik puede funcionar, pero localhost necesitara puertos alternativos.',
+    });
+  }
+  if (scripts.some((script) => script.risk === 'danger')) {
+    recommendations.push({
+      tone: 'misconfigured',
+      title: 'No ejecutar scripts de setup automaticamente',
+      detail: 'Hay scripts con patrones destructivos. Mantenerlos como referencia y arrancar via Compose/StackDesk.',
+    });
+  }
+  if (scripts.some((script) => script.category === 'database')) {
+    recommendations.push({
+      tone: 'partial',
+      title: 'Separar migraciones de arranque',
+      detail: 'Las migraciones deben quedar como accion manual o documentada, no como parte del start por defecto.',
+    });
+  }
+  if (project) {
+    recommendations.push({
+      tone: 'running',
+      title: 'Manifest sugerido listo para preview',
+      detail: `Servicio ${project.appService}, compose project ${project.composeProject}, URL ${project.urls?.traefik}.`,
+    });
+  }
+  if (risks.length === 0) {
+    recommendations.push({
+      tone: 'running',
+      title: 'Sin riesgos relevantes',
+      detail: 'El proyecto parece encajar en el flujo estandar de StackDesk.',
+    });
+  }
+  return recommendations.slice(0, 12);
+}
+
+function aiOpenQuestions(scan, scripts) {
+  const questions = [];
+  if (!scan.appService && scan.composeServices?.length) {
+    questions.push(`Que servicio deberia recibir el trafico web? Opciones: ${scan.composeServices.slice(0, 8).join(', ')}.`);
+  }
+  if (!scan.hasEnv) {
+    questions.push('Existe un .env local fuera del repositorio que StackDesk deba preservar?');
+  }
+  if (scripts.some((script) => script.risk === 'danger')) {
+    questions.push('Los scripts destructivos son solo para resets manuales o forman parte del setup habitual?');
+  }
+  if (scan.detectedPorts?.app?.host && scan.portConflicts?.length) {
+    questions.push(`Quieres mantener el puerto ${scan.detectedPorts.app.host} para localhost o aceptar una sugerencia alternativa?`);
+  }
+  return questions.slice(0, 8);
+}
+
+function aiNextActions(scan, recommendations, risks) {
+  if (risks.some((risk) => risk.severity === 'danger')) {
+    return [
+      'Revisar los riesgos altos antes de preparar el proyecto.',
+      `Ejecutar ./devctl preview ${scan.path} --mode traefik cuando el criterio este claro.`,
+    ];
+  }
+  if (scan.needsReview) {
+    return [
+      'Completar las preguntas pendientes o crear dev.project.yaml manualmente.',
+      `Volver a ejecutar ./devctl ai analyze ${scan.path}.`,
+    ];
+  }
+  return [
+    `Ejecutar ./devctl preview ${scan.path} --mode traefik.`,
+    `Si el plan encaja, usar ./devctl onboard ${scan.path} --mode traefik --start.`,
+    ...(recommendations.some((item) => item.tone === 'partial') ? ['Revisar avisos antes de usar modo localhost.'] : []),
+  ];
+}
+
 function readPackageJson(projectPath) {
   const packagePath = path.join(projectPath, 'package.json');
   if (!fs.existsSync(packagePath)) {
@@ -3708,6 +5258,7 @@ function projectApiDetails(project) {
     composeProject: project.composeProject,
     appService: project.appService,
     modeStrategy: project.modeStrategy,
+    https: projectHttpsEnabled(project),
     webPort: project.webPort,
     vitePort: project.vitePort,
     activeMode: project.activeMode,
@@ -3717,8 +5268,60 @@ function projectApiDetails(project) {
       email: compactText(user.email, 160),
       hasPassword: Boolean(user.password),
       role: compactText(user.role ?? 'user', 80),
+      credentialRef: safeCredentialReference(user.passwordRef ?? user.credentialRef),
+      credentialSource: safeCredentialReference(user.source, 'metadata local StackDesk'),
     })),
   };
+}
+
+function projectRegistryApiDetails(project) {
+  return {
+    id: project.id,
+    name: project.name ?? project.id,
+    type: project.type,
+    recipe: project.recipe,
+    path: project.path,
+    composeFile: project.composeFile,
+    composeProject: project.composeProject,
+    appService: project.appService,
+    modeStrategy: project.modeStrategy,
+    https: projectHttpsEnabled(project),
+    webPort: project.webPort,
+    vitePort: project.vitePort,
+    activeMode: project.activeMode,
+    urls: compactUrlMap(project.urls),
+    localhostPorts: project.localhostPorts ?? {},
+    demoUsers: (project.demoUsers ?? []).slice(0, 20).map((user) => ({
+      email: compactText(user.email, 160),
+      hasPassword: Boolean(user.password),
+      role: compactText(user.role ?? 'user', 80),
+      credentialRef: safeCredentialReference(user.passwordRef ?? user.credentialRef),
+      credentialSource: safeCredentialReference(user.source, 'metadata local StackDesk'),
+    })),
+  };
+}
+
+export function sanitizeProjectOutput(project) {
+  return projectApiDetails(project);
+}
+
+function safeCredentialReference(value, fallback = undefined) {
+  const text = compactText(value, 160);
+  if (!text) {
+    return fallback;
+  }
+
+  const normalized = String(text).replaceAll('\\', '/');
+  if (
+    normalized.includes('\0')
+    || path.posix.isAbsolute(normalized)
+    || path.win32.isAbsolute(text)
+    || normalized.split('/').includes('..')
+  ) {
+    return fallback;
+  }
+
+  return text;
 }
 
 function detectModeStatus(project) {
@@ -3857,6 +5460,367 @@ function selectPrimaryUrl(project) {
   return compactText(urls[project.activeMode] ?? urls.traefik ?? urls.localhost ?? Object.values(urls).find(Boolean), 500);
 }
 
+function projectHttpsEnabled(project) {
+  if (project?.https !== undefined) {
+    return project.https === true;
+  }
+  return String(project?.urls?.traefik ?? '').trim().toLowerCase().startsWith('https://');
+}
+
+function traefikHost(project) {
+  return stripUrlScheme(project?.urls?.traefik) || `${project.id}.test`;
+}
+
+function mailpitHost(project) {
+  return stripUrlScheme(project?.urls?.mailpit) || `${project.id}-mail.test`;
+}
+
+function stripUrlScheme(value) {
+  return String(value ?? '')
+    .trim()
+    .replace(/^https?:\/\//iu, '')
+    .replace(/\/.*$/u, '');
+}
+
+function traefikUrl(host, https = false) {
+  return `${https ? 'https' : 'http'}://${stripUrlScheme(host)}`;
+}
+
+function localCertificateOpenSslCommands(options = {}) {
+  const commands = [];
+  if (options.includeRoot !== false) {
+    commands.push({
+      command: 'openssl',
+      args: [
+        'req',
+        '-x509',
+        '-nodes',
+        '-newkey',
+        'rsa:2048',
+        '-sha256',
+        '-days',
+        '3650',
+        '-keyout',
+        TRAEFIK_LOCAL_ROOT_CA_KEY_FILE,
+        '-out',
+        TRAEFIK_LOCAL_ROOT_CA_FILE,
+        '-subj',
+        `/CN=${TLS_LOCAL_ROOT_CA_SUBJECT}`,
+        '-addext',
+        'basicConstraints=critical,CA:TRUE',
+        '-addext',
+        'keyUsage=critical,keyCertSign,cRLSign',
+        '-addext',
+        'subjectKeyIdentifier=hash',
+      ],
+    });
+  }
+
+  commands.push(
+    {
+      command: 'openssl',
+      args: [
+        'req',
+        '-new',
+        '-nodes',
+        '-newkey',
+        'rsa:2048',
+        '-keyout',
+        TRAEFIK_LOCAL_KEY_FILE,
+        '-out',
+        TRAEFIK_LOCAL_CSR_FILE,
+        '-subj',
+        `/CN=${TLS_LOCAL_SERVER_SUBJECT}`,
+      ],
+    },
+    {
+      command: 'openssl',
+      args: [
+        'x509',
+        '-req',
+        '-in',
+        TRAEFIK_LOCAL_CSR_FILE,
+        '-CA',
+        TRAEFIK_LOCAL_ROOT_CA_FILE,
+        '-CAkey',
+        TRAEFIK_LOCAL_ROOT_CA_KEY_FILE,
+        '-CAcreateserial',
+        '-out',
+        TRAEFIK_LOCAL_CERT_FILE,
+        '-days',
+        '825',
+        '-sha256',
+        '-extfile',
+        TRAEFIK_LOCAL_CERT_EXT_FILE,
+      ],
+    },
+  );
+
+  return commands;
+}
+
+function localCertificateExtensionContent(names = localCertificateNames()) {
+  return [
+    'basicConstraints=critical,CA:FALSE',
+    'keyUsage=critical,digitalSignature,keyEncipherment',
+    'extendedKeyUsage=serverAuth',
+    `subjectAltName=${localCertificateSubjectAltName(names)}`,
+    '',
+  ].join('\n');
+}
+
+function localCertificateSubjectAltName(names = localCertificateNames()) {
+  return [
+    ...names.dns.map((name) => `DNS:${name}`),
+    ...names.ip.map((address) => `IP:${address}`),
+  ].join(',');
+}
+
+function localCertificateNames() {
+  const dns = new Set(TLS_DEFAULT_DNS_NAMES);
+  const ip = new Set(TLS_DEFAULT_IP_ADDRESSES);
+
+  try {
+    for (const project of readRegistry().projects ?? []) {
+      for (const url of Object.values(project.urls ?? {})) {
+        const host = hostnameFromUrl(url);
+        if (host) {
+          if (/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(host)) {
+            ip.add(host);
+          } else {
+            dns.add(host);
+          }
+        }
+      }
+    }
+  } catch {
+    // TLS init must still work before a workspace registry exists.
+  }
+
+  return {
+    dns: [...dns].filter(isSafeCertificateDnsName).sort(),
+    ip: [...ip].filter(isSafeCertificateIpAddress).sort(),
+  };
+}
+
+function hostnameFromUrl(value) {
+  const text = String(value ?? '').trim();
+  if (!text) {
+    return null;
+  }
+  try {
+    return new URL(text).hostname.toLowerCase();
+  } catch {
+    return stripUrlScheme(text).split(/[/:]/u)[0]?.toLowerCase() || null;
+  }
+}
+
+function isSafeCertificateDnsName(value) {
+  return /^(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/u.test(value)
+    || value === 'localhost';
+}
+
+function isSafeCertificateIpAddress(value) {
+  const parts = String(value).split('.');
+  return parts.length === 4 && parts.every((part) => {
+    const number = Number(part);
+    return Number.isInteger(number) && number >= 0 && number <= 255 && String(number) === part;
+  });
+}
+
+function localCertificateCoversNames(certFile, names = localCertificateNames()) {
+  if (!fs.existsSync(certFile)) {
+    return false;
+  }
+
+  try {
+    const cert = new crypto.X509Certificate(fs.readFileSync(certFile));
+    const altNames = parseCertificateAltNames(cert.subjectAltName);
+    return names.dns.every((name) => altNames.dns.has(name))
+      && names.ip.every((address) => altNames.ip.has(address));
+  } catch {
+    return false;
+  }
+}
+
+function parseCertificateAltNames(value = '') {
+  const dns = new Set();
+  const ip = new Set();
+  for (const rawPart of String(value).split(',')) {
+    const part = rawPart.trim();
+    const dnsMatch = part.match(/^DNS:(.+)$/u);
+    if (dnsMatch) {
+      dns.add(dnsMatch[1].toLowerCase());
+      continue;
+    }
+    const ipMatch = part.match(/^IP Address:(.+)$/u);
+    if (ipMatch) {
+      ip.add(ipMatch[1]);
+    }
+  }
+  return { dns, ip };
+}
+
+function localCertificateTrustPlan(action, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const certFile = options.certFile ?? (fs.existsSync(TRAEFIK_LOCAL_ROOT_CA_FILE)
+    ? TRAEFIK_LOCAL_ROOT_CA_FILE
+    : TRAEFIK_LOCAL_CERT_FILE);
+  const subject = options.subject ?? (certFile === TRAEFIK_LOCAL_ROOT_CA_FILE
+    ? TLS_LOCAL_ROOT_CA_SUBJECT
+    : TLS_LOCAL_SERVER_SUBJECT);
+
+  if (platform === 'darwin') {
+    const keychain = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
+    return {
+      action,
+      platform,
+      supported: true,
+      store: 'macOS login keychain',
+      scope: 'current user',
+      certFile,
+      subject,
+      mayPrompt: true,
+      requiresAdmin: false,
+      commands: action === 'trust'
+        ? [['security', 'add-trusted-cert', '-r', 'trustRoot', '-p', 'ssl', '-k', keychain, certFile]]
+        : [['security', 'delete-certificate', '-c', subject, keychain]],
+      note: 'macOS may ask for your keychain password or Touch ID.',
+    };
+  }
+
+  if (platform === 'win32') {
+    return {
+      action,
+      platform,
+      supported: true,
+      store: 'Windows CurrentUser Root certificate store',
+      scope: 'current user',
+      certFile,
+      subject,
+      mayPrompt: true,
+      requiresAdmin: false,
+      commands: action === 'trust'
+        ? [[
+          'powershell.exe',
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          `Import-Certificate -FilePath '${escapePowerShellSingleQuoted(certFile)}' -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null`,
+        ]]
+        : [[
+          'powershell.exe',
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          `Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object { $_.Subject -like '*${escapePowerShellWildcard(subject)}*' } | Remove-Item`,
+        ]],
+      note: 'Windows may show a certificate trust confirmation for the current user.',
+    };
+  }
+
+  if (platform === 'linux') {
+    return localCertificateLinuxTrustPlan(action, certFile, subject, options);
+  }
+
+  return {
+    action,
+    platform,
+    supported: false,
+    store: 'unknown',
+    scope: 'manual',
+    certFile,
+    subject,
+    mayPrompt: false,
+    requiresAdmin: false,
+    commands: [],
+    note: `Automatic certificate trust is not implemented for ${platform}. Import ${relativeDisplayPath(certFile)} manually in your browser or OS trust store.`,
+  };
+}
+
+function localCertificateLinuxTrustPlan(action, certFile, subject, options = {}) {
+  const detect = options.detectLinuxStore !== false;
+  const debianTarget = '/usr/local/share/ca-certificates/stackdesk-local-root-ca.crt';
+  const redHatTarget = '/etc/pki/ca-trust/source/anchors/stackdesk-local-root-ca.crt';
+
+  if (!detect || commandAvailable('update-ca-certificates')) {
+    return {
+      action,
+      platform: 'linux',
+      supported: true,
+      store: 'update-ca-certificates',
+      scope: 'system',
+      certFile,
+      subject,
+      mayPrompt: true,
+      requiresAdmin: true,
+      commands: action === 'trust'
+        ? [['sudo', 'cp', certFile, debianTarget], ['sudo', 'update-ca-certificates']]
+        : [['sudo', 'rm', '-f', debianTarget], ['sudo', 'update-ca-certificates']],
+      note: 'Debian/Ubuntu-style trust store. sudo may ask for your password.',
+    };
+  }
+
+  if (commandAvailable('update-ca-trust')) {
+    return {
+      action,
+      platform: 'linux',
+      supported: true,
+      store: 'update-ca-trust',
+      scope: 'system',
+      certFile,
+      subject,
+      mayPrompt: true,
+      requiresAdmin: true,
+      commands: action === 'trust'
+        ? [['sudo', 'cp', certFile, redHatTarget], ['sudo', 'update-ca-trust', 'extract']]
+        : [['sudo', 'rm', '-f', redHatTarget], ['sudo', 'update-ca-trust', 'extract']],
+      note: 'Fedora/RHEL-style trust store. sudo may ask for your password.',
+    };
+  }
+
+  return {
+    action,
+    platform: 'linux',
+    supported: false,
+    store: 'unknown Linux trust store',
+    scope: 'manual',
+    certFile,
+    subject,
+    mayPrompt: false,
+    requiresAdmin: false,
+    commands: [],
+    note: `Could not find update-ca-certificates or update-ca-trust. Import ${relativeDisplayPath(certFile)} manually in your browser or OS trust store.`,
+  };
+}
+
+function commandAvailable(command) {
+  const result = runCommand('sh', ['-lc', `command -v ${shellQuote(command)}`], REPO_DIR, { allowFailure: true });
+  return result.status === 0;
+}
+
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\\''")}'`;
+}
+
+function escapePowerShellSingleQuoted(value) {
+  return String(value).replaceAll("'", "''");
+}
+
+function escapePowerShellWildcard(value) {
+  return escapePowerShellSingleQuoted(value).replaceAll('[', '`[').replaceAll(']', '`]');
+}
+
+function traefikTlsDynamicYamlContent() {
+  return `tls:
+  certificates:
+    - certFile: /etc/traefik/certs/stackdesk-local.crt
+      keyFile: /etc/traefik/certs/stackdesk-local.key
+`;
+}
+
 function compactUrlMap(urls = {}) {
   return Object.fromEntries(Object.entries(urls)
     .filter(([, url]) => url)
@@ -3945,6 +5909,9 @@ function verifyUrl(entry, options = {}) {
     '--write-out',
     '%{http_code}\t%{url_effective}\t%{time_total}',
   ];
+  if (url.toLowerCase().startsWith('https://')) {
+    curlArgs.push('--insecure');
+  }
   const connectToRule = localConnectToRule(url);
   if (connectToRule) {
     curlArgs.push('--connect-to', connectToRule);
@@ -4299,8 +6266,28 @@ function generateLocalhostCompose(project) {
   return generateGenericLocalhostCompose(project);
 }
 
+function traefikRouterModeLabels(project, router) {
+  if (!projectHttpsEnabled(project)) {
+    return `      - "traefik.http.routers.${router}.entrypoints=web"`;
+  }
+  return `      - "traefik.http.routers.${router}.entrypoints=websecure"
+      - "traefik.http.routers.${router}.tls=true"`;
+}
+
+function traefikHttpsRedirectLabels(project, router, host, service) {
+  if (!projectHttpsEnabled(project)) {
+    return '';
+  }
+  return `
+      - "traefik.http.routers.${router}-http.rule=Host(\`${host}\`)"
+      - "traefik.http.routers.${router}-http.entrypoints=web"
+      - "traefik.http.routers.${router}-http.middlewares=${router}-https-redirect"
+      - "traefik.http.routers.${router}-http.service=${service}"
+      - "traefik.http.middlewares.${router}-https-redirect.redirectscheme.scheme=https"`;
+}
+
 function generateGenericTraefikCompose(project) {
-  const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
+  const host = traefikHost(project);
   const router = project.id;
 
   return `services:
@@ -4312,9 +6299,10 @@ function generateGenericTraefikCompose(project) {
       - "traefik.enable=true"
       - "traefik.docker.network=web"
       - "traefik.http.routers.${router}.rule=Host(\`${host}\`)"
-      - "traefik.http.routers.${router}.entrypoints=web"
+${traefikRouterModeLabels(project, router)}
       - "traefik.http.routers.${router}.service=${router}"
       - "traefik.http.services.${router}.loadbalancer.server.port=${project.webPort}"
+${traefikHttpsRedirectLabels(project, router, host, router)}
     networks:
       - web
 
@@ -4331,7 +6319,7 @@ function generateGenericLocalhostCompose(project) {
 }
 
 function generateNodeViteTraefikCompose(project) {
-  const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
+  const host = traefikHost(project);
   const router = project.id;
   const vitePort = project.vitePort ?? project.webPort ?? 5173;
 
@@ -4344,17 +6332,18 @@ function generateNodeViteTraefikCompose(project) {
       - "traefik.enable=true"
       - "traefik.docker.network=web"
       - "traefik.http.routers.${router}.rule=Host(\`${host}\`)"
-      - "traefik.http.routers.${router}.entrypoints=web"
+${traefikRouterModeLabels(project, router)}
       - "traefik.http.routers.${router}.service=${router}"
       - "traefik.http.services.${router}.loadbalancer.server.port=${vitePort}"
       - "traefik.http.routers.${router}-hmr.rule=Host(\`${host}\`) && PathPrefix(\`/vite-hmr\`)"
-      - "traefik.http.routers.${router}-hmr.entrypoints=web"
+${traefikRouterModeLabels(project, `${router}-hmr`)}
       - "traefik.http.routers.${router}-hmr.priority=20"
       - "traefik.http.routers.${router}-hmr.service=${router}"
       - "traefik.http.routers.${router}-assets.rule=Host(\`${host}\`) && (PathPrefix(\`/@vite\`) || PathPrefix(\`/@id\`) || PathPrefix(\`/@fs\`) || PathPrefix(\`/@react-refresh\`) || PathPrefix(\`/node_modules\`) || PathPrefix(\`/src\`))"
-      - "traefik.http.routers.${router}-assets.entrypoints=web"
+${traefikRouterModeLabels(project, `${router}-assets`)}
       - "traefik.http.routers.${router}-assets.priority=10"
       - "traefik.http.routers.${router}-assets.service=${router}"
+${traefikHttpsRedirectLabels(project, router, host, router)}
     networks:
       - web
 
@@ -4376,7 +6365,7 @@ function generateNodeViteLocalhostCompose(project) {
 }
 
 function generateHttpApiTraefikCompose(project) {
-  const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
+  const host = traefikHost(project);
   const router = project.id;
   const webPort = project.webPort ?? defaultWebPortForRecipe(project.recipe);
 
@@ -4389,9 +6378,10 @@ function generateHttpApiTraefikCompose(project) {
       - "traefik.enable=true"
       - "traefik.docker.network=web"
       - "traefik.http.routers.${router}.rule=Host(\`${host}\`)"
-      - "traefik.http.routers.${router}.entrypoints=web"
+${traefikRouterModeLabels(project, router)}
       - "traefik.http.routers.${router}.service=${router}"
       - "traefik.http.services.${router}.loadbalancer.server.port=${webPort}"
+${traefikHttpsRedirectLabels(project, router, host, router)}
     networks:
       - web
 
@@ -4413,8 +6403,8 @@ function generateHttpApiLocalhostCompose(project) {
 }
 
 function generateLaravelSailTraefikCompose(project) {
-  const host = project.urls?.traefik?.replace(/^https?:\/\//, '') ?? `${project.id}.test`;
-  const mailHost = project.urls?.mailpit?.replace(/^https?:\/\//, '') ?? `${project.id}-mail.test`;
+  const host = traefikHost(project);
+  const mailHost = mailpitHost(project);
   const router = project.id;
   const vitePort = project.vitePort ?? 5173;
 
@@ -4428,18 +6418,19 @@ function generateLaravelSailTraefikCompose(project) {
       - "traefik.enable=true"
       - "traefik.docker.network=web"
       - "traefik.http.routers.${router}.rule=Host(\`${host}\`)"
-      - "traefik.http.routers.${router}.entrypoints=web"
+${traefikRouterModeLabels(project, router)}
       - "traefik.http.routers.${router}.service=${router}"
       - "traefik.http.services.${router}.loadbalancer.server.port=${project.webPort}"
       - "traefik.http.routers.${router}-ws.rule=Host(\`${host}\`) && PathPrefix(\`/vite-hmr\`)"
-      - "traefik.http.routers.${router}-ws.entrypoints=web"
+${traefikRouterModeLabels(project, `${router}-ws`)}
       - "traefik.http.routers.${router}-ws.priority=20"
       - "traefik.http.routers.${router}-ws.service=${router}-vite"
       - "traefik.http.routers.${router}-vite.rule=Host(\`${host}\`) && (PathPrefix(\`/@vite\`) || PathPrefix(\`/@id\`) || PathPrefix(\`/@fs\`) || PathPrefix(\`/@react-refresh\`) || PathPrefix(\`/@hmr\`) || PathPrefix(\`/resources\`) || PathPrefix(\`/node_modules\`) || PathPrefix(\`/favicon.ico\`))"
-      - "traefik.http.routers.${router}-vite.entrypoints=web"
+${traefikRouterModeLabels(project, `${router}-vite`)}
       - "traefik.http.routers.${router}-vite.priority=10"
       - "traefik.http.routers.${router}-vite.service=${router}-vite"
       - "traefik.http.services.${router}-vite.loadbalancer.server.port=${vitePort}"
+${traefikHttpsRedirectLabels(project, router, host, router)}
     networks:
       - sail
       - web
@@ -4452,9 +6443,10 @@ function generateLaravelSailTraefikCompose(project) {
       - "traefik.enable=true"
       - "traefik.docker.network=web"
       - "traefik.http.routers.${router}-mail.rule=Host(\`${mailHost}\`)"
-      - "traefik.http.routers.${router}-mail.entrypoints=web"
+${traefikRouterModeLabels(project, `${router}-mail`)}
       - "traefik.http.routers.${router}-mail.service=${router}-mail"
       - "traefik.http.services.${router}-mail.loadbalancer.server.port=8025"
+${traefikHttpsRedirectLabels(project, `${router}-mail`, mailHost, `${router}-mail`)}
     networks:
       - sail
       - web

@@ -4,22 +4,63 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
 BIN_DIR=${STACKDESK_BIN_DIR:-"$HOME/.local/bin"}
-COMMAND_NAME=${STACKDESK_COMMAND_NAME:-stackdesk-devctl}
-TARGET="$BIN_DIR/$COMMAND_NAME"
-SOURCE="$REPO_DIR/devctl"
 
-case "$COMMAND_NAME" in
-  "" | "." | ".." | */* | *[!A-Za-z0-9_.-]*)
-    echo "Invalid STACKDESK_COMMAND_NAME: $COMMAND_NAME" >&2
-    echo "Use only letters, numbers, dots, underscores and hyphens." >&2
+validate_command_name() {
+  NAME=$1
+  case "$NAME" in
+    "" | "." | ".." | */* | *[!A-Za-z0-9_.-]*)
+      echo "Invalid command name: $NAME" >&2
+      echo "Use only letters, numbers, dots, underscores and hyphens." >&2
+      exit 1
+      ;;
+  esac
+}
+
+canonical_file_path() {
+  FILE_PATH=$1
+  FILE_DIR=$(dirname -- "$FILE_PATH")
+  FILE_BASE=$(basename -- "$FILE_PATH")
+  (CDPATH= cd -- "$FILE_DIR" && printf '%s/%s\n' "$(pwd -P)" "$FILE_BASE")
+}
+
+install_link() {
+  COMMAND_NAME=$1
+  SOURCE=$2
+  TARGET="$BIN_DIR/$COMMAND_NAME"
+
+  validate_command_name "$COMMAND_NAME"
+
+  if [ ! -f "$SOURCE" ]; then
+    echo "StackDesk command source was not found at $SOURCE" >&2
     exit 1
-    ;;
-esac
+  fi
 
-if [ ! -f "$SOURCE" ]; then
-  echo "StackDesk devctl was not found at $SOURCE" >&2
-  exit 1
-fi
+  if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
+    if [ ! -L "$TARGET" ]; then
+      echo "Refusing to overwrite existing command: $TARGET" >&2
+      echo "Set STACKDESK_BIN_DIR to choose another location." >&2
+      exit 1
+    fi
+
+    CURRENT_TARGET=$(readlink "$TARGET" 2>/dev/null || true)
+    case "$CURRENT_TARGET" in
+      /*) CURRENT_PATH=$CURRENT_TARGET ;;
+      *) CURRENT_PATH="$BIN_DIR/$CURRENT_TARGET" ;;
+    esac
+
+    CURRENT_CANONICAL=$(canonical_file_path "$CURRENT_PATH" 2>/dev/null || true)
+    SOURCE_CANONICAL=$(canonical_file_path "$SOURCE")
+
+    if [ "$CURRENT_CANONICAL" != "$SOURCE_CANONICAL" ]; then
+      echo "Refusing to overwrite existing command: $TARGET" >&2
+      echo "Set STACKDESK_BIN_DIR to choose another location." >&2
+      exit 1
+    fi
+  fi
+
+  ln -sfn "$SOURCE" "$TARGET"
+  echo "Installed $COMMAND_NAME -> $SOURCE"
+}
 
 if ! command -v node >/dev/null 2>&1; then
   echo "Node.js was not found. Install Node.js >=22.13 before installing StackDesk." >&2
@@ -53,37 +94,11 @@ if [ ! -w "$BIN_DIR" ]; then
   exit 1
 fi
 
-canonical_file_path() {
-  FILE_PATH=$1
-  FILE_DIR=$(dirname -- "$FILE_PATH")
-  FILE_BASE=$(basename -- "$FILE_PATH")
-  (CDPATH= cd -- "$FILE_DIR" && printf '%s/%s\n' "$(pwd -P)" "$FILE_BASE")
-}
-
-if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
-  if [ ! -L "$TARGET" ]; then
-    echo "Refusing to overwrite existing command: $TARGET" >&2
-    echo "Set STACKDESK_COMMAND_NAME or STACKDESK_BIN_DIR to choose another location." >&2
-    exit 1
-  fi
-
-  CURRENT_TARGET=$(readlink "$TARGET" 2>/dev/null || true)
-  case "$CURRENT_TARGET" in
-    /*) CURRENT_PATH=$CURRENT_TARGET ;;
-    *) CURRENT_PATH="$BIN_DIR/$CURRENT_TARGET" ;;
-  esac
-
-  CURRENT_CANONICAL=$(canonical_file_path "$CURRENT_PATH" 2>/dev/null || true)
-  SOURCE_CANONICAL=$(canonical_file_path "$SOURCE")
-
-  if [ "$CURRENT_CANONICAL" != "$SOURCE_CANONICAL" ]; then
-    echo "Refusing to overwrite existing command: $TARGET" >&2
-    echo "Set STACKDESK_COMMAND_NAME or STACKDESK_BIN_DIR to choose another location." >&2
-    exit 1
-  fi
+if [ "${STACKDESK_COMMAND_NAME:-}" != "" ]; then
+  install_link "$STACKDESK_COMMAND_NAME" "$REPO_DIR/devctl"
+else
+  install_link "stackdesk" "$REPO_DIR/stackdesk"
+  install_link "stackdesk-devctl" "$REPO_DIR/devctl"
 fi
 
-ln -sfn "$SOURCE" "$TARGET"
-
-echo "Installed $COMMAND_NAME -> $SOURCE"
 echo "Make sure $BIN_DIR is in your PATH."

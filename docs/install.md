@@ -1,6 +1,6 @@
 # Install StackDesk
 
-StackDesk is currently installed from a cloned repository. This keeps the private release simple, auditable and easy to update while the public package story is still being designed.
+StackDesk is currently installed from a cloned repository. This keeps the first public release simple, auditable and easy to update while package manager and image distribution mature.
 
 ## Requirements
 
@@ -14,7 +14,47 @@ StackDesk is currently installed from a cloned repository. This keeps the privat
 
 On some Linux/rootless Docker setups, binding port `80` may require an extra host setting or a higher local port. The portal still works through `http://127.0.0.1:7777` while you sort out host networking.
 
-## Clone And Bootstrap
+## Guided Install
+
+After cloning the repository, use the guided installer for the first run:
+
+```sh
+git clone https://github.com/Glifaus/stackdesk.git
+cd stackdesk
+./install.sh
+```
+
+The installer is intentionally conservative:
+
+- checks Node, Corepack, pnpm, locked dependencies, Docker CLI, Docker Compose and the Docker daemon
+- detects Docker Desktop, OrbStack, Colima and DDEV when present
+- treats Docker Desktop, OrbStack and Colima as Docker providers
+- treats DDEV as a compatible neighboring tool, not as a replacement for Docker
+- asks before installing Node dependencies, adding local commands, initializing workspace state, opening Docker Desktop/OrbStack or starting StackDesk
+- does not edit DNS, install system packages, stop containers or delete Docker volumes
+- only uses OS trust-store commands when you explicitly pass `--trust-local-cert` and confirm the action
+
+On macOS, if Docker CLI is installed but `docker info` fails because Docker Desktop or OrbStack is closed, the installer can open the app and wait until Docker responds. On a fresh Linux server without Docker Engine, it reports the missing dependency and leaves the package-manager install step to the admin.
+
+After `make install-local` or the guided install action, the common daily command is:
+
+```sh
+stackdesk up
+```
+
+That starts Traefik and the portal from any terminal. Use `stackdesk down`, `stackdesk restart`, `stackdesk doctor`, `stackdesk token` and `stackdesk uninstall` for the matching admin tasks.
+
+Useful modes:
+
+```sh
+./install.sh --dry-run
+./install.sh --dry-run --json
+./install.sh --workspace /Users/you/Code/Testing
+./install.sh --trust-local-cert
+./install.sh --no-start
+```
+
+## Manual Bootstrap
 
 ```sh
 git clone git@github.com:Glifaus/stackdesk.git
@@ -23,6 +63,7 @@ corepack enable
 corepack prepare pnpm@11.0.8 --activate
 pnpm install --frozen-lockfile
 ./devctl init
+./devctl tls init
 ./devctl doctor
 make up
 ```
@@ -30,10 +71,42 @@ make up
 Open:
 
 - Portal fallback: `http://127.0.0.1:7777`
-- Portal through Traefik: `http://stackdesk.test`
+- Portal through HTTPS: `https://stackdesk.test`
+- Portal HTTP fallback: `http://stackdesk.test`
 - Traefik dashboard: `http://traefik.test/dashboard/`
+- Traefik dashboard through HTTPS: `https://traefik.test/dashboard/`
 
 If `.test` names do not resolve on your machine yet, use the fallback URL and keep working. StackDesk can still scan, preview and manage projects through Docker.
+
+## Local HTTPS Trust
+
+Traefik can serve HTTPS locally as soon as `./devctl tls init` has generated StackDesk certificate files. Browsers still warn until the local root CA is trusted by the host OS or the browser, because `.test` domains cannot use normal public certificates. StackDesk keeps that local root CA stable by default; adding new project hosts refreshes only the Traefik server certificate unless you explicitly run with `--rotate-root`.
+
+Review the action first:
+
+```sh
+./devctl tls trust --dry-run
+```
+
+Then install the local root CA when you want a clean padlock:
+
+```sh
+./devctl tls trust
+```
+
+Supported trust-store automation:
+
+- macOS: current user's login keychain, no `sudo`, but Keychain may ask for approval.
+- Windows: current user's Root certificate store.
+- Linux: Debian/Ubuntu `update-ca-certificates` or Fedora/RHEL `update-ca-trust`, usually through `sudo`.
+
+To undo the trust-store change without deleting StackDesk certificate files:
+
+```sh
+./devctl tls untrust
+```
+
+This trust step is optional. Without it, HTTPS still works for routing, HMR and API testing, but the browser displays a local certificate warning.
 
 ## Understand `doctor`
 
@@ -48,9 +121,9 @@ Errors block a reliable install: Node is too old, runtime dependencies are missi
 
 Run it before and after `make up`. A fresh machine may warn that `web` is missing before Traefik is started. A running StackDesk may warn that ports `80` and `7777` are busy because StackDesk itself is already using them.
 
-The portal has a Workspace health panel that calls the same diagnostic core without host port, DNS or host-tool probes. That keeps the containerized portal honest about what it can observe. For port `80`, port `7777`, `.test` DNS and host tools such as pnpm, keep using `./devctl doctor` on the host.
+The portal has a Diagnostico panel that calls the same diagnostic core without host port, DNS or host-tool probes. That keeps the containerized portal honest about what it can observe. For port `80`, port `7777`, `.test` DNS and host tools such as pnpm, keep using `./devctl doctor` on the host.
 
-If an older private StackDesk workspace appears empty after upgrading, check whether it still has `_dev/projects.yaml` instead of `.dev-workspace/projects.yaml`:
+If an older StackDesk workspace appears empty after upgrading, check whether it still has `_dev/projects.yaml` instead of `.dev-workspace/projects.yaml`:
 
 ```sh
 DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl migrate-legacy
@@ -77,17 +150,25 @@ To add a stable command in `~/.local/bin`:
 
 ```sh
 make install-local
+stackdesk up
+stackdesk doctor
 stackdesk-devctl doctor
 ```
 
-The installer creates a symlink named `stackdesk-devctl` that points to this repository's `devctl`. It refuses to overwrite an existing command unless that command is already the same StackDesk symlink.
+The installer creates:
 
-Customize the target location or command name. Pick a user-writable directory; do not run the installer with `sudo`.
+- `stackdesk`, the friendly command for starting, stopping, checking and uninstalling StackDesk.
+- `stackdesk-devctl`, a direct alias to this repository's `devctl`.
+
+It refuses to overwrite an existing command unless that command is already the same StackDesk symlink.
+
+Customize the target location. Pick a user-writable directory; do not run the installer with `sudo`.
 
 ```sh
 STACKDESK_BIN_DIR="$HOME/bin" make install-local
-STACKDESK_COMMAND_NAME=stackdesk make install-local
 ```
+
+The guided installer is separate from `make install-local`: `./install.sh` prepares and can start the app, while `make install-local` only creates stable local command symlinks.
 
 ## Manage Another Workspace
 
@@ -101,7 +182,7 @@ DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make up
 
 Run those commands from the StackDesk checkout, not from an older workspace-local copy of `_dev` or `dev-portal`. `make up` mounts the current StackDesk source as the tool runtime and mounts `DEV_WORKSPACE_ROOT` as the workspace being managed.
 
-If the workspace came from an older private build and still has its own portal on port `7777`, stop that old portal before starting the current one:
+If the workspace came from an older build and still has its own portal on port `7777`, stop that old portal before starting the current one:
 
 ```sh
 docker ps --filter publish=7777
@@ -117,10 +198,11 @@ When using Docker Compose directly instead of `make`, set both `DEV_WORKSPACE_RO
 The same environment variable works with the installed command:
 
 ```sh
-DEV_WORKSPACE_ROOT=/Users/you/Code/Testing stackdesk-devctl scan /Users/you/Code/Testing/my-app
+DEV_WORKSPACE_ROOT=/Users/you/Code/Testing stackdesk scan /Users/you/Code/Testing/my-app
+DEV_WORKSPACE_ROOT=/Users/you/Code/Testing stackdesk up
 ```
 
-For the containerized portal, StackDesk mounts its own source code separately from the workspace it manages. The workspace is mounted at the same absolute path inside the container so Docker Compose can talk to the host Docker socket with host-compatible project paths.
+For the containerized portal, StackDesk mounts its own source code separately from the workspace it manages. The workspace is mounted at the same absolute path inside the container so Docker Compose sees host-compatible project paths. Docker access goes through the bundled `docker-socket-proxy` sidecar instead of mounting the Docker socket directly into the portal container.
 
 ## Add A Project
 
@@ -178,11 +260,11 @@ STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal
 
 See [Clean Install Rehearsal](install-rehearsal.md).
 
-For private release tags:
+For release tags:
 
 ```sh
 git fetch --tags
-git checkout v0.1.4-private
+git checkout v0.2.0
 corepack enable
 corepack prepare pnpm@11.0.8 --activate
 pnpm install --frozen-lockfile
@@ -191,12 +273,12 @@ make release-check
 
 ## Troubleshooting
 
-- `stackdesk-devctl` is not found: add `~/.local/bin` to your `PATH`, or run `./devctl` from the repo.
+- `stackdesk` is not found: add `~/.local/bin` to your `PATH`, or run `./stackdesk` from the repo.
 - `./devctl doctor` reports missing runtime dependencies: run `pnpm install --frozen-lockfile`.
 - `./devctl doctor` reports pnpm mismatch: run `corepack prepare pnpm@11.0.8 --activate`.
 - `pnpm install` rejects a new dependency: StackDesk delays newly published packages and blocks unapproved install scripts by design.
-- Docker is not responding: open Docker Desktop and run `docker compose version`.
+- Docker is not responding: run `./install.sh --dry-run` to see whether Docker Desktop, OrbStack, Colima or DDEV is detected. On macOS, rerun `./install.sh` and confirm the prompt to open Docker Desktop/OrbStack, or open it manually and run `docker compose version`.
 - Port `80` is busy: stop the other local reverse proxy, or use `http://127.0.0.1:7777`.
 - Port `7777` is busy: stop the existing portal, or set a different `DEV_PORTAL_PORT` before `make up`. The portal fallback URL follows `DEV_PORTAL_PORT` unless you also set `PUBLIC_FALLBACK_URL`.
-- A portal action asks for a token: read the token path with `make portal-token`. For an external workspace, use the same root: `DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make portal-token`.
+- A portal action asks for access: create/login with the local admin user, or read the emergency token path with `make portal-token`. For an external workspace, use the same root: `DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make portal-token`.
 - A project scan says `needsReview`: inspect the preview and add a `dev.project.yaml` manifest if auto-detection cannot decide safely.

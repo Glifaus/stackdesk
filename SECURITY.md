@@ -4,7 +4,7 @@ StackDesk is a local development tool that can interact with Docker and project 
 
 ## Supported Versions
 
-There is no stable public release yet. Private release-candidate tags may exist, but security fixes should target the active development branch until StackDesk has its first public stable release.
+Stable public releases start at `v0.2.0`. Security fixes should target the latest supported minor release and the active development branch.
 
 ## Reporting A Vulnerability
 
@@ -20,26 +20,39 @@ Core safety expectations:
 - path writes are restricted to configured workspace/project roots
 - destructive Docker/database actions are not available by default
 - secrets are redacted from API summaries, events and screenshots
-- portal write requests require a local token in `Authorization: Bearer <token>` or `X-StackDesk-Write-Token`
+- portal write requests require a local login session with role permissions, or a local admin token in `Authorization: Bearer <token>` or `X-StackDesk-Write-Token`
 - onboarding and mode-switch writes expose dry-run previews with sanitized diffs and rollback metadata
 - portal mode-switch apply requests require a fresh preview digest, so stale plans are rejected
 - write actions use backups and rollback-on-write-failure where StackDesk modifies project files
+- containerized Docker access goes through the StackDesk Docker socket proxy by default, not a direct portal socket mount
+- portal events are persisted to a sanitized JSONL audit log by default
 
-## Docker Socket Warning
+## Docker Socket Access
 
-The current prototype can mount `/var/run/docker.sock` into the portal container. Access to the Docker daemon can effectively grant broad control over the host. This is acceptable only as a local prototype mode and must be clearly documented.
+Docker access is powerful. Anyone who can control Docker can often control the host. StackDesk is designed for local machines and private admin networks, not the public internet.
 
-Long-term safer directions:
+The default containerized portal does not mount `/var/run/docker.sock` directly. It talks to a `docker-socket-proxy` sidecar over `DOCKER_HOST=tcp://docker-socket-proxy:2375`. That sidecar is implemented in `scripts/docker-socket-proxy.mjs` and allows only the Docker API endpoints StackDesk needs for Compose-oriented status, logs, start/stop/restart, container/network lifecycle, image pulls and optional builds.
 
-- read-only portal mode by default
-- host CLI mode for writes
-- privileged helper with a narrow API
-- Docker socket proxy with minimal endpoints
-- audit log for all write actions
+The proxy blocks Docker exec endpoints and Docker volume deletion endpoints. You can make the proxy stricter with:
 
-## Portal Write Token
+- `STACKDESK_DOCKER_PROXY_ALLOW_WRITE=0` for read-only Docker access from the portal.
+- `STACKDESK_DOCKER_PROXY_ALLOW_BUILD=0` to block Docker build API calls through the portal.
 
-StackDesk accepts read requests without a token, but every `POST`, `PUT`, `PATCH` or `DELETE` request needs a local write token.
+The host CLI `./devctl` still talks to Docker through the user's normal Docker context.
+
+## Portal Access
+
+StackDesk accepts most read requests without a login in local single-user development mode, but every `POST`, `PUT`, `PATCH` or `DELETE` request needs either a local portal session or the admin token fallback. For a shared admin host, set `DEV_PORTAL_REQUIRE_READ_AUTH=1` so read APIs such as overview, logs, events and filesystem browsing also require a local session or token.
+
+Local portal users are stored in `.dev-workspace/portal-users.json` by default with `0600` permissions. The first browser login can bootstrap an `admin` user. Admins can create small local accounts with three roles:
+
+- `admin`: configure projects, switch modes, start/stop stacks, start infra and create users.
+- `operator`: start, stop and restart projects and infra.
+- `viewer`: read-only supervision.
+
+Session cookies are opaque, `HttpOnly`, `SameSite=Strict`, local-only by default, and never returned by overview/status APIs. Passwords are hashed with per-user salts; password hashes are not exposed through API responses.
+
+The write token remains as an emergency/admin automation fallback.
 
 Token sources:
 
@@ -52,4 +65,16 @@ Accepted headers:
 - `Authorization: Bearer <token>`
 - `X-StackDesk-Write-Token: <token>`
 
-The browser dashboard stores the token only in `sessionStorage` after a local unlock prompt. The token value is not returned by `/api/overview`, `/api/system`, events or logs. Portal metadata may include the token file path so local operators can find the generated credential.
+The browser dashboard stores the emergency token only in `sessionStorage` after the local token prompt. The token value is not returned by `/api/overview`, `/api/system`, events or logs. Portal metadata may include the token file path so local operators can find the generated credential.
+
+## Audit Log
+
+Portal events are kept in memory for the live dashboard and appended to `.dev-workspace/portal-audit.jsonl` by default. Set `DEV_PORTAL_AUDIT_LOG_FILE` to move it. The log uses the same event sanitizer as the UI, so secret-bearing keys such as password, token, secret and authorization are removed before persistence. On POSIX filesystems StackDesk writes the audit log as `0600`.
+
+## AI Provider Privacy
+
+`devctl ai analyze` and the portal scan assistant use the local rule engine by default. No network call is made in the default mode.
+
+OpenAI support is opt-in through `--provider openai`, `provider=openai` on the API, or `STACKDESK_AI_PROVIDER=openai`. OpenAI mode sends only a redacted context pack with scan signals, detected services/ports, script metadata and local findings. StackDesk does not send `.env` contents, source files, full project paths or API keys to the provider.
+
+Reading `OPENAI_API_KEY` from the scanned project's `.env` is disabled by default. Enable it only for trusted local projects with `--allow-project-env-key`, `allowProjectEnvKey=1`, or `STACKDESK_AI_USE_PROJECT_ENV=1`.

@@ -1,0 +1,81 @@
+#!/usr/bin/env sh
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+
+usage() {
+  cat <<'EOF'
+StackDesk
+
+Usage:
+  stackdesk <command> [args]
+
+Common commands:
+  stackdesk up          Start Traefik and the portal
+  stackdesk start       Alias for up
+  stackdesk down        Stop the portal and Traefik
+  stackdesk stop        Alias for down
+  stackdesk restart     Restart the StackDesk services
+  stackdesk status      Show infra, portal and project status
+  stackdesk doctor      Check the local environment
+  stackdesk token       Print the local emergency token path
+  stackdesk install     Run the guided installer
+  stackdesk uninstall   Run the guided uninstaller
+  stackdesk devctl ...  Run the underlying devctl command
+
+Any unknown command is passed through to devctl, so commands such as
+`stackdesk scan /path/to/project` and `stackdesk switch my-app --mode traefik`
+continue to work.
+EOF
+}
+
+if [ "${1:-}" = "" ] || [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+  usage
+  exit 0
+fi
+
+COMMAND=$1
+shift
+
+case "$COMMAND" in
+  up | start)
+    exec make -C "$SCRIPT_DIR" up "$@"
+    ;;
+  down | stop)
+    exec make -C "$SCRIPT_DIR" down "$@"
+    ;;
+  restart)
+    exec make -C "$SCRIPT_DIR" restart "$@"
+    ;;
+  status)
+    exec make -C "$SCRIPT_DIR" status "$@"
+    ;;
+  doctor)
+    exec "$SCRIPT_DIR/devctl" doctor "$@"
+    ;;
+  token | portal-token)
+    exec make -C "$SCRIPT_DIR" portal-token "$@"
+    ;;
+  install)
+    exec "$SCRIPT_DIR/install.sh" "$@"
+    ;;
+  uninstall)
+    exec "$SCRIPT_DIR/uninstall.sh" "$@"
+    ;;
+  open)
+    URL=${STACKDESK_PORTAL_URL:-http://127.0.0.1:${DEV_PORTAL_PORT:-7777}}
+    if command -v open >/dev/null 2>&1; then
+      exec open "$URL"
+    fi
+    printf '%s\n' "$URL"
+    ;;
+  devctl | ctl)
+    exec "$SCRIPT_DIR/devctl" "$@"
+    ;;
+  help)
+    usage
+    ;;
+  *)
+    exec "$SCRIPT_DIR/devctl" "$COMMAND" "$@"
+    ;;
+esac

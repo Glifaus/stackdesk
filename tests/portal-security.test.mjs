@@ -5,8 +5,11 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   assertSafeWriteRequest,
+  createPortalPasswordHash,
+  createPortalSessionForTests,
   ensurePortalWriteToken,
   sanitizeEventDetails,
+  verifyPortalPassword,
   verifyPortalWriteToken,
 } from '../dev-portal/server.mjs';
 
@@ -35,6 +38,13 @@ test('portal write token accepts header or bearer token and rejects wrong values
     tokenDetails: { token: 'secret' },
   }));
 
+  assert.doesNotThrow(() => assertSafeWriteRequest(request('POST', {
+    origin: 'https://stackdesk.test',
+    'x-stackdesk-write-token': 'secret',
+  }), {
+    tokenDetails: { token: 'secret' },
+  }));
+
   assert.doesNotThrow(() => assertSafeWriteRequest(request('DELETE', {
     origin: 'http://localhost:7777',
     authorization: 'Bearer secret',
@@ -50,9 +60,50 @@ test('portal write token accepts header or bearer token and rejects wrong values
   }), (error) => error.status === 403 && /invalid/.test(error.message));
 });
 
+test('portal password hashes verify without exposing the original password', () => {
+  const hash = createPortalPasswordHash('correct-password', { salt: 'fixed-test-salt', cost: 1024, keyLength: 32 });
+
+  assert.equal(hash.includes('correct-password'), false);
+  assert.equal(verifyPortalPassword('correct-password', hash), true);
+  assert.equal(verifyPortalPassword('wrong-password', hash), false);
+});
+
+test('portal session roles authorize by capability', () => {
+  const adminSession = createPortalSessionForTests({ username: 'admin', role: 'admin' });
+  const operatorSession = createPortalSessionForTests({ username: 'ops', role: 'operator' });
+  const viewerSession = createPortalSessionForTests({ username: 'viewer', role: 'viewer' });
+
+  assert.doesNotThrow(() => assertSafeWriteRequest(request('POST', {
+    origin: 'http://stackdesk.test',
+    cookie: `stackdesk_session=${adminSession}`,
+  }), { capability: 'project:configure' }));
+
+  assert.doesNotThrow(() => assertSafeWriteRequest(request('POST', {
+    origin: 'http://stackdesk.test',
+    cookie: `stackdesk_session=${operatorSession}`,
+  }), { capability: 'project:operate' }));
+
+  assert.throws(() => assertSafeWriteRequest(request('POST', {
+    origin: 'http://stackdesk.test',
+    cookie: `stackdesk_session=${operatorSession}`,
+  }), { capability: 'project:configure' }), (error) => error.status === 403 && /operator/.test(error.message));
+
+  assert.throws(() => assertSafeWriteRequest(request('POST', {
+    origin: 'http://stackdesk.test',
+    cookie: `stackdesk_session=${viewerSession}`,
+  }), { capability: 'project:operate' }), (error) => error.status === 403 && /viewer/.test(error.message));
+});
+
 test('portal write requests keep Origin checks as defense in depth', () => {
   assert.throws(() => assertSafeWriteRequest(request('POST', {
     origin: 'http://example.com',
+    'x-stackdesk-write-token': 'secret',
+  }), {
+    tokenDetails: { token: 'secret' },
+  }), (error) => error.status === 403 && /Origin/.test(error.message));
+
+  assert.throws(() => assertSafeWriteRequest(request('POST', {
+    origin: 'http://localhost:9999',
     'x-stackdesk-write-token': 'secret',
   }), {
     tokenDetails: { token: 'secret' },

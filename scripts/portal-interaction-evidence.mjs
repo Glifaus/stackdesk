@@ -199,6 +199,15 @@ function createFakeActionButton(action, id, renderedHtml = '') {
   };
 }
 
+function createFakeFolderButton(folderAction, folderPath) {
+  return {
+    dataset: { folderAction, path: folderPath },
+    closest(selector) {
+      return selector === 'button[data-folder-action]' ? this : null;
+    },
+  };
+}
+
 function textFromHtml(html) {
   return String(html)
     .replace(/<[^>]*>/gu, ' ')
@@ -253,13 +262,29 @@ function createDocument() {
     'scan-form',
     'scan-actions',
     'scan-result',
+    'scan-clear',
     'detail-dialog',
     'detail-kicker',
     'detail-title',
     'detail-subtitle',
     'detail-body',
+    'auth-dialog',
+    'auth-form',
+    'auth-title',
+    'auth-copy',
+    'auth-username',
+    'auth-password',
+    'auth-submit',
+    'auth-token',
+    'auth-cancel',
+    'folder-dialog',
+    'folder-body',
+    'folder-subtitle',
+    'folder-picker',
+    'glossary',
     'toasts',
     'refresh',
+    'session-lock',
     'pause-refresh',
     'infra-start',
     'scan-path',
@@ -324,8 +349,23 @@ const overviewPayload = {
       stopped: 0,
       unhealthy: 0,
     },
+    localhostPortConflicts: {
+      ok: true,
+      state: 'clean',
+      count: 0,
+      conflicts: [],
+      usedPorts: [],
+      skipped: false,
+      truncated: 0,
+    },
     services: [],
-    demoUsers: [],
+    demoUsers: [{
+      role: 'Admin demo',
+      email: 'admin@demo.test',
+      hasPassword: true,
+      credentialRef: 'seed:admin-password',
+      credentialSource: 'dev.project.yaml',
+    }],
     updatedAt: '2026-05-16T10:00:00.000Z',
   }],
   system: {
@@ -337,6 +377,16 @@ const overviewPayload = {
       network: { name: 'web', exists: true },
       urls: { dashboard: 'http://traefik.test/dashboard/' },
       serviceSummary: { total: 1, running: 1 },
+      tls: {
+        websecurePort: 443,
+        certConfigured: true,
+        caBacked: true,
+        trustCommand: './devctl tls trust',
+        trustStore: {
+          store: 'macOS login keychain',
+          scope: 'current user',
+        },
+      },
     },
     portal: {
       name: 'StackDesk',
@@ -353,6 +403,44 @@ const overviewPayload = {
         writeTokenSource: 'file',
         writeTokenFile: '/workspace/.dev-workspace/portal-write-token',
         writeTokenHeader: 'X-StackDesk-Write-Token',
+      },
+      auth: {
+        enabled: true,
+        hasUsers: true,
+        usersFile: './.dev-workspace/portal-users.json',
+        roles: ['admin', 'operator', 'viewer'],
+        tokenFallback: true,
+        session: { username: 'admin', role: 'admin' },
+        users: [
+          { username: 'admin', role: 'admin' },
+          { username: 'ops', role: 'operator' },
+        ],
+      },
+    },
+    docker: {
+      externalPublishedPorts: {
+        ok: true,
+        count: 2,
+        ports: [{
+          host: '0.0.0.0',
+          publishedPort: 7777,
+          targetPort: 7777,
+          protocol: 'tcp',
+          container: 'stackdesk',
+          composeProject: 'stackdesk',
+          service: 'portal',
+          image: 'stackdesk:local',
+        }, {
+          host: '0.0.0.0',
+          publishedPort: 8088,
+          targetPort: 80,
+          protocol: 'tcp',
+          container: 'legacy-web-1',
+          composeProject: 'legacy-web',
+          service: 'web',
+          image: 'legacy-web:local',
+        }],
+        truncated: 0,
       },
     },
     recipes: [{ id: 'generic-compose', name: 'Generic Docker Compose' }],
@@ -463,6 +551,19 @@ const switchPreviewPayload = {
   steps: [],
 };
 
+const switchStartPreviewPayload = {
+  ...switchPreviewPayload,
+  planDigest: '1111111111111111111111111111111111111111111111111111111111111111',
+  summary: {
+    ...switchPreviewPayload.summary,
+    commandCount: 2,
+  },
+  commands: [
+    ['docker', 'compose', '-p', 'demo-api', 'stop'],
+    ['docker', 'compose', '-p', 'demo-api', 'up', '-d'],
+  ],
+};
+
 const doctorPayload = {
   ok: true,
   summary: {
@@ -489,6 +590,36 @@ const doctorPayload = {
     { id: 'docker-network-web', ok: false, severity: 'warning', message: 'Docker network web is missing', hint: 'Run ./devctl infra-up.' },
     { id: 'portal-compose-config', ok: true, severity: 'error', message: 'Portal compose config is valid' },
   ],
+};
+
+const directoriesRootPayload = {
+  root: '/workspace',
+  path: '/workspace',
+  relativePath: '.',
+  parent: null,
+  entries: [{
+    name: 'demo-api',
+    path: '/workspace/demo-api',
+    relativePath: './demo-api',
+    hasCompose: true,
+    hasEnv: true,
+    projectCandidate: true,
+  }, {
+    name: 'notes',
+    path: '/workspace/notes',
+    relativePath: './notes',
+    hasCompose: false,
+    hasEnv: false,
+    projectCandidate: false,
+  }],
+};
+
+const directoriesDemoPayload = {
+  root: '/workspace',
+  path: '/workspace/demo-api',
+  relativePath: './demo-api',
+  parent: '/workspace',
+  entries: [],
 };
 
 const skippedVerifyPayload = [
@@ -518,6 +649,11 @@ async function fakeFetch(rawPath, options = {}) {
   if (requestPath === '/api/overview') {
     return createResponse(overviewPayload);
   }
+  if (requestPath.startsWith('/api/fs/directories')) {
+    const parsed = new URL(requestPath, 'http://stackdesk.test');
+    const requestedPath = parsed.searchParams.get('path');
+    return createResponse(requestedPath === '/workspace/demo-api' ? directoriesDemoPayload : directoriesRootPayload);
+  }
   if (requestPath === '/api/doctor') {
     return createResponse(doctorPayload);
   }
@@ -529,6 +665,30 @@ async function fakeFetch(rawPath, options = {}) {
   }
   if (requestPath === '/api/projects/demo-api/switch-preview?mode=localhost&start=0') {
     return createResponse(switchPreviewPayload);
+  }
+  if (requestPath === '/api/projects/demo-api/switch-preview?mode=localhost&start=1') {
+    return createResponse(switchStartPreviewPayload);
+  }
+  if (requestPath === '/api/projects/demo-api/switch-preview?mode=traefik&start=0') {
+    return createResponse({
+      ...switchPreviewPayload,
+      commands: [],
+      writes: switchPreviewPayload.writes.map((write) => ({
+        ...write,
+        relativePath: write.relativePath.replace('compose.localhost.yaml', 'compose.traefik.yaml'),
+      })),
+      planDigest: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+    });
+  }
+  if (requestPath === '/api/projects/demo-api/switch-preview?mode=traefik&start=1') {
+    return createResponse({
+      ...switchStartPreviewPayload,
+      writes: switchStartPreviewPayload.writes.map((write) => ({
+        ...write,
+        relativePath: write.relativePath.replace('compose.localhost.yaml', 'compose.traefik.yaml'),
+      })),
+      planDigest: '2222222222222222222222222222222222222222222222222222222222222222',
+    });
   }
   if (requestPath === '/api/projects/demo-api/verify') {
     verifyCallCount += 1;
@@ -546,7 +706,16 @@ async function settle() {
 const document = createDocument();
 const window = {
   clearInterval() {},
-  location: { search: '' },
+  location: { href: 'http://stackdesk.test/', pathname: '/', search: '', hash: '' },
+  history: {
+    replaceState(_state, _title, nextPath) {
+      const nextUrl = new URL(nextPath, 'http://stackdesk.test');
+      window.location.href = nextUrl.href;
+      window.location.pathname = nextUrl.pathname;
+      window.location.search = nextUrl.search;
+      window.location.hash = nextUrl.hash;
+    },
+  },
   prompt() {
     throw new Error('Write token prompt should not be reached in read-only interaction evidence.');
   },
@@ -563,6 +732,7 @@ const context = vm.createContext({
   document,
   fetch: fakeFetch,
   window,
+  URL,
   URLSearchParams,
   clearInterval: window.clearInterval,
   setInterval: window.setInterval,
@@ -586,6 +756,11 @@ const detailTitle = document.elements.get('detail-title');
 const detailSubtitle = document.elements.get('detail-subtitle');
 const detailBody = document.elements.get('detail-body');
 const refreshEl = document.elements.get('refresh');
+const folderDialog = document.elements.get('folder-dialog');
+const folderBody = document.elements.get('folder-body');
+const scanPathInput = document.elements.get('scan-path');
+const scanClearButton = document.elements.get('scan-clear');
+const glossaryButton = document.elements.get('glossary');
 
 function closeDetailIfOpen() {
   if (detailDialog.open) {
@@ -595,10 +770,39 @@ function closeDetailIfOpen() {
 
 check('portal boot loads overview', fetchCalls.includes('/api/overview'), { calls: [...fetchCalls] });
 check('workspace health is lazy on boot', !fetchCalls.includes('/api/doctor'), { calls: [...fetchCalls] });
-check('workspace health starts idle', systemPanel.innerHTML.includes('Workspace health') && systemPanel.innerHTML.includes('Sin ejecutar'));
+check('workspace health starts idle', systemPanel.innerHTML.includes('Diagnostico') && systemPanel.innerHTML.includes('Sin ejecutar'));
+check('external Docker published ports are visible', systemPanel.innerHTML.includes('Puertos Docker externos') && systemPanel.innerHTML.includes(':8088') && systemPanel.innerHTML.includes('legacy-web/web'));
 check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 backups'));
-check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('Backups disponibles'));
+check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('backups'));
 check('project card actions expose contextual accessible names', projectsEl.innerHTML.includes('aria-label="Logs de Demo API"') && projectsEl.innerHTML.includes('aria-label="Detalle de Demo API"') && projectsEl.innerHTML.includes('aria-label="Verificar URLs de Demo API"') && projectsEl.innerHTML.includes('aria-labelledby="project-title-demo-api"'));
+
+await scanPathInput.dispatch('click');
+await settle();
+check('folder picker opens from empty path input', folderDialog.open === true && fetchCalls.includes('/api/fs/directories?path='), { calls: [...fetchCalls] });
+check('folder picker highlights Compose candidates', folderBody.innerHTML.includes('demo-api') && folderBody.innerHTML.includes('compose') && folderBody.innerHTML.includes('.env') && folderBody.innerHTML.includes('data-candidate="true"'));
+await folderBody.dispatch('click', {
+  target: createFakeFolderButton('choose', '/workspace/demo-api'),
+});
+check('folder picker selection fills scan path', scanPathInput.value === '/workspace/demo-api' && folderDialog.open === false, {
+  value: scanPathInput.value,
+});
+
+scanPathInput.value = '/workspace/demo-api';
+document.elements.get('scan-actions').innerHTML = '<section class="scan-shell">Preview</section>';
+document.elements.get('scan-result').textContent = '{"preview":true}';
+document.elements.get('scan-result').classList.remove('is-hidden');
+window.location.href = 'http://stackdesk.test/?scan=%2Fworkspace%2Fdemo-api';
+window.location.pathname = '/';
+window.location.search = '?scan=%2Fworkspace%2Fdemo-api';
+await scanClearButton.dispatch('click');
+check('scan clear button resets preview input and query param', scanPathInput.value === '' && document.elements.get('scan-actions').innerHTML === '' && document.elements.get('scan-result').textContent === '' && document.elements.get('scan-result').classList.values.has('is-hidden') && window.location.search === '', {
+  url: window.location.href,
+});
+
+await glossaryButton.dispatch('click');
+await settle();
+check('top glossary opens a human-readable reference', detailDialog.open === true && detailTitle.textContent === 'Glosario' && detailBody.innerHTML.includes('Estados') && detailBody.innerHTML.includes('Puertos Docker externos'));
+closeDetailIfOpen();
 
 const environmentButton = renderedSystemButton(systemPanel, 'environment-detail', 'Entorno');
 check('environment detail action is available from infrastructure panel', Boolean(environmentButton), {
@@ -613,9 +817,11 @@ if (environmentButton) {
 }
 
 check('environment detail dialog opens', detailDialog.open === true && detailTitle.textContent === 'Entorno local');
-check('environment detail shows runtime configuration', detailBody.innerHTML.includes('Workspace') && detailBody.innerHTML.includes('Portal') && detailBody.innerHTML.includes('Traefik') && detailBody.innerHTML.includes('Seguridad') && detailBody.innerHTML.includes('StackDesk') && detailBody.innerHTML.includes('http://127.0.0.1:7777'));
+check('environment detail shows runtime configuration', detailBody.innerHTML.includes('Workspace') && detailBody.innerHTML.includes('Portal') && detailBody.innerHTML.includes('Traefik') && detailBody.innerHTML.includes('Puertos Docker externos') && detailBody.innerHTML.includes(':8088') && detailBody.innerHTML.includes('Seguridad') && detailBody.innerHTML.includes('StackDesk') && detailBody.innerHTML.includes('http://127.0.0.1:7777'));
+check('environment detail explains local HTTPS trust command', detailBody.innerHTML.includes('HTTPS local') && detailBody.innerHTML.includes('./devctl tls trust') && detailBody.innerHTML.includes('macOS login keychain'));
 check('environment detail marks diagnostic probes as pending before doctor runs', detailBody.innerHTML.includes('Sin ejecutar'));
 check('environment detail keeps token value private and compacts token path', detailBody.innerHTML.includes('./.dev-workspace/portal-write-token') && !detailBody.innerHTML.includes('/workspace/.dev-workspace/portal-write-token') && !detailBody.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !detailBody.innerHTML.includes('super-secret'));
+check('environment detail exposes simple local user management for admins', detailBody.innerHTML.includes('Usuarios locales') && detailBody.innerHTML.includes('admin') && detailBody.innerHTML.includes('operator') && detailBody.innerHTML.includes('Crear usuario') && !detailBody.innerHTML.includes('passwordHash'));
 closeDetailIfOpen();
 
 overviewPayload.system.portal.security.writeTokenFile = '/private/tmp/stackdesk-secret-token';
@@ -687,6 +893,42 @@ delete overviewPayload.projects[0].hostPortExposure;
 await refreshEl.dispatch('click');
 await settle();
 
+overviewPayload.projects[0].localhostPortConflicts = {
+  ok: false,
+  state: 'external-conflicts',
+  count: 1,
+  conflicts: [{
+    source: 'docker',
+    external: true,
+    port: 3000,
+    role: 'app',
+    container: 'external-api-1',
+    composeProject: 'external-api',
+    service: 'api',
+    image: 'node:22-alpine',
+    host: '0.0.0.0',
+    targetPort: 3000,
+    protocol: 'tcp',
+  }],
+  usedPorts: [3000],
+  skipped: false,
+  truncated: 0,
+};
+await refreshEl.dispatch('click');
+await settle();
+check('external localhost port conflicts appear in project and attention surfaces', projectsEl.innerHTML.includes('Localhost ocupado') && projectsEl.innerHTML.includes(':3000') && systemPanel.innerHTML.includes('Localhost ocupado'));
+overviewPayload.projects[0].localhostPortConflicts = {
+  ok: true,
+  state: 'clean',
+  count: 0,
+  conflicts: [],
+  usedPorts: [],
+  skipped: false,
+  truncated: 0,
+};
+await refreshEl.dispatch('click');
+await settle();
+
 const doctorButton = renderedSystemButton(systemPanel, 'doctor', 'Comprobar');
 check('workspace health renders check button', Boolean(doctorButton), {
   action: 'doctor',
@@ -717,7 +959,7 @@ if (reportButton) {
 }
 
 check('doctor detail dialog opens', detailDialog.open === true && detailDialog.showModalCalls === showModalCallsBeforeDoctorDetail + 1);
-check('doctor detail has workspace health title', detailTitle.textContent === 'Workspace health');
+check('doctor detail has workspace health title', detailTitle.textContent === 'Diagnostico');
 check('doctor detail summarizes warning state', detailSubtitle.textContent.includes('0 errores') && detailSubtitle.textContent.includes('1 warnings'));
 check('doctor detail shows host probe scope', detailBody.innerHTML.includes('Host probes') && detailBody.innerHTML.includes('Host tool probes') && detailBody.innerHTML.includes('Omitidos'));
 check('doctor detail shows checks and next actions', detailBody.innerHTML.includes('Next actions') && detailBody.innerHTML.includes('Checks') && detailBody.innerHTML.includes('docker-network-web'));
@@ -748,9 +990,34 @@ check('backup history fetch is read-only', Boolean(backupRequest) && backupReque
 });
 check('project detail renders expanded insights', detailBody.innerHTML.includes('project-insights') && detailBody.innerHTML.includes('Sin contenedores'));
 check('project detail compacts workspace paths', detailSubtitle.textContent.includes('./demo-api') && detailBody.innerHTML.includes('./demo-api') && !detailSubtitle.textContent.includes('/workspace/demo-api') && !detailBody.innerHTML.includes('/workspace/demo-api'));
+check('project detail exposes safe unregister preview', detailBody.innerHTML.includes('Preview desregistrar') && detailBody.innerHTML.includes('No para contenedores') && detailBody.innerHTML.includes('no elimina volumenes Docker'));
 check('backup history renders read-only metadata', backupHistoryEl?.innerHTML.includes('onboard') && backupHistoryEl.innerHTML.includes('.env') && backupHistoryEl.innerHTML.includes('.dev-workspace/backups/demo-api-onboard-20260516100500'));
 check('backup history uses relative backup paths', backupPayload.backups[0].relativePath.startsWith('.dev-workspace/backups/') && !backupPayload.backups[0].relativePath.includes('..'));
 check('backup history does not expose file contents or absolute paths', !backupHistoryEl?.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !backupHistoryEl?.innerHTML.includes('super-secret') && !backupHistoryEl?.innerHTML.includes('/workspace/') && !backupHistoryEl?.innerHTML.includes('/Users/') && !backupHistoryEl?.innerHTML.includes('/private/tmp/') && !backupHistoryEl?.innerHTML.includes('C:\\') && !backupHistoryEl?.innerHTML.toLowerCase().includes('password') && !backupHistoryEl?.innerHTML.toLowerCase().includes('token'));
+check('demo users are clearly declared metadata', detailBody.innerHTML.includes('Solo son credenciales demo declaradas') && detailBody.innerHTML.includes('Referencia: seed:admin-password') && detailBody.innerHTML.includes('dev.project.yaml'));
+
+const currentModePreviewButton = renderedProjectButton(detailBody, 'switch-traefik', 'demo-api', 'Preview Traefik');
+check('current mode can still open a preview for repair/reapply', Boolean(currentModePreviewButton) && !currentModePreviewButton.renderedHtml.includes('disabled'), {
+  action: 'switch-traefik',
+  projectId: 'demo-api',
+});
+
+if (currentModePreviewButton) {
+  await detailBody.dispatch('click', {
+    target: currentModePreviewButton,
+  });
+  await settle();
+}
+
+const currentModePreviewRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/switch-preview?mode=traefik&start=0');
+const currentModeStartPreviewRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/switch-preview?mode=traefik&start=1');
+check('current mode preview endpoint is reachable', Boolean(currentModePreviewRequest) && currentModePreviewRequest.options?.method === 'GET', {
+  request: currentModePreviewRequest,
+});
+check('current mode start preview endpoint is reachable', Boolean(currentModeStartPreviewRequest) && currentModeStartPreviewRequest.options?.method === 'GET', {
+  request: currentModeStartPreviewRequest,
+});
+check('current mode preview explains reapply flow', detailBody.innerHTML.includes('antes de reaplicar traefik') && detailBody.innerHTML.includes('Reaplicar solo archivos') && detailBody.innerHTML.includes('Reaplicar y arrancar'));
 closeDetailIfOpen();
 
 const logsButton = renderedProjectButton(projectsEl, 'logs', 'demo-api', 'Logs');
@@ -786,10 +1053,14 @@ if (switchPreviewButton) {
 }
 
 const switchPreviewRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/switch-preview?mode=localhost&start=0');
+const switchStartPreviewRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/switch-preview?mode=localhost&start=1');
 check('mode switch preview endpoint is read-only', Boolean(switchPreviewRequest) && switchPreviewRequest.options?.method === 'GET' && !hasHeader(switchPreviewRequest.options?.headers, 'X-StackDesk-Write-Token') && !hasHeader(switchPreviewRequest.options?.headers, 'Authorization'), {
   request: switchPreviewRequest,
 });
-check('mode switch preview renders plan before applying', detailBody.innerHTML.includes('Plan de cambio de modo') && detailBody.innerHTML.includes('./devctl switch demo-api --mode localhost --dry-run') && detailBody.innerHTML.includes('Aplicar cambio') && detailBody.innerHTML.includes('data-preview-digest="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"') && detailBody.innerHTML.includes('Conflictos localhost') && detailBody.innerHTML.includes('other-api') && detailBody.innerHTML.includes('APP_URL=http://localhost:3000'));
+check('mode switch start preview endpoint is read-only', Boolean(switchStartPreviewRequest) && switchStartPreviewRequest.options?.method === 'GET' && !hasHeader(switchStartPreviewRequest.options?.headers, 'X-StackDesk-Write-Token') && !hasHeader(switchStartPreviewRequest.options?.headers, 'Authorization'), {
+  request: switchStartPreviewRequest,
+});
+check('mode switch preview renders both apply options', detailBody.innerHTML.includes('Plan solo archivos') && detailBody.innerHTML.includes('Plan con arranque/recreacion') && detailBody.innerHTML.includes('./devctl switch demo-api --mode localhost --dry-run') && detailBody.innerHTML.includes('./devctl switch demo-api --mode localhost --dry-run --start') && detailBody.innerHTML.includes('Aplicar solo archivos') && detailBody.innerHTML.includes('Aplicar y arrancar') && detailBody.innerHTML.includes('disabled aria-disabled="true"') && detailBody.innerHTML.includes('Arranque bloqueado por conflictos localhost') && detailBody.innerHTML.includes('data-preview-digest="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"') && detailBody.innerHTML.includes('data-preview-digest="1111111111111111111111111111111111111111111111111111111111111111"') && detailBody.innerHTML.includes('Conflictos localhost') && detailBody.innerHTML.includes('proyecto other-api') && detailBody.innerHTML.includes('APP_URL=http://localhost:3000'));
 check('mode switch preview does not post apply action automatically', !fetchRequests.some((request) => request.path === '/api/projects/demo-api/switch'), {
   requests: fetchRequests.filter((request) => request.path.includes('/switch')),
 });

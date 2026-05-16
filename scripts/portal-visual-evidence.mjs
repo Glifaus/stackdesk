@@ -79,12 +79,12 @@ for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 
 }
 
 const styles = readText('dev-portal/public/styles.css');
-for (const selector of ['.empty-workspace', '.attention-panel', '.doctor-panel', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.switch-preview', '.switch-command-card', '.project-card', '.detail-dialog', '.environment-grid', '@media (max-width: 760px)']) {
+for (const selector of ['.empty-workspace', '.attention-panel', '.doctor-panel', '.docker-port-panel', '.folder-browser', '.glossary-grid', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.switch-preview', '.switch-command-card', '.ai-panel', '.project-card', '.detail-dialog', '.environment-grid', '@media (max-width: 760px)']) {
   check(`css contract ${selector}`, styles.includes(selector), { selector });
 }
 
 const app = readText('dev-portal/public/app.js');
-for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderBackupHistory', 'renderSwitchPreview', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
+for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderExternalDockerPorts', 'renderExternalDockerPortsDetail', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderFolderBrowser', 'showGlossary', 'renderBackupHistory', 'renderSwitchPreview', 'renderRemovePreview', 'renderAiAnalysis', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
   check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
 }
 check('ui doctor warnings require attention', app.includes('function doctorNeedsAttention') && app.includes('failedWarnings ?? 0'), {

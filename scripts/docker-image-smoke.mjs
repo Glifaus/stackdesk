@@ -33,6 +33,8 @@ const revision = commandText('git', ['rev-parse', 'HEAD']) || 'unknown';
 const explicitImage = Boolean(process.env.STACKDESK_IMAGE);
 const image = process.env.STACKDESK_IMAGE ?? `stackdesk:smoke-${slug(timestamp)}`;
 const containerName = `stackdesk-image-smoke-${slug(timestamp)}`;
+const proxyContainerName = `stackdesk-image-smoke-proxy-${slug(timestamp)}`;
+const networkName = `stackdesk-image-smoke-${slug(timestamp)}`;
 const keepImage = args.has('--keep-image')
   || process.env.STACKDESK_IMAGE_KEEP === '1'
   || (explicitImage && process.env.STACKDESK_IMAGE_DELETE !== '1');
@@ -46,6 +48,8 @@ let hostPort = null;
 let appPort = null;
 let imageBuilt = false;
 let containerStarted = false;
+let proxyStarted = false;
+let networkCreated = false;
 let projectStarted = false;
 let ok = false;
 
@@ -74,6 +78,42 @@ try {
   ], { cwd: repoRoot });
   imageBuilt = true;
 
+  run('docker', ['network', 'create', networkName], { cwd: repoRoot });
+  networkCreated = true;
+
+  const socketPath = '/var/run/docker.sock';
+  const dockerSocketMounted = fs.existsSync(socketPath);
+  if (dockerSocketMounted) {
+    const socketGroups = new Set([String(fs.statSync(socketPath).gid), '0']);
+    const proxyRunArgs = [
+      'run',
+      '-d',
+      '--name',
+      proxyContainerName,
+      '--read-only',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges:true',
+      '--tmpfs',
+      '/tmp',
+      '--network',
+      networkName,
+      '-e',
+      'HOST=0.0.0.0',
+      '-e',
+      'PORT=2375',
+      '-v',
+      `${socketPath}:${socketPath}:ro`,
+    ];
+    for (const groupId of socketGroups) {
+      proxyRunArgs.push('--group-add', groupId);
+    }
+    proxyRunArgs.push(image, 'node', '/app/scripts/docker-socket-proxy.mjs');
+    run('docker', proxyRunArgs, { cwd: repoRoot });
+    proxyStarted = true;
+  }
+
   const runArgs = [
     'run',
     '-d',
@@ -98,18 +138,14 @@ try {
     `DEV_WORKSPACE_STATE_DIR=${path.join(workspaceRoot, '.dev-workspace')}`,
     '-e',
     `PUBLIC_FALLBACK_URL=http://127.0.0.1:${hostPort}`,
+    '--network',
+    networkName,
     '-v',
     `${workspaceRoot}:${workspaceRoot}`,
   ];
 
-  const socketPath = '/var/run/docker.sock';
-  const dockerSocketMounted = fs.existsSync(socketPath);
   if (dockerSocketMounted) {
-    const socketGroups = new Set([String(fs.statSync(socketPath).gid), '0']);
-    for (const groupId of socketGroups) {
-      runArgs.push('--group-add', groupId);
-    }
-    runArgs.push('-v', `${socketPath}:${socketPath}`);
+    runArgs.push('-e', `DOCKER_HOST=tcp://${proxyContainerName}:2375`);
   }
   runArgs.push(image);
 
@@ -168,6 +204,7 @@ try {
     packageName: system.portal?.packageName,
     version: system.portal?.version,
     dockerSocketMounted,
+    dockerProxy: proxyStarted,
     sourceMounted: false,
     samePathWorkspaceMount: true,
     managedProject: {
@@ -184,6 +221,12 @@ try {
   }
   if (containerStarted && !keepContainer) {
     run('docker', ['rm', '-f', containerName], { allowFailure: true });
+  }
+  if (proxyStarted && !keepContainer) {
+    run('docker', ['rm', '-f', proxyContainerName], { allowFailure: true });
+  }
+  if (networkCreated && !keepContainer) {
+    run('docker', ['network', 'rm', networkName], { allowFailure: true });
   }
   cleanupWorkspace();
   if (!keepImage) {

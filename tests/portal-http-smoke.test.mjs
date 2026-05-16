@@ -9,19 +9,24 @@ function tempWorkspace() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'stackdesk-portal-http-'));
 }
 
-async function importPortalForWorkspace(workspace, stateDir = path.join(workspace, '.state')) {
+async function importPortalForWorkspace(workspace, stateDir = path.join(workspace, '.state'), options = {}) {
   const previousRoot = process.env.DEV_WORKSPACE_ROOT;
   const previousState = process.env.DEV_WORKSPACE_STATE_DIR;
   const previousTokenFile = process.env.DEV_PORTAL_WRITE_TOKEN_FILE;
+  const previousRequireReadAuth = process.env.DEV_PORTAL_REQUIRE_READ_AUTH;
   process.env.DEV_WORKSPACE_ROOT = workspace;
   process.env.DEV_WORKSPACE_STATE_DIR = stateDir;
   process.env.DEV_PORTAL_WRITE_TOKEN_FILE = path.join(stateDir, 'portal-write-token');
+  if (options.requireReadAuth !== undefined) {
+    process.env.DEV_PORTAL_REQUIRE_READ_AUTH = options.requireReadAuth ? '1' : '0';
+  }
   try {
     return await import(`../dev-portal/server.mjs?workspace=${Date.now()}-${Math.random()}`);
   } finally {
     restoreEnv('DEV_WORKSPACE_ROOT', previousRoot);
     restoreEnv('DEV_WORKSPACE_STATE_DIR', previousState);
     restoreEnv('DEV_PORTAL_WRITE_TOKEN_FILE', previousTokenFile);
+    restoreEnv('DEV_PORTAL_REQUIRE_READ_AUTH', previousRequireReadAuth);
   }
 }
 
@@ -131,6 +136,8 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.equal(payload.system.portal.packageName, packageJson.name);
   assert.equal(payload.system.portal.version, packageJson.version);
   assert.equal(payload.system.portal.security.writeTokenRequired, true);
+  assert.equal(path.isAbsolute(payload.system.portal.security.writeTokenFile), false);
+  assert.equal(payload.system.portal.security.writeTokenFile, './.state/portal-write-token');
   assert.equal(fs.existsSync(path.join(stateDir, 'portal-write-token')), true);
 
   const {
@@ -154,6 +161,12 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
     assert.equal(report.checks.some((check) => check.id === 'pnpm-version'), false);
     assert.equal(runner.calls.some((call) => call.command === process.execPath), false);
     assert.equal(runner.calls.some((call) => ['corepack', 'pnpm', 'make'].includes(call.command)), false);
+    const auditPath = path.join(stateDir, 'portal-audit.jsonl');
+    assert.equal(fs.existsSync(auditPath), true);
+    assert.match(fs.readFileSync(auditPath, 'utf8'), /doctor\.run/);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(auditPath).mode & 0o777, 0o600);
+    }
   } finally {
     resetCommandRunnerForTests();
   }
@@ -167,4 +180,28 @@ test('portal static server rejects path traversal', async () => {
   const response = await requestServer(server, 'GET', '/%2e%2e%2fpackage.json');
   assert.equal(response.status, 403);
   assert.equal(response.body, 'Forbidden');
+});
+
+test('portal can require auth for read APIs on shared admin hosts', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createPortalSessionForTests, createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir, {
+    requireReadAuth: true,
+  });
+  const server = createStackDeskServer();
+
+  const status = await requestServer(server, 'GET', '/api/auth/status');
+  assert.equal(status.status, 200);
+
+  const unauthenticated = await requestServer(server, 'GET', '/api/overview');
+  assert.equal(unauthenticated.status, 401);
+  assert.match(unauthenticated.body, /Portal login or local token is required/);
+
+  const session = createPortalSessionForTests({ username: 'viewer', role: 'viewer' });
+  const authenticated = await requestServer(server, 'GET', '/api/overview', {
+    cookie: `stackdesk_session=${session}`,
+  });
+  assert.equal(authenticated.status, 200);
+  const payload = JSON.parse(authenticated.body);
+  assert.equal(payload.system.portal.security.readAuthRequired, true);
 });

@@ -7,12 +7,14 @@ import path from 'node:path';
 import test from 'node:test';
 import YAML from 'yaml';
 import {
+  analyzeProjectWithAi,
   createRecordingCommandRunner,
   doctorWorkspace,
   resetCommandRunnerForTests,
   scanProject as scanProjectCore,
   setCommandRunnerForTests,
 } from '../_dev/lib/devctl-core.mjs';
+import { normalizeCommandResult } from '../_dev/lib/command-runner.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const devctl = path.join(repoRoot, 'devctl');
@@ -26,6 +28,7 @@ function runDevctl(args, options = {}) {
       DEV_WORKSPACE_ROOT: options.workspaceRoot ?? repoRoot,
       DEV_WORKSPACE_STATE_DIR: options.stateDir ?? path.join(options.workspaceRoot ?? repoRoot, '.dev-workspace-test'),
       FORCE_COLOR: '0',
+      ...(options.env ?? {}),
     },
   });
 }
@@ -237,12 +240,81 @@ test('help works as a first-class CLI entry point', () => {
   assert.equal(helpCommand, globalHelp);
 });
 
+test('tls status exposes local HTTPS readiness metadata', () => {
+  const workspace = tempWorkspace();
+  const output = JSON.parse(runDevctl(['tls', 'status'], { workspaceRoot: workspace }));
+
+  assert.equal(output.enabled, true);
+  assert.equal(output.websecurePort, 443);
+  assert.equal(output.cleanPadlockRequiresTrust, true);
+  assert.equal(output.trustCommand, './devctl tls trust');
+  assert.equal(output.untrustCommand, './devctl tls untrust');
+  assert.equal(typeof output.trustStore.supported, 'boolean');
+  assert.match(output.urls.portal, /^https:\/\//u);
+  assert.match(output.urls.dashboard, /^https:\/\//u);
+});
+
+test('tls trust dry-run is explicit and reversible', () => {
+  const workspace = tempWorkspace();
+  const trust = JSON.parse(runDevctl(['tls', 'trust', '--dry-run'], { workspaceRoot: workspace }));
+  const untrust = JSON.parse(runDevctl(['tls', 'untrust', '--dry-run'], { workspaceRoot: workspace }));
+
+  assert.equal(trust.command, 'tls-trust');
+  assert.equal(trust.dryRun, true);
+  assert.equal(trust.trust.action, 'trust');
+  assert.equal(trust.trust.certFile.endsWith('.crt'), true);
+  assert.ok(Array.isArray(trust.trust.commands));
+  assert.equal(typeof trust.note, 'string');
+  assert.equal(untrust.command, 'tls-untrust');
+  assert.equal(untrust.dryRun, true);
+  assert.equal(untrust.trust.action, 'untrust');
+  assert.ok(Array.isArray(untrust.trust.commands));
+});
+
+test('tls init dry-run includes explicit local hosts for browser-compatible SANs', () => {
+  const workspace = tempWorkspace();
+  const output = JSON.parse(runDevctl(['tls', 'init', '--dry-run'], { workspaceRoot: workspace }));
+
+  assert.equal(output.command, 'tls-init');
+  assert.equal(output.dryRun, true);
+  assert.equal(typeof output.certificateCoversNames, 'boolean');
+  assert.ok(output.names.dns.includes('stackdesk.test'));
+  assert.ok(output.names.dns.includes('traefik.test'));
+  assert.ok(output.names.ip.includes('127.0.0.1'));
+});
+
+test('tls trust refreshes stale server cert without rotating an existing root CA', () => {
+  const workspace = tempWorkspace();
+  const tlsDir = path.join(workspace, '.stackdesk-test-tls');
+  fs.mkdirSync(tlsDir, { recursive: true });
+  fs.writeFileSync(path.join(tlsDir, 'stackdesk-local-root-ca.crt'), 'existing root');
+  fs.writeFileSync(path.join(tlsDir, 'stackdesk-local-root-ca.key'), 'existing root key');
+  fs.writeFileSync(path.join(tlsDir, 'stackdesk-local.crt'), 'stale leaf');
+  fs.writeFileSync(path.join(tlsDir, 'stackdesk-local.key'), 'stale leaf key');
+
+  const output = JSON.parse(runDevctl(['tls', 'trust', '--dry-run'], {
+    workspaceRoot: workspace,
+    env: {
+      STACKDESK_TRAEFIK_CERTS_DIR: tlsDir,
+      STACKDESK_TRAEFIK_TLS_DYNAMIC_FILE: path.join(tlsDir, 'tls-local.yaml'),
+    },
+  }));
+
+  const commands = output.init.commands.map((command) => command.join(' '));
+  assert.equal(output.command, 'tls-trust');
+  assert.equal(output.init.rootCertificateGenerated, false);
+  assert.ok(commands.some((command) => command.includes('openssl req -new')));
+  assert.ok(commands.some((command) => command.includes('openssl x509 -req')));
+  assert.equal(commands.some((command) => command.includes('openssl req -x509')), false);
+});
+
 test('command help works from help topic and command flag', () => {
   const switchHelp = runDevctl(['help', 'switch']);
   const scanHelp = runDevctl(['scan', '--help']);
   const statusHelp = runDevctl(['status', '--help']);
   const logsHelp = runDevctl(['logs', '--help']);
   const onboardHelp = runDevctl(['onboard', '--help']);
+  const tlsHelp = runDevctl(['help', 'tls']);
 
   assert.match(switchHelp, /Switch a registered project between Traefik and localhost modes/);
   assert.match(switchHelp, /--mode <mode>/);
@@ -253,6 +325,17 @@ test('command help works from help topic and command flag', () => {
   assert.match(logsHelp, /--tail <lines>/);
   assert.match(onboardHelp, /--dry-run/);
   assert.match(onboardHelp, /--host <host>/);
+  assert.match(tlsHelp, /tls trust/);
+  assert.match(tlsHelp, /tls untrust/);
+});
+
+test('command runner treats spawn errors and timeouts as failed results', () => {
+  const error = new Error('spawnSync ETIMEDOUT');
+  const result = normalizeCommandResult({ status: null, stdout: '', stderr: '', error, signal: 'SIGTERM' });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.signal, 'SIGTERM');
+  assert.equal(result.stderr, 'spawnSync ETIMEDOUT');
 });
 
 test('unknown command points users back to help', () => {
@@ -330,6 +413,115 @@ test('scan detects a node api fixture and prefers api service over db', () => {
   assert.ok(scan.confidence >= 0.9);
   assert.ok(scan.capabilities.includes('api'));
   assert.equal(scan.needsReview, false);
+});
+
+test('ai analyze summarizes project scripts without executing them', () => {
+  const workspace = tempWorkspace();
+  const projectPath = copyNodeApiFixture(workspace);
+  fs.writeFileSync(path.join(projectPath, 'setup.sh'), [
+    '#!/usr/bin/env sh',
+    'docker compose up -d',
+    'php artisan migrate:fresh --seed',
+  ].join('\n'));
+
+  const output = JSON.parse(runDevctl(['ai', 'analyze', projectPath], { workspaceRoot: workspace }));
+
+  assert.equal(output.command, 'ai-analyze');
+  assert.equal(output.provider, 'local-rule-engine');
+  assert.equal(output.privacy.sendsProjectFiles, false);
+  assert.ok(output.scripts.some((script) => script.file === 'setup.sh' && script.risk === 'danger'));
+  assert.ok(output.risks.some((risk) => risk.severity === 'danger'));
+});
+
+test('ai openai provider sends redacted context and preserves local findings', async () => {
+  const projectPath = path.join(repoRoot, `.tmp-ai-openai-${Date.now()}`);
+  let capturedRequest = null;
+  fs.cpSync(path.join(repoRoot, 'examples', 'fixtures', 'node-api'), projectPath, { recursive: true });
+  fs.writeFileSync(path.join(projectPath, 'setup.sh'), [
+    '#!/usr/bin/env sh',
+    'curl -H "Authorization: Bearer secret-token-value" https://user:password@example.test/install --api-key hidden-value',
+  ].join('\n'));
+
+  try {
+    const output = await analyzeProjectWithAi(projectPath, {
+      provider: 'openai',
+      model: 'gpt-test',
+      openAiApiKey: 'sk-test-secret',
+      openAiFetch: async (url, request) => {
+        capturedRequest = { url, request };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: 'resp_test',
+            output_text: JSON.stringify({
+              summary: 'Proyecto Node API listo para revisar con contexto redactado.',
+              confidence: 91,
+              risks: [{ severity: 'info', title: 'Contexto limitado', detail: 'No se enviaron archivos fuente.' }],
+              recommendations: [{ tone: 'running', title: 'Usar Traefik', detail: 'Preparar el modo Traefik como ruta principal.' }],
+              questions: [],
+              nextActions: ['Ejecutar preview en modo Traefik.'],
+            }),
+            usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
+          }),
+        };
+      },
+    });
+
+    const bodyText = capturedRequest.request.body;
+    const requestBody = JSON.parse(bodyText);
+
+    assert.equal(capturedRequest.url, 'https://api.openai.com/v1/responses');
+    assert.equal(requestBody.model, 'gpt-test');
+    assert.equal(requestBody.max_output_tokens, 3200);
+    assert.equal(output.provider, 'openai');
+    assert.equal(output.remote.ok, true);
+    assert.equal(output.privacy.sendsProjectFiles, false);
+    assert.equal(output.privacy.sendsRedactedContext, true);
+    assert.equal(bodyText.includes('sk-test-secret'), false);
+    assert.equal(bodyText.includes('secret-token-value'), false);
+    assert.equal(bodyText.includes('user:password'), false);
+    assert.equal(bodyText.includes('hidden-value'), false);
+    assert.equal(bodyText.includes(projectPath), false);
+    assert.ok(output.risks.some((risk) => risk.title === 'Contexto limitado'));
+    assert.ok(output.recommendations.some((item) => item.title === 'Usar Traefik'));
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
+
+test('ai openai provider does not read project env keys unless explicitly allowed', async () => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  const previousProvider = process.env.STACKDESK_AI_PROVIDER;
+  const projectPath = path.join(repoRoot, `.tmp-ai-env-key-${Date.now()}`);
+  let called = false;
+
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.STACKDESK_AI_PROVIDER;
+  fs.cpSync(path.join(repoRoot, 'examples', 'fixtures', 'node-api'), projectPath, { recursive: true });
+  fs.writeFileSync(path.join(projectPath, '.env'), [
+    'OPENAI_API_KEY=sk-project-secret',
+    'APP_PORT=4123',
+  ].join('\n'));
+
+  try {
+    const output = await analyzeProjectWithAi(projectPath, {
+      provider: 'openai',
+      openAiFetch: async () => {
+        called = true;
+        throw new Error('fetch should not be called');
+      },
+    });
+
+    assert.equal(called, false);
+    assert.equal(output.provider, 'local-rule-engine');
+    assert.equal(output.remote.ok, false);
+    assert.equal(output.remote.error.includes('API key'), true);
+  } finally {
+    restoreEnv('OPENAI_API_KEY', previousKey);
+    restoreEnv('STACKDESK_AI_PROVIDER', previousProvider);
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
 });
 
 test('scan detects a Laravel Sail fixture with Vite and Mailpit ports', () => {
@@ -621,6 +813,88 @@ test('add writes YAML registry and portable project manifest', () => {
   assert.equal(manifest.modeStrategy, 'compose-file-chain');
   assert.deepEqual(manifest.localhostPorts, { app: 8080 });
   assert.equal(Object.hasOwn(manifest, 'path'), false);
+});
+
+test('remove unregisters a project without deleting project files', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir });
+
+  const dryRun = JSON.parse(runDevctl(['remove', 'generic-compose', '--dry-run'], { workspaceRoot: workspace, stateDir }));
+  const registryBefore = YAML.parse(fs.readFileSync(path.join(stateDir, 'projects.yaml'), 'utf8'));
+  assert.equal(dryRun.command, 'remove');
+  assert.equal(dryRun.dryRun, true);
+  assert.equal(dryRun.summary.writeCount, 1);
+  assert.equal(registryBefore.projects.length, 1);
+
+  const removed = JSON.parse(runDevctl(['unregister', 'generic-compose'], { workspaceRoot: workspace, stateDir }));
+  const registryAfter = YAML.parse(fs.readFileSync(path.join(stateDir, 'projects.yaml'), 'utf8'));
+
+  assert.equal(removed.removed, true);
+  assert.equal(removed.id, 'generic-compose');
+  assert.equal(removed.registryProjectCount, 0);
+  assert.deepEqual(registryAfter.projects, []);
+  assert.equal(fs.existsSync(path.join(projectPath, 'dev.project.yaml')), true);
+  assert.equal(fs.existsSync(path.join(projectPath, 'compose.yaml')), true);
+});
+
+test('remove can unregister a project whose path no longer exists', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir });
+  fs.rmSync(projectPath, { recursive: true, force: true });
+
+  const removed = JSON.parse(runDevctl(['remove', 'generic-compose'], { workspaceRoot: workspace, stateDir }));
+  const registryAfter = YAML.parse(fs.readFileSync(path.join(stateDir, 'projects.yaml'), 'utf8'));
+
+  assert.equal(removed.removed, true);
+  assert.equal(removed.project.path, projectPath);
+  assert.deepEqual(registryAfter.projects, []);
+});
+
+test('CLI prepare and switch redact demo passwords from project output', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyNodeApiFixture(workspace);
+  const options = { workspaceRoot: workspace, stateDir };
+
+  runDevctl([
+    'onboard',
+    projectPath,
+    '--id',
+    'node-api-secret-cli',
+    '--name',
+    'Node Api Secret CLI',
+    '--mode',
+    'traefik',
+  ], options);
+
+  const registryPath = path.join(stateDir, 'projects.yaml');
+  const registry = YAML.parse(fs.readFileSync(registryPath, 'utf8'));
+  const project = registry.projects.find((item) => item.id === 'node-api-secret-cli');
+  project.demoUsers = [{
+    email: 'admin@example.test',
+    password: 'cli-response-secret',
+    passwordRef: 'seed:admin-password',
+    role: 'Admin',
+  }];
+  fs.writeFileSync(registryPath, YAML.stringify(registry));
+
+  const preparedRaw = runDevctl(['prepare', 'node-api-secret-cli'], options);
+  const prepared = JSON.parse(preparedRaw);
+  assert.equal(preparedRaw.includes('cli-response-secret'), false);
+  assert.equal(prepared.demoUsers[0].hasPassword, true);
+  assert.equal(prepared.demoUsers[0].credentialRef, 'seed:admin-password');
+  assert.equal(Object.hasOwn(prepared.demoUsers[0], 'password'), false);
+
+  const switchedRaw = runDevctl(['switch', 'node-api-secret-cli', '--mode', 'localhost'], options);
+  const switched = JSON.parse(switchedRaw);
+  assert.equal(switchedRaw.includes('cli-response-secret'), false);
+  assert.equal(switched.activeMode, 'localhost');
+  assert.equal(switched.demoUsers[0].hasPassword, true);
+  assert.equal(Object.hasOwn(switched.demoUsers[0], 'password'), false);
 });
 
 test('migrate-legacy dry-run imports old registry metadata without writing', () => {
@@ -1041,6 +1315,41 @@ test('node vite prepare generates HMR-friendly modes and env without Laravel ass
   assert.doesNotMatch(traefikMode, /mailpit|sail/);
 });
 
+test('traefik https preview generates websecure labels and secure HMR env', () => {
+  const workspace = tempWorkspace();
+  const projectPath = copyNodeViteFixture(workspace);
+  const output = JSON.parse(runDevctl(['preview', projectPath, '--https'], { workspaceRoot: workspace }));
+  const rendered = JSON.stringify(output);
+
+  assert.equal(output.project.https, true);
+  assert.equal(output.project.urls.traefik, 'https://node-vite.test');
+  assert.match(rendered, /entrypoints=websecure/u);
+  assert.match(rendered, /tls=true/u);
+  assert.match(rendered, /VITE_HMR_CLIENT_PORT=443/u);
+  assert.match(rendered, /APP_URL=https:\/\/node-vite\.test/u);
+});
+
+test('traefik https switch adapts existing legacy mode files instead of leaving HTTP labels', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyLaravelSailFixture(workspace);
+  const project = JSON.parse(runDevctl(['add', projectPath], { workspaceRoot: workspace, stateDir }));
+  runDevctl(['prepare', project.id], { workspaceRoot: workspace, stateDir });
+  runDevctl(['switch', project.id, '--mode', 'traefik'], { workspaceRoot: workspace, stateDir });
+
+  const output = JSON.parse(runDevctl(['switch', project.id, '--mode', 'traefik', '--https', '--dry-run'], { workspaceRoot: workspace, stateDir }));
+  const traefikWrite = output.writes.find((write) => write.relativePath === 'laravel-sail/compose.modes/compose.traefik.yaml');
+  const overrideWrite = output.writes.find((write) => write.relativePath === 'laravel-sail/docker-compose.override.yml');
+  const envWrite = output.writes.find((write) => write.relativePath === 'laravel-sail/.env');
+  const rendered = JSON.stringify(output);
+
+  assert.equal(traefikWrite?.action, 'update');
+  assert.equal(overrideWrite?.action, 'copy');
+  assert.match(rendered, /entrypoints=websecure/u);
+  assert.match(rendered, /tls=true/u);
+  assert.match(JSON.stringify(envWrite?.diff?.lines ?? []), /VITE_ORIGIN_PROTOCOL=https/u);
+});
+
 test('node api prepare generates API modes and env without frontend assumptions', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -1271,6 +1580,39 @@ test('backup history lists metadata without exposing file contents', async () =>
   assert.equal(JSON.stringify(history).toLowerCase().includes('token'), false);
 });
 
+test('manual backup can restore StackDesk managed files with pre-restore safety snapshot', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  const envPath = path.join(projectPath, '.env');
+  fs.writeFileSync(envPath, 'APP_PORT=8080\nORIGINAL=yes\n');
+  const core = await importCoreForWorkspace(workspace, stateDir);
+
+  const project = core.addProject(projectPath);
+  const backup = core.createProjectBackup(project.id, { label: 'manual-check' });
+  const backupPath = path.join(core.BACKUP_DIR, backup.backup.id);
+  fs.writeFileSync(envPath, 'APP_PORT=9999\nBROKEN=yes\n');
+
+  const restored = core.restoreProjectBackup(project.id, backup.backup.id);
+  const history = core.listProjectBackups(project.id);
+  const restoredEnv = fs.readFileSync(envPath, 'utf8');
+
+  assert.equal(restored.command, 'restore-backup');
+  assert.equal(restored.restoredFrom.id, backup.backup.id);
+  assert.ok(restored.preRestoreBackup.id.includes('pre-restore-manual-check'));
+  assert.ok(restored.restoredFiles.some((file) => file.source === '.env'));
+  assert.equal(restoredEnv.includes('ORIGINAL=yes'), true);
+  assert.equal(restoredEnv.includes('BROKEN=yes'), false);
+  assert.ok(history.backups.some((item) => item.id === backup.backup.id));
+  assert.ok(history.backups.some((item) => item.id === restored.preRestoreBackup.id));
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(core.BACKUP_DIR).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(backupPath).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(path.join(backupPath, '.env')).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(path.join(backupPath, '.stackdesk-backup.json')).mode & 0o777, 0o600);
+  }
+});
+
 test('registry rejects unsupported schemaVersion', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -1474,6 +1816,91 @@ test('status ignores direct host ports outside traefik mode', async () => {
     assert.equal(status.hostPortExposure.expected, false);
     assert.equal(status.hostPortExposure.state, 'not-traefik');
     assert.equal(status.hostPortExposure.count, 0);
+  } finally {
+    core.resetCommandRunnerForTests();
+  }
+});
+
+test('status surfaces localhost ports occupied by unregistered Docker containers', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'generic-compose',
+      name: 'Generic Compose',
+      type: 'docker-compose',
+      path: projectPath,
+      composeProject: 'generic-compose',
+      appService: 'web',
+      activeMode: 'traefik',
+      webPort: 80,
+      urls: {
+        traefik: 'http://generic-compose.test',
+        localhost: 'http://localhost:8080',
+      },
+      localhostPorts: {
+        app: 8080,
+      },
+    }],
+  }));
+
+  const core = await importCoreForWorkspace(workspace, stateDir);
+  const runner = createRecordingCommandRunner([
+    {
+      command: 'docker',
+      args: ['compose', 'ps', '--format', 'json'],
+      status: 0,
+      stdout: `${JSON.stringify({
+        Service: 'web',
+        Name: 'generic-compose-web-1',
+        Project: 'generic-compose',
+        State: 'running',
+        Status: 'Up 1 minute',
+        Health: '',
+        Publishers: [],
+      })}\n`,
+    },
+    {
+      command: 'docker',
+      args: ['ps', '--format', 'json'],
+      status: 0,
+      stdout: `${JSON.stringify({
+        ID: 'abc123',
+        Names: 'external-web-1',
+        Image: 'nginx:alpine',
+        Labels: 'com.docker.compose.project=external-stack,com.docker.compose.service=web',
+        Ports: '0.0.0.0:8080->80/tcp, [::]:8080->80/tcp',
+        State: 'running',
+      })}\n${JSON.stringify({
+        ID: 'def456',
+        Names: 'generic-compose-web-1',
+        Image: 'nginx:alpine',
+        Labels: 'com.docker.compose.project=generic-compose,com.docker.compose.service=web',
+        Ports: '0.0.0.0:8081->80/tcp',
+        State: 'running',
+      })}\n`,
+    },
+  ]);
+
+  core.setCommandRunnerForTests(runner);
+  try {
+    const status = core.statusProject('generic-compose');
+    const compact = core.compactProjectStatus(status);
+    const plan = core.switchProject('generic-compose', 'localhost', { dryRun: true });
+
+    assert.equal(status.hostPortExposure.ok, true);
+    assert.equal(status.localhostPortConflicts.ok, false);
+    assert.equal(status.localhostPortConflicts.count, 1);
+    assert.equal(status.localhostPortConflicts.conflicts[0].container, 'external-web-1');
+    assert.equal(status.localhostPortConflicts.conflicts[0].composeProject, 'external-stack');
+    assert.equal(status.localhostPortConflicts.conflicts[0].port, 8080);
+    assert.equal(compact.localhostPortConflicts.count, 1);
+    assert.ok(plan.portConflicts.some((conflict) => conflict.source === 'docker' && conflict.container === 'external-web-1'));
+    assert.equal(plan.suggestedLocalhostPorts.app, 8081);
   } finally {
     core.resetCommandRunnerForTests();
   }

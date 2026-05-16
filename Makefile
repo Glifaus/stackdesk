@@ -23,7 +23,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence portal-smoke runtime-smoke image-build image-smoke verify verify-urls release-check install-rehearsal install-local-smoke install-local uninstall-local
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status tls-init tls-trust tls-untrust portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence portal-smoke runtime-smoke image-build image-smoke verify verify-urls release-check install-guided uninstall-guided install-rehearsal install-local-smoke install-local uninstall-local
 
 help:
 	@echo "StackDesk"
@@ -38,11 +38,16 @@ help:
 	@echo "make runtime-smoke   Run the sample workspace runtime dogfood lane"
 	@echo "make image-build     Build the self-contained StackDesk image"
 	@echo "make image-smoke     Build and smoke-test the self-contained image"
-	@echo "make release-check Run the private release quality gate"
+	@echo "make release-check Run the release quality gate"
+	@echo "make install-guided Run the safe host installer/preflight wizard"
+	@echo "make uninstall-guided Run the safe cleanup wizard"
 	@echo "make install-rehearsal Rehearse install/checks from an isolated clean copy"
-	@echo "make install-local Install the stackdesk-devctl symlink"
-	@echo "make uninstall-local Remove the stackdesk-devctl symlink"
+	@echo "make install-local Install stackdesk and stackdesk-devctl symlinks"
+	@echo "make uninstall-local Remove stackdesk and stackdesk-devctl symlinks"
 	@echo "make infra-up      Start Traefik"
+	@echo "make tls-init      Generate local Traefik certificate config"
+	@echo "make tls-trust     Trust the local HTTPS root CA in this OS/user trust store"
+	@echo "make tls-untrust   Remove the local HTTPS root CA from this OS/user trust store"
 	@echo "make infra-down    Stop Traefik"
 	@echo "make portal        Start the portal locally in the foreground"
 	@echo "make portal-token  Print the local portal write token path"
@@ -63,6 +68,15 @@ restart: down
 
 infra-up:
 	./devctl infra-up
+
+tls-init:
+	./devctl tls init
+
+tls-trust:
+	./devctl tls trust
+
+tls-untrust:
+	./devctl tls untrust
 
 infra-down:
 	$(COMPOSE) -p $(TRAEFIK_PROJECT) -f $(TRAEFIK_COMPOSE) down
@@ -141,6 +155,12 @@ release-check:
 	./devctl preview examples/fixtures/python-api
 	./devctl preview examples/fixtures/go-api
 	$(MAKE) demo-preview
+
+install-guided:
+	sh scripts/install.sh
+
+uninstall-guided:
+	sh uninstall.sh
 
 install-rehearsal:
 	pnpm run clean-install:rehearse
