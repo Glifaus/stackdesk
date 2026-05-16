@@ -19,7 +19,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample verify verify-urls release-check install-local uninstall-local
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence verify verify-urls release-check install-local uninstall-local
 
 help:
 	@echo "StackDesk"
@@ -29,6 +29,7 @@ help:
 	@echo "make restart       Restart Traefik and the containerized portal"
 	@echo "make status        Show infra, portal, and registered project status"
 	@echo "make verify        Run the local harness"
+	@echo "make portal-evidence Validate portal visual evidence and public assets"
 	@echo "make release-check Run the private release quality gate"
 	@echo "make install-local Install the stackdesk-devctl symlink"
 	@echo "make uninstall-local Remove the stackdesk-devctl symlink"
@@ -100,6 +101,9 @@ demo-status:
 
 dogfood-sample:
 	node scripts/dogfood-sample-workspace.mjs
+
+portal-evidence:
+	pnpm run portal:evidence
 
 verify:
 	pnpm run verify

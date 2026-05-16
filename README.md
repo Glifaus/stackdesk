@@ -8,6 +8,8 @@ It is built for developers who keep several local projects alive at once and wan
 
 ## Product Preview
 
+![StackDesk empty workspace](docs/assets/screenshots/empty-workspace.png)
+
 ![StackDesk dashboard](docs/assets/screenshots/dashboard.png)
 
 ![StackDesk onboarding preview](docs/assets/screenshots/onboarding-preview.png)
@@ -174,7 +176,7 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 pnpm run verify
 ```
 
-The harness checks JavaScript syntax, supply-chain policy, Compose config, registry safety, project scanning, dry runs, schema validation, path boundaries, recipes and mode switching behavior.
+The harness checks JavaScript syntax, supply-chain policy, portal visual evidence, Compose config, registry safety, project scanning, dry runs, schema validation, path boundaries, recipes and mode switching behavior.
 
 The same harness runs in GitHub Actions for pushes and pull requests.
 

@@ -158,9 +158,9 @@ function capabilityLabel(value) {
     mailpit: 'Mailpit',
     python: 'Python',
     scan: 'Scan',
-    start: 'Start',
+    start: 'Arrancar',
     status: 'Status',
-    stop: 'Stop',
+    stop: 'Parar',
     traefik: 'Traefik',
     vite: 'Vite',
   }[value] ?? value;
@@ -170,13 +170,13 @@ function renderSummary() {
   const summary = state.summary;
   const projects = state.projects;
   const byState = summary?.projectsByState ?? {};
-  const attention = (byState.partial ?? 0) + (byState.misconfigured ?? 0);
+  const attention = attentionItems().length;
   const traefikState = state.system?.traefik?.state ?? 'unknown';
   const services = summary?.services ?? { total: 0, running: 0, unhealthy: 0 };
 
   summaryEl.innerHTML = [
     metricCard('Proyectos', summary?.totalProjects ?? projects.length, `${byState.running ?? 0} activos`, 'running'),
-    metricCard('Atencion', attention, attention ? 'Hay algo que revisar' : 'Todo tranquilo', attention ? 'partial' : 'running'),
+    metricCard('Atencion', attention, attention ? `${attention} items` : 'Todo tranquilo', attention ? 'partial' : 'running'),
     metricCard('Servicios', `${services.running}/${services.total}`, `${services.unhealthy ?? 0} unhealthy`, services.unhealthy ? 'partial' : 'running'),
     metricCard('Traefik', stateLabel(traefikState), 'Puerto 80 y red web', traefikState),
   ].join('');
@@ -212,11 +212,94 @@ function renderSystem() {
       <span class="status-badge ${escapeHtml(traefik.state ?? 'stopped')}">Traefik ${escapeHtml(stateLabel(traefik.state))}</span>
       <span class="status-badge running">Portal activo</span>
     </div>
+    ${renderAttentionList()}
     ${events.length ? `
       <div class="event-list">
         ${events.slice(0, 3).map((event) => `<span class="project-meta">${escapeHtml(event.type)} · ${escapeHtml(event.at)}</span>`).join('')}
       </div>
     ` : ''}
+  `;
+}
+
+function attentionItems() {
+  const items = [];
+  const traefikState = state.system?.traefik?.state ?? 'unknown';
+
+  if (traefikState !== 'running') {
+    items.push({
+      tone: 'partial',
+      title: 'Traefik',
+      detail: 'Las rutas .test esperan a la infraestructura.',
+    });
+  }
+
+  for (const project of state.projects) {
+    if (project.state === 'misconfigured') {
+      items.push({
+        tone: 'misconfigured',
+        title: project.name ?? project.id,
+        detail: 'Configuracion incompleta o no legible.',
+      });
+    } else if (project.state === 'partial') {
+      items.push({
+        tone: 'partial',
+        title: project.name ?? project.id,
+        detail: 'Algunos servicios necesitan revision.',
+      });
+    }
+
+    if (project.modeStatus && project.modeStatus.matches === false) {
+      items.push({
+        tone: 'partial',
+        title: project.name ?? project.id,
+        detail: `Modo activo desalineado: ${project.modeStatus.detectedMode ?? 'custom'}.`,
+      });
+    }
+
+    if ((project.serviceSummary?.unhealthy ?? 0) > 0) {
+      items.push({
+        tone: 'misconfigured',
+        title: project.name ?? project.id,
+        detail: `${project.serviceSummary.unhealthy} servicios unhealthy.`,
+      });
+    }
+  }
+
+  return items;
+}
+
+function renderAttentionList() {
+  const items = attentionItems();
+  const visibleItems = items.slice(0, 5);
+
+  if (!items.length) {
+    return `
+      <div class="attention-panel" data-state="clear">
+        <div class="attention-head">
+          <strong>Atencion</strong>
+          <span class="status-badge running">Limpio</span>
+        </div>
+        <p>Sin incidencias en el inventario actual.</p>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="attention-panel" data-state="active">
+      <div class="attention-head">
+        <strong>Atencion</strong>
+        <span class="status-badge partial">${escapeHtml(items.length)} items</span>
+      </div>
+      <div class="attention-list">
+        ${visibleItems.map((item) => `
+          <div class="attention-item" data-tone="${escapeHtml(item.tone)}">
+            <strong>${escapeHtml(item.title)}</strong>
+            <span>${escapeHtml(item.detail)}</span>
+          </div>
+        `).join('')}
+        ${items.length > visibleItems.length ? `<span class="project-meta">+${escapeHtml(items.length - visibleItems.length)} mas</span>` : ''}
+      </div>
+    </div>
   `;
 }
 
@@ -226,13 +309,49 @@ function systemLink(label, url) {
 
 function renderProjects() {
   if (!state.projects.length) {
-    projectsEl.innerHTML = '<div class="empty-state">No hay proyectos registrados todavia.</div>';
+    projectsEl.innerHTML = renderEmptyState();
     projectCountEl.textContent = '0 proyectos registrados.';
     return;
   }
 
   projectCountEl.textContent = `${state.projects.length} proyectos registrados.`;
   projectsEl.innerHTML = state.projects.map(renderProjectCard).join('');
+}
+
+function renderEmptyState() {
+  const root = state.summary?.root ?? state.system?.registry?.root ?? 'Workspace';
+  const recipes = state.system?.recipes?.length ?? 0;
+  const traefikState = state.system?.traefik?.state ?? 'unknown';
+  const portalUrl = state.system?.portal?.urls?.fallback ?? 'http://127.0.0.1:7777';
+
+  return `
+    <section class="empty-workspace">
+      <div class="empty-hero">
+        <span class="eyebrow">Workspace limpio</span>
+        <h3>Listo para conectar el primer stack local.</h3>
+        <p>${escapeHtml(compactPath(root))}</p>
+      </div>
+      <div class="empty-facts">
+        ${emptyFact('Traefik', stateLabel(traefikState), '.test routes', traefikState)}
+        ${emptyFact('Portal', 'Activo', portalUrl.replace(/^https?:\/\//, ''), 'running')}
+        ${emptyFact('Recetas', recipes, 'Compose, Node, Python, Go, Sail', 'running')}
+      </div>
+      <div class="empty-actions">
+        <button class="button primary" data-empty-action="focus-scan" type="button">Añadir proyecto</button>
+        <button class="button secondary" data-empty-action="refresh" type="button">Refrescar estado</button>
+      </div>
+    </section>
+  `;
+}
+
+function emptyFact(label, value, note, tone) {
+  return `
+    <div class="empty-fact" data-tone="${escapeHtml(tone)}">
+      <span>${escapeHtml(label)}</span>
+      <strong>${escapeHtml(value)}</strong>
+      <small>${escapeHtml(note)}</small>
+    </div>
+  `;
 }
 
 function renderProjectCard(project) {
@@ -296,10 +415,10 @@ function renderProjectCard(project) {
         </div>
 
         <div class="row-actions">
-          ${actionButton(project, 'start', 'Start', 'primary')}
-          ${actionButton(project, 'restart', 'Restart', 'secondary')}
-          ${actionButton(project, 'stop', 'Stop', 'danger')}
-          <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verify</button>
+          ${primaryProjectAction(project, activeUrl)}
+          ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
+          ${actionButton(project, 'stop', 'Parar', 'danger')}
+          <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verificar</button>
           <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button">Logs</button>
           <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Detalle</button>
         </div>
@@ -307,6 +426,18 @@ function renderProjectCard(project) {
       </div>
     </article>
   `;
+}
+
+function primaryProjectAction(project, activeUrl) {
+  if (project.state === 'running' && activeUrl) {
+    return `
+      <a class="button primary" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer">
+        Abrir
+      </a>
+    `;
+  }
+
+  return actionButton(project, 'start', 'Arrancar', 'primary');
 }
 
 function actionButton(project, action, label, tone = 'secondary') {
@@ -354,7 +485,7 @@ function actionHint(project, action) {
     return 'El proyecto ya esta activo.';
   }
   if (action === 'restart') {
-    return project?.state === 'stopped' ? 'El proyecto esta parado; usa Start.' : 'No disponible con el estado actual.';
+    return project?.state === 'stopped' ? 'El proyecto esta parado; usa Arrancar.' : 'No disponible con el estado actual.';
   }
   if (action === 'stop') {
     return 'El proyecto no esta arrancado.';
@@ -494,9 +625,9 @@ function showProjectDetail(project, extra = null) {
         ${field('URL principal', primaryUrl(project) ?? 'Sin URL')}
       </div>
       <div class="dialog-action-row">
-        ${actionButton(project, 'start', 'Start', 'primary')}
-        ${actionButton(project, 'restart', 'Restart', 'secondary')}
-        ${actionButton(project, 'stop', 'Stop', 'danger')}
+        ${primaryProjectAction(project, primaryUrl(project))}
+        ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
+        ${actionButton(project, 'stop', 'Parar', 'danger')}
         ${actionButton(project, 'switch-traefik', 'Traefik', 'secondary')}
         ${actionButton(project, 'switch-localhost', 'Localhost', 'secondary')}
       </div>
@@ -813,6 +944,12 @@ function renderDiffPreview(diffs) {
 }
 
 projectsEl.addEventListener('click', async (event) => {
+  const emptyButton = event.target.closest('button[data-empty-action]');
+  if (emptyButton) {
+    await handleEmptyAction(emptyButton.dataset.emptyAction);
+    return;
+  }
+
   const button = event.target.closest('button[data-action]');
   if (!button) {
     return;
@@ -828,6 +965,18 @@ projectsEl.addEventListener('click', async (event) => {
     button.classList.remove('is-loading');
   }
 });
+
+async function handleEmptyAction(action) {
+  if (action === 'focus-scan') {
+    $('#scan-path').focus();
+    scanForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+
+  if (action === 'refresh') {
+    await refresh({ silent: true });
+  }
+}
 
 detailBody.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-action]');
