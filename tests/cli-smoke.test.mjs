@@ -181,6 +181,46 @@ test('registry starts empty in a fresh workspace', () => {
   assert.deepEqual(registry.projects, []);
 });
 
+test('help works as a first-class CLI entry point', () => {
+  const globalHelp = runDevctl(['--help']);
+  const noArgsHelp = runDevctl([]);
+  const helpCommand = runDevctl(['help']);
+
+  assert.match(globalHelp, /StackDesk devctl/);
+  assert.match(globalHelp, /Commands:/);
+  assert.match(globalHelp, /onboard/);
+  assert.match(globalHelp, /registry/);
+  assert.match(globalHelp, /Safety:/);
+  assert.match(noArgsHelp, /StackDesk devctl/);
+  assert.equal(helpCommand, globalHelp);
+});
+
+test('command help works from help topic and command flag', () => {
+  const switchHelp = runDevctl(['help', 'switch']);
+  const scanHelp = runDevctl(['scan', '--help']);
+  const statusHelp = runDevctl(['status', '--help']);
+  const logsHelp = runDevctl(['logs', '--help']);
+  const onboardHelp = runDevctl(['onboard', '--help']);
+
+  assert.match(switchHelp, /Switch a registered project between Traefik and localhost modes/);
+  assert.match(switchHelp, /--mode <mode>/);
+  assert.match(scanHelp, /Inspect a project path without writing files/);
+  assert.match(scanHelp, /\.\/devctl scan <path>/);
+  assert.match(statusHelp, /\.\/devctl status \[id\]/);
+  assert.match(logsHelp, /--service <name>/);
+  assert.match(logsHelp, /--tail <lines>/);
+  assert.match(onboardHelp, /--dry-run/);
+  assert.match(onboardHelp, /--host <host>/);
+});
+
+test('unknown command points users back to help', () => {
+  const result = runDevctlResult(['not-a-command']);
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unknown command: not-a-command/);
+  assert.match(result.stderr, /Run \.\/devctl --help to see commands/);
+});
+
 test('status handles an empty workspace', () => {
   const workspace = tempWorkspace();
   const output = runDevctl(['status'], { workspaceRoot: workspace });
