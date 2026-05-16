@@ -72,7 +72,7 @@ for (const selector of ['.empty-workspace', '.attention-panel', '.verify-evidenc
 }
 
 const app = readText('dev-portal/public/app.js');
-for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderVerificationEvidence', 'renderDemoUsers', 'primaryProjectAction']) {
+for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderVerificationEvidence', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
   check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
 }
 

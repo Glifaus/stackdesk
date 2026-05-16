@@ -830,6 +830,7 @@ function renderScanOverview(result, preview, existing) {
 
       ${recipe?.description ? `<p class="recipe-copy">${escapeHtml(recipe.description)}</p>` : ''}
       ${renderDetectedPorts(result)}
+      ${renderPortConflicts(preview ?? result)}
       ${renderCapabilityChips(result.capabilities)}
     </section>
   `;
@@ -890,6 +891,30 @@ function renderPortItem(name, value) {
   `;
 }
 
+function renderPortConflicts(source) {
+  const conflicts = source?.portConflicts ?? [];
+  if (!conflicts.length) {
+    return '';
+  }
+
+  const suggestions = source?.suggestedLocalhostPorts ?? {};
+
+  return `
+    <div class="port-panel" data-tone="warning">
+      <span class="port-label">Conflictos localhost</span>
+      <div class="port-grid">
+        ${conflicts.map((conflict) => `
+          <div class="port-item">
+            <strong>${escapeHtml(`:${conflict.port}`)}</strong>
+            <span>${escapeHtml(`${conflict.role} coincide con ${conflict.projectId}`)}</span>
+            <small>${suggestions[conflict.role] ? `Sugerido ${escapeHtml(suggestions[conflict.role])}` : escapeHtml(conflict.conflictingRole ?? 'registrado')}</small>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderCapabilityChips(capabilities = []) {
   if (!capabilities.length) {
     return '';
@@ -945,6 +970,7 @@ function renderPlanPreview(preview) {
         ${planMetric('Escrituras', preview.summary.writeCount, 'archivos/registry')}
         ${planMetric('Comandos', preview.summary.commandCount, commands.length ? 'stop/up previstos' : 'sin ejecucion')}
         ${planMetric('Rollback', preview.summary.rollbackReady ? 'Listo' : 'Revisar', 'snapshots antes de escribir')}
+        ${preview.summary.localhostPortConflicts ? planMetric('Puertos', preview.summary.localhostPortConflicts, 'conflictos localhost') : ''}
       </div>
 
       <div class="plan-timeline">

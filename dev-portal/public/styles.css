@@ -496,6 +496,11 @@ input {
   gap: 8px;
 }
 
+.port-panel[data-tone="warning"] .port-item {
+  background: rgba(196, 117, 20, 0.08);
+  border-color: rgba(196, 117, 20, 0.32);
+}
+
 .port-label {
   font-weight: 800;
   text-transform: uppercase;

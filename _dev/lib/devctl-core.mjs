@@ -1398,8 +1398,13 @@ export function scanProject(inputPath) {
     hasPythonApi,
     hasGoApi,
   });
-
-  return {
+  const baseWarnings = [
+    !composeFile ? 'No compose file found.' : null,
+    !appService ? 'Could not detect an application service.' : null,
+    !hasEnv ? 'No .env file found.' : null,
+    hasTraefikOverride ? null : 'No Traefik override detected.',
+  ].filter(Boolean);
+  const baseScan = {
     path: projectPath,
     id: detectedId,
     name: titleCase(detectedName),
@@ -1420,12 +1425,16 @@ export function scanProject(inputPath) {
     hasTraefikOverride,
     detectedPorts,
     needsReview: !composeFile || !appService || !hasEnv,
-    warnings: [
-      !composeFile ? 'No compose file found.' : null,
-      !appService ? 'Could not detect an application service.' : null,
-      !hasEnv ? 'No .env file found.' : null,
-      hasTraefikOverride ? null : 'No Traefik override detected.',
-    ].filter(Boolean),
+    reviewWarnings: baseWarnings,
+  };
+  const candidate = buildProjectFromScan(baseScan);
+  const portCheck = projectPortCheck(candidate);
+
+  return {
+    ...baseScan,
+    portConflicts: portCheck.conflicts,
+    suggestedLocalhostPorts: portCheck.suggestions,
+    warnings: [...new Set([...baseWarnings, ...portCheck.warnings])],
   };
 }
 
@@ -1436,9 +1445,11 @@ export function addProject(inputPath, options = {}) {
   }
 
   const project = buildProjectFromScan(scan, options);
+  const portCheck = projectPortCheck(project);
+  const warnings = [...new Set([...(scan.reviewWarnings ?? scan.warnings), ...portCheck.warnings])];
 
   if (isDryRun(options)) {
-    return planAddProject(project, { warnings: scan.warnings, replace: options.replace });
+    return planAddProject(project, { warnings, replace: options.replace });
   }
 
   return withWorkspaceLock(() => {
@@ -1449,6 +1460,8 @@ export function addProject(inputPath, options = {}) {
 
 export function previewProjectOnboarding(inputPath, options = {}) {
   const scan = scanProject(inputPath);
+  const candidateProject = buildProjectFromScan(scan, options);
+  const candidatePortCheck = projectPortCheck(candidateProject);
   const existing = readRegistry().projects.find((project) => project.id === (options.id ?? scan.id) || project.path === scan.path);
 
   if (scan.needsReview && !options.force) {
@@ -1459,13 +1472,17 @@ export function previewProjectOnboarding(inputPath, options = {}) {
       ready: false,
       reason: 'Project needs review before StackDesk can prepare it.',
       scan,
-      warnings: scan.warnings,
+      warnings: [...new Set([...(scan.reviewWarnings ?? scan.warnings), ...candidatePortCheck.warnings])],
+      portConflicts: candidatePortCheck.conflicts,
+      suggestedLocalhostPorts: candidatePortCheck.suggestions,
       project: null,
       plans: [],
       summary: {
         writeCount: 0,
         commandCount: 0,
         risk: 'none',
+        localhostPortConflicts: candidatePortCheck.conflicts.length,
+        suggestedLocalhostPorts: candidatePortCheck.suggestions,
       },
     };
   }
@@ -1479,19 +1496,25 @@ export function previewProjectOnboarding(inputPath, options = {}) {
       ready: false,
       reason: `Project is already registered: ${project.id}`,
       scan,
-      warnings: scan.warnings,
+      warnings: [...new Set([...(scan.reviewWarnings ?? scan.warnings), ...candidatePortCheck.warnings])],
+      portConflicts: candidatePortCheck.conflicts,
+      suggestedLocalhostPorts: candidatePortCheck.suggestions,
       project: projectApiDetails(project),
       plans: [],
       summary: {
         writeCount: 0,
         commandCount: 0,
         risk: 'none',
+        localhostPortConflicts: candidatePortCheck.conflicts.length,
+        suggestedLocalhostPorts: candidatePortCheck.suggestions,
       },
     };
   }
 
-  const project = buildProjectFromScan(scan, options);
-  const addPlan = planAddProject(project, { warnings: scan.warnings, replace: options.replace });
+  const project = candidateProject;
+  const portCheck = candidatePortCheck;
+  const warnings = [...new Set([...(scan.reviewWarnings ?? scan.warnings), ...portCheck.warnings])];
+  const addPlan = planAddProject(project, { warnings, replace: options.replace });
   const preparePlan = createOperationPlan('prepare', {
     writes: planPrepareWrites(project),
   });
@@ -1511,9 +1534,11 @@ export function previewProjectOnboarding(inputPath, options = {}) {
     reason: null,
     scan,
     warnings: [...new Set(plans.flatMap((plan) => plan.warnings ?? []))],
+    portConflicts: portCheck.conflicts,
+    suggestedLocalhostPorts: portCheck.suggestions,
     project: projectApiDetails(project),
     plans,
-    summary: summarizeCombinedPlans(plans),
+    summary: summarizeCombinedPlansWithPorts(plans, portCheck),
   };
 }
 
@@ -1589,12 +1614,199 @@ function summarizeCombinedPlans(plans) {
   };
 }
 
+function summarizeCombinedPlansWithPorts(plans, portCheck) {
+  return {
+    ...summarizeCombinedPlans(plans),
+    localhostPortConflicts: portCheck.conflicts.length,
+    suggestedLocalhostPorts: portCheck.suggestions,
+  };
+}
+
+function projectPortCheck(project) {
+  const registry = safeReadRegistryForPortChecks();
+  const conflicts = registry ? findLocalhostPortConflicts(project, registry) : [];
+  const suggestions = registry ? suggestLocalhostPorts(project, registry, conflicts) : {};
+  const registryWarning = registry ? [] : ['Could not check localhost port collisions because the workspace registry is not readable.'];
+
+  return {
+    conflicts,
+    suggestions,
+    warnings: [
+      ...registryWarning,
+      ...portConflictWarnings(conflicts),
+    ],
+  };
+}
+
+function safeReadRegistryForPortChecks() {
+  try {
+    return readRegistry();
+  } catch {
+    return null;
+  }
+}
+
+function localhostPortEntries(project) {
+  const ports = { ...(project.localhostPorts ?? {}) };
+  const urlPort = localhostPortFromUrl(project.urls?.localhost);
+  if (!ports.app && urlPort) {
+    ports.app = urlPort;
+  }
+
+  return Object.entries(ports)
+    .map(([role, value]) => ({
+      role,
+      port: Number(value),
+    }))
+    .filter((entry) => Number.isInteger(entry.port) && entry.port > 0 && entry.port <= 65535)
+    .sort((left, right) => left.port - right.port || left.role.localeCompare(right.role));
+}
+
+function localhostPortFromUrl(url) {
+  if (!url) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(url);
+    if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname)) {
+      return null;
+    }
+    if (parsed.port) {
+      return integerPortOrNull(parsed.port);
+    }
+    if (parsed.protocol === 'http:') {
+      return 80;
+    }
+    if (parsed.protocol === 'https:') {
+      return 443;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function findLocalhostPortConflicts(project, registry) {
+  const candidateEntries = localhostPortEntries(project);
+  if (!candidateEntries.length) {
+    return [];
+  }
+
+  const conflicts = [];
+  for (const entry of registry.projects ?? []) {
+    let existing;
+    try {
+      existing = normalizeProject(entry);
+    } catch {
+      continue;
+    }
+
+    if (existing.path === project.path) {
+      continue;
+    }
+
+    const existingEntries = localhostPortEntries(existing);
+    for (const candidate of candidateEntries) {
+      for (const current of existingEntries) {
+        if (candidate.port !== current.port) {
+          continue;
+        }
+
+        conflicts.push({
+          port: candidate.port,
+          role: candidate.role,
+          projectId: existing.id,
+          projectName: existing.name,
+          projectPath: existing.path,
+          conflictingRole: current.role,
+          message: `localhost:${candidate.port} (${candidate.role}) is already used by ${existing.id} (${current.role}).`,
+        });
+      }
+    }
+  }
+
+  return conflicts.sort((left, right) => (
+    left.port - right.port
+    || left.projectId.localeCompare(right.projectId)
+    || left.role.localeCompare(right.role)
+  ));
+}
+
+function suggestLocalhostPorts(project, registry, conflicts) {
+  if (!conflicts.length) {
+    return {};
+  }
+
+  const usedPorts = new Set();
+  for (const entry of registry.projects ?? []) {
+    let existing;
+    try {
+      existing = normalizeProject(entry);
+    } catch {
+      continue;
+    }
+
+    if (existing.path === project.path) {
+      continue;
+    }
+
+    for (const portEntry of localhostPortEntries(existing)) {
+      usedPorts.add(portEntry.port);
+    }
+  }
+
+  const conflictedRoles = new Set(conflicts.map((conflict) => conflict.role));
+  const candidateEntries = localhostPortEntries(project);
+  for (const entry of candidateEntries) {
+    if (!conflictedRoles.has(entry.role)) {
+      usedPorts.add(entry.port);
+    }
+  }
+
+  const suggestions = {};
+  for (const entry of candidateEntries) {
+    if (!conflictedRoles.has(entry.role)) {
+      continue;
+    }
+
+    let suggested = entry.port;
+    do {
+      suggested += 1;
+    } while (suggested <= 65535 && (usedPorts.has(suggested) || Object.values(suggestions).includes(suggested)));
+
+    if (suggested <= 65535) {
+      suggestions[entry.role] = suggested;
+      usedPorts.add(suggested);
+    }
+  }
+
+  return suggestions;
+}
+
+function portConflictWarnings(conflicts) {
+  if (!conflicts.length) {
+    return [];
+  }
+
+  return conflicts.map((conflict) => (
+    `Localhost port ${conflict.port} (${conflict.role}) conflicts with ${conflict.projectId} (${conflict.conflictingRole}).`
+  ));
+}
+
 function buildProjectFromScan(scan, options = {}) {
   const recipe = scan.recipe;
   const webPort = Number(options.webPort ?? scan.detectedPorts?.app?.container ?? defaultWebPortForRecipe(recipe));
   const appPort = Number(options.appPort ?? scan.detectedPorts?.app?.host ?? defaultLocalhostPortForRecipe(recipe));
   const vitePort = Number(options.vitePort ?? scan.detectedPorts?.vite?.container ?? 5173);
   const viteHostPort = Number(options.viteHostPort ?? scan.detectedPorts?.vite?.host ?? vitePort);
+  const mailpit = scan.detectedPorts?.mailpit ?? {};
+  const localhostPorts = compactObject({
+    app: appPort,
+    ...(recipe === 'laravel-sail' ? { vite: viteHostPort } : {}),
+    ...(recipe === 'laravel-sail' && mailpit.smtp ? { mailSmtp: mailpit.smtp } : {}),
+    ...(recipe === 'laravel-sail' && mailpit.dashboard ? { mailDashboard: mailpit.dashboard } : {}),
+  });
 
   return normalizeProject({
     id: options.id ?? scan.id,
@@ -1614,10 +1826,7 @@ function buildProjectFromScan(scan, options = {}) {
       localhost: `http://localhost:${appPort}`,
       ...(recipe === 'laravel-sail' ? { mailpit: `http://${scan.id}-mail.test` } : {}),
     },
-    localhostPorts: {
-      app: appPort,
-      vite: viteHostPort,
-    },
+    localhostPorts,
   });
 }
 
@@ -2180,7 +2389,7 @@ function generatedNodeViteEnvForMode(project, mode, { host, localhostUrl }) {
     APP_HOST: 'localhost',
     APP_PORT: String(project.localhostPorts?.app ?? project.webPort),
     VITE_HMR_HOST: 'localhost',
-    VITE_HMR_CLIENT_PORT: String(project.localhostPorts?.vite ?? project.vitePort),
+    VITE_HMR_CLIENT_PORT: String(project.localhostPorts?.app ?? project.vitePort),
     VITE_HMR_PATH: '/vite-hmr',
   };
 }
