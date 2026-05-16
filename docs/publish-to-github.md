@@ -38,8 +38,9 @@ git push origin main
 Create a private release tag when the quality bar is green:
 
 ```sh
-git tag -a v0.1.2-private -m "StackDesk v0.1.2 private release candidate"
-git push origin v0.1.2-private
+git tag -a v0.1.3-private -m "StackDesk v0.1.3 private release candidate"
+git push origin v0.1.3-private
+gh release create v0.1.3-private --repo Glifaus/stackdesk --title "StackDesk v0.1.3 private release candidate" --notes-file docs/releases/v0.1.3-private.md
 ```
 
 ## Public/Open-Source Later

@@ -5,9 +5,14 @@ import path from 'node:path';
 import YAML from 'yaml';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
+const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 const sourceWorkspace = path.join(repoRoot, 'examples', 'sample-workspace');
 const keepWorkspace = process.argv.includes('--keep-workspace');
 const requirePortal = process.argv.includes('--require-portal') || process.env.STACKDESK_DOGFOOD_REQUIRE_PORTAL === '1';
+const portalPort = process.env.DEV_PORTAL_PORT ?? '7777';
+const portalBase = new URL(process.env.STACKDESK_PORTAL_URL ?? `http://127.0.0.1:${portalPort}`);
+const allowExternalPortal = process.env.STACKDESK_PORTAL_SMOKE_ALLOW_EXTERNAL === '1'
+  || process.env.STACKDESK_DOGFOOD_ALLOW_EXTERNAL_PORTAL === '1';
 const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const workspaceRoot = fs.mkdtempSync(path.join(path.dirname(repoRoot), `stackdesk-dogfood-${suffix}-`));
 const stateDir = path.join(workspaceRoot, '.dev-workspace');
@@ -179,15 +184,64 @@ async function assertHttp(project) {
 }
 
 async function checkPortal() {
-  const result = run('curl', ['-fsS', '--max-time', '5', 'http://127.0.0.1:7777/api/overview'], { allowFailure: true });
-  if (result.status === 0) {
-    return { ok: true, url: 'http://127.0.0.1:7777/api/overview' };
+  const overviewUrl = new URL('/api/overview', portalBase).href;
+  const result = run('curl', ['-fsS', '--max-time', '5', overviewUrl], { allowFailure: true });
+  if (result.status !== 0) {
+    return {
+      ok: false,
+      url: overviewUrl,
+      error: compact(result.stderr || result.stdout),
+    };
   }
-  return {
-    ok: false,
-    url: 'http://127.0.0.1:7777/api/overview',
-    error: compact(result.stderr || result.stdout),
-  };
+
+  try {
+    const overview = JSON.parse(result.stdout);
+    const portal = overview.system?.portal;
+    const issues = [];
+
+    if (portal?.id !== 'dev-portal') {
+      issues.push('portal id is not dev-portal');
+    }
+    if (portal?.name !== 'StackDesk') {
+      issues.push('portal name is not StackDesk');
+    }
+    if (!allowExternalPortal && portal?.packageName !== packageJson.name) {
+      issues.push(`portal packageName is ${JSON.stringify(portal?.packageName)}, expected ${packageJson.name}`);
+    }
+    if (!allowExternalPortal && portal?.version !== packageJson.version) {
+      issues.push(`portal version is ${JSON.stringify(portal?.version)}, expected ${packageJson.version}`);
+    }
+
+    if (issues.length > 0) {
+      return {
+        ok: false,
+        url: overviewUrl,
+        error: issues.join('; '),
+      };
+    }
+
+    const favicon = run('curl', ['-fsSI', '--max-time', '5', new URL('/favicon.svg', portalBase).href], { allowFailure: true });
+    if (favicon.status !== 0) {
+      return {
+        ok: false,
+        url: overviewUrl,
+        error: compact(favicon.stderr || favicon.stdout),
+      };
+    }
+
+    return {
+      ok: true,
+      url: overviewUrl,
+      externalPortalAllowed: allowExternalPortal,
+      version: portal?.version ?? null,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      url: overviewUrl,
+      error: error.message,
+    };
+  }
 }
 
 async function retry(label, check, attempts = 30) {

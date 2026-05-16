@@ -8,7 +8,7 @@ There is no stable public release yet. Private release-candidate tags may exist,
 
 ## Reporting A Vulnerability
 
-Until a public security contact is configured, please open a private report through GitHub Security Advisories after the repository is published.
+Please open a private report through GitHub Security Advisories for the repository. If you are testing from a private fork or do not have access to advisories, contact the maintainer privately before sharing details.
 
 Do not include secrets, tokens, private `.env` files, database dumps or customer data in public issues.
 
@@ -21,7 +21,9 @@ Core safety expectations:
 - destructive Docker/database actions are not available by default
 - secrets are redacted from API summaries, events and screenshots
 - portal write requests require a local token in `Authorization: Bearer <token>` or `X-StackDesk-Write-Token`
-- write actions should have backups and eventually dry-run previews
+- onboarding and mode-switch writes expose dry-run previews with sanitized diffs and rollback metadata
+- portal mode-switch apply requests require a fresh preview digest, so stale plans are rejected
+- write actions use backups and rollback-on-write-failure where StackDesk modifies project files
 
 ## Docker Socket Warning
 
@@ -42,11 +44,12 @@ StackDesk accepts read requests without a token, but every `POST`, `PUT`, `PATCH
 Token sources:
 
 - `DEV_PORTAL_WRITE_TOKEN`, if set.
-- `.dev-workspace/portal-write-token`, generated automatically with `0600` permissions.
+- `DEV_PORTAL_WRITE_TOKEN_FILE`, if set, pointing to a local token file.
+- `.dev-workspace/portal-write-token`, generated automatically with `0600` permissions when no explicit token source is provided.
 
 Accepted headers:
 
 - `Authorization: Bearer <token>`
 - `X-StackDesk-Write-Token: <token>`
 
-The browser dashboard stores the token only in `sessionStorage` after a local unlock prompt. The token is not returned by `/api/overview`, `/api/system`, events or logs.
+The browser dashboard stores the token only in `sessionStorage` after a local unlock prompt. The token value is not returned by `/api/overview`, `/api/system`, events or logs. Portal metadata may include the token file path so local operators can find the generated credential.

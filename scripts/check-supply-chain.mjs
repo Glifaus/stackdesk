@@ -119,10 +119,15 @@ function walkFiles(dir) {
 
 function checkWorkflows() {
   const workflows = walkFiles(WORKFLOW_DIR).filter((filePath) => /\.(ya?ml)$/u.test(filePath));
+  const actionUsePattern = /^\s*uses:\s*([^@\s]+)@([^\s#]+)/gmu;
 
   for (const workflowPath of workflows) {
     const relativePath = path.relative(ROOT, workflowPath);
     const text = fs.readFileSync(workflowPath, 'utf8');
+    const executableLines = text
+      .split('\n')
+      .filter((line) => !line.includes('grep -RInE'))
+      .join('\n');
     const safetyScanIndex = text.indexOf('- name: Safety scan');
     const verifyIndex = text.indexOf('- name: Verify');
 
@@ -138,14 +143,22 @@ function checkWorkflows() {
     if (/\bnpm\s+(ci|install|publish|run)\b/u.test(text)) {
       fail(`${relativePath} must use pnpm, not npm.`);
     }
+    if (/\bdocker\s+compose\b[^\n]*\bdown\b[^\n]*(?:^|\s)(?:-v|--volumes)(?=\s|$)|\bmigrate:fresh\b|\bdb:wipe\b|\bDROP DATABASE\b/gmu.test(executableLines)) {
+      fail(`${relativePath} must not run destructive Docker or database commands.`);
+    }
     if (/\bdangerouslyAllowAllBuilds\s*:\s*true\b/u.test(text)) {
       fail(`${relativePath} must not enable dangerouslyAllowAllBuilds.`);
     }
     if (!/\bnode-version\s*:\s*22\.13\.0\b/u.test(text)) {
       fail(`${relativePath} must run CI with Node.js 22.13.0.`);
     }
+    for (const [, actionName, actionRef] of text.matchAll(actionUsePattern)) {
+      if (!/^[0-9a-f]{40}$/u.test(actionRef)) {
+        fail(`${relativePath} must pin ${actionName} to a commit SHA, found ${actionRef}.`);
+      }
+    }
     if (!/pnpm\/action-setup@[0-9a-f]{40}/u.test(text)) {
-      fail(`${relativePath} must pin pnpm/action-setup to a commit SHA.`);
+      fail(`${relativePath} must use pnpm/action-setup pinned to a commit SHA.`);
     }
     if (safetyScanIndex === -1 || verifyIndex === -1 || safetyScanIndex > verifyIndex) {
       fail(`${relativePath} must run Safety scan before Verify.`);

@@ -58,13 +58,13 @@ curl -fsS http://127.0.0.1:7777/api/overview
 curl -fsSI http://127.0.0.1:7777/favicon.svg
 ```
 
-The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract, event redaction, demo credential redaction, portal verification evidence contracts and the Workspace health interaction from `Comprobar` to `Ver reporte`.
+The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract, read-only mode-switch previews, stale switch-plan rejection, localhost port-conflict evidence, event redaction, demo credential redaction, portal verification evidence contracts and the Workspace health interaction from `Comprobar` to `Ver reporte`.
 
 Safety checks:
 
 ```sh
-rg -n "down -v|migrate:fresh|db:wipe|DROP DATABASE" .
-rg -n "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --glob '!docs/release-quality-bar.md' .
+rg -n "docker\\s+compose.*down.*(^|\\s)(-v|--volumes)(\\s|$)|migrate:fresh|db:wipe|DROP DATABASE" --glob '!docs/**' --glob '!.github/**' --glob '!scripts/check-supply-chain.mjs' .
+rg -n "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --glob '!docs/**' --glob '!.github/**' --glob '!pnpm-lock.yaml' .
 ```
 
 Visual checks:
@@ -120,6 +120,8 @@ Before a public release, run at least one real local walkthrough:
 ```sh
 make demo-init
 make demo-preview
+make portal-smoke
+make runtime-smoke
 make dogfood-sample
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl onboard hello-web --mode traefik --start
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl onboard node-health-api --mode traefik --start
@@ -127,6 +129,12 @@ DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl status
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl verify
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl doctor
 curl -fsS http://127.0.0.1:7777/api/overview
+```
+
+When reusing an already-running compatible StackDesk portal instead of the current checkout's container, make the exception explicit:
+
+```sh
+STACKDESK_PORTAL_SMOKE_ALLOW_EXTERNAL=1 make runtime-smoke
 ```
 
 Evidence should note whether Traefik-routed services avoid direct inherited host port publishing.

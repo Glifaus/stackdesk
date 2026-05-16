@@ -19,7 +19,9 @@ It is built for developers who keep several local projects alive at once and wan
 - One dashboard for many local Compose-backed projects.
 - Traefik `.test` URLs without hand-editing every project.
 - Project onboarding previews before StackDesk writes files.
+- Read-only mode-switch previews before Traefik/localhost changes are applied.
 - Rollback for already-applied file writes if onboarding fails halfway.
+- Backup history and actionable project insights in the dashboard.
 - Recipes for common stack shapes instead of Laravel-only assumptions.
 - CLI and portal share the same safety model.
 
@@ -204,6 +206,8 @@ The same harness runs in GitHub Actions for pushes and pull requests.
 - [Brand System](docs/brand.md)
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
+- [Private Release v0.1.3](docs/private-release-v0.1.3.md)
+- [Release Notes v0.1.3 Private](docs/releases/v0.1.3-private.md)
 - [Private Release v0.1.2](docs/private-release-v0.1.2.md)
 - [Release Notes v0.1.2 Private](docs/releases/v0.1.2-private.md)
 - [Private Release v0.1.1](docs/private-release-v0.1.1.md)

@@ -125,8 +125,11 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   const overview = await requestServer(server, 'GET', '/api/overview');
   assert.equal(overview.status, 200);
   const payload = JSON.parse(overview.body);
+  const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
   assert.equal(payload.summary.totalProjects, 0);
   assert.deepEqual(payload.projects, []);
+  assert.equal(payload.system.portal.packageName, packageJson.name);
+  assert.equal(payload.system.portal.version, packageJson.version);
   assert.equal(payload.system.portal.security.writeTokenRequired, true);
   assert.equal(fs.existsSync(path.join(stateDir, 'portal-write-token')), true);
 

@@ -9,14 +9,17 @@ This project is early, so the best contributions are the ones that make the core
 Run:
 
 ```sh
-npm run verify
+pnpm run verify
 ```
 
 This currently checks:
 
 - JavaScript syntax
+- supply-chain policy
+- portal visual and interaction evidence
 - Traefik and portal Compose configuration
 - CLI smoke tests with temporary workspaces
+- portal API/security tests
 
 ## Contribution Areas
 
@@ -54,7 +57,10 @@ For changes that write files or run Docker commands, include:
 - backup behavior
 - why the command is safe by default
 
+## License
+
+Unless a separate agreement says otherwise, contributions are accepted under the repository license, Apache-2.0.
+
 ## Agent Workflow
 
 If using AI agents, follow [AGENTS.md](AGENTS.md). Agent output is evidence, not approval. The maintainer still owns final integration and verification.
-

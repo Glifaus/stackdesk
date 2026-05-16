@@ -39,6 +39,7 @@ const PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'http://stackde
 const PUBLIC_FALLBACK_URL = process.env.PUBLIC_FALLBACK_URL
   ?? `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PACKAGE_INFO = readPortalPackageInfo();
 const PUBLIC_DIR = path.join(HERE, 'public');
 const WRITE_TOKEN_HEADER = 'x-stackdesk-write-token';
 const WRITE_TOKEN_FILE = process.env.DEV_PORTAL_WRITE_TOKEN_FILE
@@ -66,6 +67,21 @@ function sendText(response, status, text, type = 'text/plain; charset=utf-8') {
     'Cache-Control': 'no-store',
   });
   response.end(text);
+}
+
+function readPortalPackageInfo() {
+  try {
+    const packageJson = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8'));
+    return {
+      packageName: packageJson.name ?? null,
+      version: packageJson.version ?? null,
+    };
+  } catch {
+    return {
+      packageName: null,
+      version: null,
+    };
+  }
 }
 
 function readBody(request) {
@@ -198,6 +214,8 @@ function portalStatus() {
   return {
     id: 'dev-portal',
     name: 'StackDesk',
+    packageName: PACKAGE_INFO.packageName,
+    version: PACKAGE_INFO.version,
     state: 'running',
     startedAt: SERVER_STARTED_AT.toISOString(),
     uptimeSeconds: Math.round(process.uptime()),
