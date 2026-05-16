@@ -44,6 +44,7 @@ Semantic Compose checks:
 - generated Traefik labels point at the expected internal service port
 - generated localhost mode preserves the expected direct host port
 - generated mode files pass `docker compose -f <base> -f <mode> config`
+- multi-service fixtures route only the app service; workers and databases remain without published ports
 
 Portal smoke checks:
 
@@ -80,6 +81,7 @@ Every supported recipe needs a fixture-level check for the observable Compose co
 | Recipe | Required Semantics |
 | --- | --- |
 | generic-compose | app service routes through Traefik, inherited host ports reset, no Laravel/Sail/Mailpit assumptions |
+| generic-compose multi-service | app service is selected over worker/database services, only the app is routed, auxiliary services remain internal |
 | node-vite | Vite port `5173`, HMR/assets labels, inherited host ports reset in Traefik, localhost mode preserves direct Vite access |
 | node-api | API service selected over database services, internal port `3000`, `APP_URL`/`PORT` env updates, inherited host ports reset |
 | python-api | Python hints detected, internal port `8000`, host port preserved from `.env`, no install/migration commands |
@@ -99,13 +101,8 @@ Current fixtures:
 | python-api | Python HTTP API service | Traefik and localhost |
 | go-api | Go HTTP API service | Traefik and localhost |
 | laravel-sail | Sail style app service, DB, Redis, Mailpit | Traefik and localhost |
+| multi-service | app plus worker plus database | Traefik and localhost |
 | misconfigured | validates warnings and safe failure | none |
-
-Planned fixtures:
-
-| Fixture | Purpose | Required Mode |
-| --- | --- | --- |
-| multi-service | app plus worker plus database | Traefik |
 
 ## Dogfooding Lane
 

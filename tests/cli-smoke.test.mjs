@@ -47,6 +47,13 @@ function copyLaravelSailFixture(workspace) {
   return target;
 }
 
+function copyMultiServiceFixture(workspace) {
+  const source = path.join(repoRoot, 'examples', 'fixtures', 'multi-service');
+  const target = path.join(workspace, 'multi-service');
+  fs.cpSync(source, target, { recursive: true });
+  return target;
+}
+
 function copyNodeViteFixture(workspace) {
   const source = path.join(repoRoot, 'examples', 'fixtures', 'node-vite');
   const target = path.join(workspace, 'node-vite');
@@ -193,6 +200,22 @@ test('scan detects a generic compose fixture', () => {
   assert.equal(scan.composeFile, 'compose.yaml');
   assert.equal(scan.appService, 'web');
   assert.equal(scan.hasEnv, true);
+  assert.equal(scan.needsReview, false);
+});
+
+test('scan detects a multi-service fixture and routes only the app service', () => {
+  const fixture = path.join(repoRoot, 'examples', 'fixtures', 'multi-service');
+  const output = runDevctl(['scan', fixture], { workspaceRoot: repoRoot });
+  const scan = JSON.parse(output);
+
+  assert.equal(scan.type, 'docker-compose');
+  assert.equal(scan.recipe, 'generic-compose');
+  assert.equal(scan.composeFile, 'compose.yaml');
+  assert.deepEqual([...scan.composeServices].sort(), ['app', 'db', 'worker']);
+  assert.equal(scan.appService, 'app');
+  assert.equal(scan.detectedPorts.app.host, 8090);
+  assert.equal(scan.detectedPorts.app.container, 80);
+  assert.ok(scan.capabilities.includes('traefik'));
   assert.equal(scan.needsReview, false);
 });
 
@@ -446,6 +469,15 @@ for (const fixture of [
     localhostPorts: [{ published: 8080, target: 80 }],
   },
   {
+    id: 'multi-service',
+    copy: copyMultiServiceFixture,
+    recipe: 'generic-compose',
+    service: 'app',
+    expose: ['80'],
+    localhostPorts: [{ published: 8090, target: 80 }],
+    untouchedServices: ['worker', 'db'],
+  },
+  {
     id: 'node-vite',
     copy: copyNodeViteFixture,
     recipe: 'node-vite',
@@ -538,6 +570,8 @@ for (const fixture of [
     for (const serviceName of fixture.untouchedServices ?? []) {
       assert.ok(traefikConfig.services[serviceName]);
       assert.deepEqual(servicePorts(traefikConfig, serviceName), []);
+      assert.equal(Object.keys(traefikConfig.services[serviceName].labels ?? {}).some((label) => label.startsWith('traefik.')), false);
+      assert.equal(Object.hasOwn(traefikConfig.services[serviceName].networks ?? {}, 'web'), false);
       assert.deepEqual(servicePorts(localhostConfig, serviceName), []);
     }
   });
