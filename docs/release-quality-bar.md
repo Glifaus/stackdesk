@@ -123,6 +123,7 @@ DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl onboard hello-web
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl onboard node-health-api --mode traefik --start
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl status
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl verify
+DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl doctor
 curl -fsS http://127.0.0.1:7777/api/overview
 ```
 
@@ -157,6 +158,7 @@ Do not release if:
 - localhost mode overwrites Traefik config without backup
 - dashboard state disagrees with Docker state
 - install docs are stale
+- `doctor` cannot produce actionable install diagnostics
 - supply-chain policy is weakened or bypassed
 
 ## Release Evidence

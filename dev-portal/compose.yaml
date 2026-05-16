@@ -25,7 +25,7 @@ services:
       DEV_PORTAL_TRAEFIK_URL: "${DEV_PORTAL_TRAEFIK_URL:-http://stackdesk.test}"
       TRAEFIK_DASHBOARD_URL: "${TRAEFIK_DASHBOARD_URL:-http://traefik.test/dashboard/}"
       TRAEFIK_PROJECT: "${TRAEFIK_PROJECT:-stackdesk-traefik}"
-      PUBLIC_FALLBACK_URL: "http://127.0.0.1:7777"
+      PUBLIC_FALLBACK_URL: "${PUBLIC_FALLBACK_URL:-http://127.0.0.1:${DEV_PORTAL_PORT:-7777}}"
       HOME: "/tmp"
       DOCKER_CONFIG: "/tmp/.docker"
       DEV_PORTAL_HTTP_RESOLVE_HOST: "${TRAEFIK_CONTAINER_NAME:-stackdesk-traefik}"

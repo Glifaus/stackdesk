@@ -35,6 +35,19 @@ Open:
 
 If `.test` names do not resolve on your machine yet, use the fallback URL and keep working. StackDesk can still scan, preview and manage projects through Docker.
 
+## Understand `doctor`
+
+`./devctl doctor` is the first support artifact for a new machine. It prints JSON with:
+
+- `summary`: total checks and failed errors/warnings.
+- `environment`: repo, workspace, Node, Traefik and portal paths/URLs.
+- `nextActions`: the failed checks with the most relevant fix hints.
+- `checks`: the complete machine-readable check list.
+
+Errors block a reliable install: Node is too old, runtime dependencies are missing, Docker/Compose is not usable, Compose merge reset is unsupported, or the StackDesk Compose files are invalid. Warnings are usually recoverable: Corepack/pnpm/make not matching the preferred setup, port `80` or `7777` already busy, `.test` DNS not configured yet, Docker network `web` not created yet, or a project mode file drifting from the registry.
+
+Run it before and after `make up`. A fresh machine may warn that `web` is missing before Traefik is started. A running StackDesk may warn that ports `80` and `7777` are busy because StackDesk itself is already using them.
+
 ## Try The Sample Workspace
 
 Before connecting real projects, run the built-in demo workspace:
@@ -120,8 +133,11 @@ make release-check
 ## Troubleshooting
 
 - `stackdesk-devctl` is not found: add `~/.local/bin` to your `PATH`, or run `./devctl` from the repo.
+- `./devctl doctor` reports missing runtime dependencies: run `pnpm install --frozen-lockfile`.
+- `./devctl doctor` reports pnpm mismatch: run `corepack prepare pnpm@11.0.8 --activate`.
 - `pnpm install` rejects a new dependency: StackDesk delays newly published packages and blocks unapproved install scripts by design.
 - Docker is not responding: open Docker Desktop and run `docker compose version`.
 - Port `80` is busy: stop the other local reverse proxy, or use `http://127.0.0.1:7777`.
+- Port `7777` is busy: stop the existing portal, or set a different `DEV_PORTAL_PORT` before `make up`. The portal fallback URL follows `DEV_PORTAL_PORT` unless you also set `PUBLIC_FALLBACK_URL`.
 - A portal action asks for a token: read the token path with `make portal-token`.
 - A project scan says `needsReview`: inspect the preview and add a `dev.project.yaml` manifest if auto-detection cannot decide safely.

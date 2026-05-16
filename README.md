@@ -48,6 +48,8 @@ pnpm install --frozen-lockfile
 make up
 ```
 
+`./devctl doctor` returns structured JSON with install checks, environment metadata and `nextActions`. Errors mean StackDesk cannot reliably run yet; warnings cover things that may be expected before `make up`, such as the `web` Docker network not existing, `.test` names not resolving, or ports already occupied by a running StackDesk instance.
+
 Open:
 
 - Portal fallback: `http://127.0.0.1:7777`
@@ -162,6 +164,9 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 
 - `stackdesk.test` does not open: use `http://127.0.0.1:7777` and check `.test` DNS/hosts.
 - Port `80` is busy: stop the other web proxy, or use the local portal fallback.
+- Port `7777` is busy: stop the existing StackDesk portal, or change `DEV_PORTAL_PORT` before starting it. The portal fallback URL follows `DEV_PORTAL_PORT` unless you override `PUBLIC_FALLBACK_URL`.
+- `doctor` reports missing runtime dependencies: run `pnpm install --frozen-lockfile` from the repository.
+- `doctor` reports pnpm mismatch: run `corepack prepare pnpm@11.0.8 --activate`.
 - Docker does not respond: open Docker Desktop and run `docker compose version`.
 - Network `web` is missing: run `./devctl infra-up`.
 - `scan` rejects a path: set `DEV_WORKSPACE_ROOT` to the parent workspace folder.
