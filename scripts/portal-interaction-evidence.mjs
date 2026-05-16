@@ -332,15 +332,28 @@ const overviewPayload = {
     registry: { root: '/workspace', projectCount: 1 },
     traefik: {
       state: 'running',
+      composeProject: 'stackdesk-traefik',
+      composeFile: '/workspace/_infra/traefik/compose.yaml',
+      network: { name: 'web', exists: true },
       urls: { dashboard: 'http://traefik.test/dashboard/' },
+      serviceSummary: { total: 1, running: 1 },
     },
     portal: {
+      name: 'StackDesk',
+      version: '0.1.4',
       state: 'running',
+      uptimeSeconds: 42,
       urls: {
         traefik: 'http://stackdesk.test',
         fallback: 'http://127.0.0.1:7777',
       },
-      security: { writeTokenRequired: true },
+      process: { pid: 7, host: '0.0.0.0', port: 7777 },
+      security: {
+        writeTokenRequired: true,
+        writeTokenSource: 'file',
+        writeTokenFile: '/workspace/.dev-workspace/portal-write-token',
+        writeTokenHeader: 'X-StackDesk-Write-Token',
+      },
     },
     recipes: [{ id: 'generic-compose', name: 'Generic Docker Compose' }],
   },
@@ -381,6 +394,14 @@ const backupPayload = {
     ],
   }],
   truncated: 0,
+};
+
+const logsPayload = {
+  projectId: 'demo-api',
+  service: null,
+  tail: 220,
+  stdout: 'demo-api | listening on :3000\n',
+  stderr: '',
 };
 
 const switchPreviewPayload = {
@@ -503,6 +524,9 @@ async function fakeFetch(rawPath, options = {}) {
   if (requestPath === '/api/projects/demo-api/backups?limit=8') {
     return createResponse(backupPayload);
   }
+  if (requestPath === '/api/projects/demo-api/logs?tail=220') {
+    return createResponse(logsPayload);
+  }
   if (requestPath === '/api/projects/demo-api/switch-preview?mode=localhost&start=0') {
     return createResponse(switchPreviewPayload);
   }
@@ -563,11 +587,68 @@ const detailSubtitle = document.elements.get('detail-subtitle');
 const detailBody = document.elements.get('detail-body');
 const refreshEl = document.elements.get('refresh');
 
+function closeDetailIfOpen() {
+  if (detailDialog.open) {
+    detailDialog.close();
+  }
+}
+
 check('portal boot loads overview', fetchCalls.includes('/api/overview'), { calls: [...fetchCalls] });
 check('workspace health is lazy on boot', !fetchCalls.includes('/api/doctor'), { calls: [...fetchCalls] });
 check('workspace health starts idle', systemPanel.innerHTML.includes('Workspace health') && systemPanel.innerHTML.includes('Sin ejecutar'));
 check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 backups'));
 check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('Backups disponibles'));
+check('project card actions expose contextual accessible names', projectsEl.innerHTML.includes('aria-label="Logs de Demo API"') && projectsEl.innerHTML.includes('aria-label="Detalle de Demo API"') && projectsEl.innerHTML.includes('aria-label="Verificar URLs de Demo API"') && projectsEl.innerHTML.includes('aria-labelledby="project-title-demo-api"'));
+
+const environmentButton = renderedSystemButton(systemPanel, 'environment-detail', 'Entorno');
+check('environment detail action is available from infrastructure panel', Boolean(environmentButton), {
+  action: 'environment-detail',
+});
+
+if (environmentButton) {
+  await systemPanel.dispatch('click', {
+    target: environmentButton,
+  });
+  await settle();
+}
+
+check('environment detail dialog opens', detailDialog.open === true && detailTitle.textContent === 'Entorno local');
+check('environment detail shows runtime configuration', detailBody.innerHTML.includes('Workspace') && detailBody.innerHTML.includes('Portal') && detailBody.innerHTML.includes('Traefik') && detailBody.innerHTML.includes('Seguridad') && detailBody.innerHTML.includes('StackDesk') && detailBody.innerHTML.includes('http://127.0.0.1:7777'));
+check('environment detail marks diagnostic probes as pending before doctor runs', detailBody.innerHTML.includes('Sin ejecutar'));
+check('environment detail keeps token value private and compacts token path', detailBody.innerHTML.includes('./.dev-workspace/portal-write-token') && !detailBody.innerHTML.includes('/workspace/.dev-workspace/portal-write-token') && !detailBody.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !detailBody.innerHTML.includes('super-secret'));
+closeDetailIfOpen();
+
+overviewPayload.system.portal.security.writeTokenFile = '/private/tmp/stackdesk-secret-token';
+await refreshEl.dispatch('click');
+await settle();
+
+const redactedEnvironmentButton = renderedSystemButton(systemPanel, 'environment-detail', 'Entorno');
+if (redactedEnvironmentButton) {
+  await systemPanel.dispatch('click', {
+    target: redactedEnvironmentButton,
+  });
+  await settle();
+}
+
+check('environment detail redacts off-workspace token file paths', detailBody.innerHTML.includes('Ruta externa oculta') && !detailBody.innerHTML.includes('/private/tmp') && !detailBody.innerHTML.includes('stackdesk-secret-token'));
+closeDetailIfOpen();
+
+overviewPayload.system.portal.security.writeTokenFile = '/workspace-secrets/portal-write-token';
+await refreshEl.dispatch('click');
+await settle();
+
+const siblingEnvironmentButton = renderedSystemButton(systemPanel, 'environment-detail', 'Entorno');
+if (siblingEnvironmentButton) {
+  await systemPanel.dispatch('click', {
+    target: siblingEnvironmentButton,
+  });
+  await settle();
+}
+
+check('environment detail treats workspace-prefix sibling paths as external', detailBody.innerHTML.includes('Ruta externa oculta') && !detailBody.innerHTML.includes('/workspace-secrets') && !detailBody.innerHTML.includes('portal-write-token'));
+closeDetailIfOpen();
+
+overviewPayload.system.portal.security.writeTokenFile = '/workspace/.dev-workspace/portal-write-token';
 
 overviewPayload.projects[0].state = 'running';
 overviewPayload.projects[0].serviceSummary = { total: 1, running: 1, stopped: 0, unhealthy: 0 };
@@ -627,6 +708,7 @@ check('doctor report action becomes available', Boolean(reportButton), {
   action: 'doctor-detail',
 });
 
+const showModalCallsBeforeDoctorDetail = detailDialog.showModalCalls;
 if (reportButton) {
   await systemPanel.dispatch('click', {
     target: reportButton,
@@ -634,11 +716,12 @@ if (reportButton) {
   await settle();
 }
 
-check('doctor detail dialog opens', detailDialog.open === true && detailDialog.showModalCalls === 1);
+check('doctor detail dialog opens', detailDialog.open === true && detailDialog.showModalCalls === showModalCallsBeforeDoctorDetail + 1);
 check('doctor detail has workspace health title', detailTitle.textContent === 'Workspace health');
 check('doctor detail summarizes warning state', detailSubtitle.textContent.includes('0 errores') && detailSubtitle.textContent.includes('1 warnings'));
 check('doctor detail shows host probe scope', detailBody.innerHTML.includes('Host probes') && detailBody.innerHTML.includes('Host tool probes') && detailBody.innerHTML.includes('Omitidos'));
 check('doctor detail shows checks and next actions', detailBody.innerHTML.includes('Next actions') && detailBody.innerHTML.includes('Checks') && detailBody.innerHTML.includes('docker-network-web'));
+closeDetailIfOpen();
 
 const detailButton = renderedProjectButton(projectsEl, 'detail', 'demo-api', 'Detalle');
 check('project detail button is rendered before backup fetch', Boolean(detailButton), {
@@ -667,6 +750,26 @@ check('project detail renders expanded insights', detailBody.innerHTML.includes(
 check('backup history renders read-only metadata', backupHistoryEl?.innerHTML.includes('onboard') && backupHistoryEl.innerHTML.includes('.env') && backupHistoryEl.innerHTML.includes('.dev-workspace/backups/demo-api-onboard-20260516100500'));
 check('backup history uses relative backup paths', backupPayload.backups[0].relativePath.startsWith('.dev-workspace/backups/') && !backupPayload.backups[0].relativePath.includes('..'));
 check('backup history does not expose file contents or absolute paths', !backupHistoryEl?.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !backupHistoryEl?.innerHTML.includes('super-secret') && !backupHistoryEl?.innerHTML.includes('/workspace/') && !backupHistoryEl?.innerHTML.includes('/Users/') && !backupHistoryEl?.innerHTML.includes('/private/tmp/') && !backupHistoryEl?.innerHTML.includes('C:\\') && !backupHistoryEl?.innerHTML.toLowerCase().includes('password') && !backupHistoryEl?.innerHTML.toLowerCase().includes('token'));
+closeDetailIfOpen();
+
+const logsButton = renderedProjectButton(projectsEl, 'logs', 'demo-api', 'Logs');
+check('logs action is available with project context', Boolean(logsButton), {
+  action: 'logs',
+  projectId: 'demo-api',
+});
+
+if (logsButton) {
+  await projectsEl.dispatch('click', {
+    target: logsButton,
+  });
+  await settle();
+}
+
+const logsRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/logs?tail=220');
+check('logs endpoint is read-only', Boolean(logsRequest) && logsRequest.options?.method === 'GET' && !hasHeader(logsRequest.options?.headers, 'X-StackDesk-Write-Token'), {
+  request: logsRequest,
+});
+check('logs dialog has a task-specific accessible title', detailTitle.textContent === 'Logs: Demo API' && detailBody.innerHTML.includes('listening on :3000'));
 
 const switchPreviewButton = renderedProjectButton(detailBody, 'switch-localhost', 'demo-api', 'Preview Localhost');
 check('mode switch preview button is rendered in project detail', Boolean(switchPreviewButton), {
@@ -689,6 +792,7 @@ check('mode switch preview renders plan before applying', detailBody.innerHTML.i
 check('mode switch preview does not post apply action automatically', !fetchRequests.some((request) => request.path === '/api/projects/demo-api/switch'), {
   requests: fetchRequests.filter((request) => request.path.includes('/switch')),
 });
+closeDetailIfOpen();
 
 const verifyButton = renderedProjectButton(projectsEl, 'verify', 'demo-api', 'Verificar');
 check('project verify button is available for insight refresh', Boolean(verifyButton), {
@@ -719,7 +823,8 @@ if (failedVerifyButton) {
 
 check('failed verification updates project insights', projectsEl.innerHTML.includes('HTTP con fallos') && projectsEl.innerHTML.includes('1/2 HTTP ok'));
 check('failed verification updates attention inbox', systemPanel.innerHTML.includes('HTTP con fallos') && systemPanel.innerHTML.includes('Atencion'));
-check('failed verification detail shows checks', detailBody.innerHTML.includes('Verificacion HTTP') && detailBody.innerHTML.includes('traefik') && detailBody.innerHTML.includes('503'));
+check('failed verification detail shows checks', detailTitle.textContent === 'Verificacion HTTP: Demo API' && detailBody.innerHTML.includes('Verificacion HTTP') && detailBody.innerHTML.includes('traefik') && detailBody.innerHTML.includes('503'));
+closeDetailIfOpen();
 
 overviewPayload.projects[0].activeMode = 'localhost';
 await refreshEl.dispatch('click');
