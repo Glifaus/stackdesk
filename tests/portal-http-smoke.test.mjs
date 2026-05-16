@@ -100,6 +100,8 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.match(css.body, /\.project-insights/);
   assert.match(css.body, /\.insight-item/);
   assert.match(css.body, /\.backup-list/);
+  assert.match(css.body, /\.switch-preview/);
+  assert.match(css.body, /\.switch-command-card/);
   assert.match(css.body, /\.credential-state/);
 
   const app = await requestServer(server, 'GET', '/app.js');
@@ -111,6 +113,7 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.match(app.body, /function renderVerificationEvidence/);
   assert.match(app.body, /function renderProjectInsights/);
   assert.match(app.body, /function renderBackupHistory/);
+  assert.match(app.body, /function renderSwitchPreview/);
   assert.match(app.body, /function renderDemoUsers/);
   assert.match(app.body, /function primaryProjectAction/);
   assert.doesNotMatch(app.body, /user\.password/);

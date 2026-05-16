@@ -19,7 +19,7 @@ This document tracks the first private release candidate for StackDesk. It is no
 Included:
 
 - CLI: `init`, `doctor`, `scan`, `preview`, `onboard`, `add`, `prepare`, `switch`, `start`, `stop`, `restart`, `status`, `logs`, `verify`, `recipes`
-- Portal: overview, project cards, status, logs, verify, scan, preview, onboard, mode switch
+- Portal: overview, project cards, status, logs, verify, scan, preview, onboard, safe mode switch preview
 - Recipes: `generic-compose`, `laravel-sail`, `node-vite`, `node-api`
 - Safety: workspace path boundaries, symlink protection, local write token, sanitized diffs, backups, rollback on file-write failure
 - Harness: syntax checks, Compose config checks, CLI smoke tests, portal API tests, GitHub Actions

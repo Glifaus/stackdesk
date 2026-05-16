@@ -711,6 +711,16 @@ function actionHint(project, action) {
   return 'No disponible con el estado actual.';
 }
 
+function switchModeFromAction(action) {
+  if (action === 'switch-traefik') {
+    return 'traefik';
+  }
+  if (action === 'switch-localhost') {
+    return 'localhost';
+  }
+  return null;
+}
+
 function renderAll() {
   renderSummary();
   renderSystem();
@@ -811,13 +821,26 @@ async function handleProjectAction(action, id, button) {
   }
 
   if (action === 'switch-traefik' || action === 'switch-localhost') {
-    const mode = action === 'switch-traefik' ? 'traefik' : 'localhost';
+    const mode = switchModeFromAction(action);
+    const plan = await api(`/api/projects/${encodeURIComponent(id)}/switch-preview?mode=${encodeURIComponent(mode)}&start=0`);
+    showProjectDetail(project, {
+      title: `Preview cambio a ${mode}`,
+      content: renderSwitchPreview(project, mode, plan),
+    });
+    return { keepDetail: true };
+  }
+
+  if (action === 'apply-switch') {
+    const mode = button?.dataset?.mode;
+    const start = button?.dataset?.start === 'true';
+    const previewDigest = button?.dataset?.previewDigest;
+    button?.classList.add('is-loading');
     state.verificationEvidence.delete(id);
     await api(`/api/projects/${encodeURIComponent(id)}/switch`, {
       method: 'POST',
-      body: JSON.stringify({ mode, start: false }),
+      body: JSON.stringify({ mode, start, previewDigest }),
     });
-    showToast('Modo actualizado', `${id} ahora usa ${mode}`);
+    showToast('Modo actualizado', start ? `${id} ahora usa ${mode} y se arrancara` : `${id} ahora usa ${mode}`);
     await refresh({ silent: true });
     return;
   }
@@ -862,8 +885,8 @@ function showProjectDetail(project, extra = null) {
         ${primaryProjectAction(project, primaryUrl(project))}
         ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
         ${actionButton(project, 'stop', 'Parar', 'danger')}
-        ${actionButton(project, 'switch-traefik', 'Traefik', 'secondary')}
-        ${actionButton(project, 'switch-localhost', 'Localhost', 'secondary')}
+        ${actionButton(project, 'switch-traefik', 'Preview Traefik', 'secondary')}
+        ${actionButton(project, 'switch-localhost', 'Preview Localhost', 'secondary')}
       </div>
     </section>
     <section class="detail-section">
@@ -1280,12 +1303,12 @@ function renderScanWarnings(result) {
   `;
 }
 
-function renderPlanPreview(preview) {
+function renderPlanPreview(preview, options = {}) {
   if (!preview.ready) {
     return `
       <section class="plan-panel" data-risk="none">
         <div class="plan-head">
-          <strong>Preview no disponible</strong>
+          <strong>${escapeHtml(options.title ?? 'Preview no disponible')}</strong>
           <span>${escapeHtml(preview.reason ?? 'Requiere revision.')}</span>
         </div>
       </section>
@@ -1302,7 +1325,7 @@ function renderPlanPreview(preview) {
   return `
     <section class="plan-panel" data-risk="${escapeHtml(preview.summary.risk)}">
       <div class="plan-head">
-        <strong>Plan de onboarding</strong>
+        <strong>${escapeHtml(options.title ?? 'Plan de onboarding')}</strong>
         <span class="status-badge ${escapeHtml(riskTone(preview.summary.risk))}">Riesgo ${escapeHtml(preview.summary.risk)}</span>
       </div>
 
@@ -1331,6 +1354,71 @@ function renderPlanPreview(preview) {
       ${renderDiffPreview(diffs)}
       <span class="project-meta">Los diffs de .env se muestran con secretos redacted.</span>
     </section>
+  `;
+}
+
+function renderSwitchPreview(project, mode, plan) {
+  const preview = operationPreviewFromPlan(plan);
+  const start = plan.commands?.some((command) => command.includes('up')) ?? false;
+  const dryRunCommand = devctlSwitchCommand(project.id, mode, { dryRun: true, start });
+  const applyCommand = devctlSwitchCommand(project.id, mode, { start });
+
+  return `
+    <div class="switch-preview">
+      <div class="switch-preview-copy">
+        <span class="eyebrow">Modo seguro</span>
+        <p>Revisa archivos, backups y comandos antes de cambiar de ${escapeHtml(project.activeMode)} a ${escapeHtml(mode)}.</p>
+      </div>
+      <div class="switch-command-grid">
+        ${switchCommandCard('Preview CLI', dryRunCommand)}
+        ${switchCommandCard('Aplicar CLI', applyCommand)}
+      </div>
+      ${renderPortConflicts(plan)}
+      ${renderPlanPreview(preview, { title: 'Plan de cambio de modo' })}
+      <div class="switch-preview-actions">
+        <button class="button primary" data-action="apply-switch" data-id="${escapeHtml(project.id)}" data-mode="${escapeHtml(mode)}" data-start="${escapeHtml(String(start))}" data-preview-digest="${escapeHtml(plan.planDigest)}" type="button">Aplicar cambio</button>
+        <button class="button ghost" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Cancelar</button>
+      </div>
+    </div>
+  `;
+}
+
+function operationPreviewFromPlan(plan) {
+  return {
+    ready: true,
+    summary: {
+      ...plan.summary,
+      risk: plan.risk,
+    },
+    plans: [plan],
+  };
+}
+
+function devctlSwitchCommand(projectId, mode, options = {}) {
+  return [
+    './devctl',
+    'switch',
+    shellToken(projectId),
+    '--mode',
+    shellToken(mode),
+    options.dryRun ? '--dry-run' : null,
+    options.start ? '--start' : null,
+  ].filter(Boolean).join(' ');
+}
+
+function shellToken(value) {
+  const text = String(value ?? '');
+  return /^[A-Za-z0-9_.:-]+$/u.test(text)
+    ? text
+    : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+function switchCommandCard(label, command) {
+  return `
+    <div class="switch-command-card">
+      <span>${escapeHtml(label)}</span>
+      <code>${escapeHtml(command)}</code>
+    </div>
   `;
 }
 
@@ -1415,7 +1503,10 @@ detailBody.addEventListener('click', async (event) => {
 
   button.disabled = true;
   try {
-    await handleProjectAction(button.dataset.action, button.dataset.id, button);
+    const result = await handleProjectAction(button.dataset.action, button.dataset.id, button);
+    if (result?.keepDetail) {
+      return;
+    }
     const fresh = projectById(button.dataset.id);
     if (fresh && detailDialog.open) {
       showProjectDetail(fresh);
@@ -1424,6 +1515,7 @@ detailBody.addEventListener('click', async (event) => {
     showToast('Accion fallida', error.message, 'error');
   } finally {
     button.disabled = false;
+    button.classList.remove('is-loading');
   }
 });
 

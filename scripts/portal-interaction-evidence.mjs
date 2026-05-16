@@ -184,8 +184,9 @@ function createFakeButton(systemAction, renderedHtml = '') {
 }
 
 function createFakeActionButton(action, id, renderedHtml = '') {
+  const attrs = renderedHtml.match(/<button\b([^>]*)>/u)?.[1] ?? '';
   return {
-    dataset: { action, id },
+    dataset: { action, id, ...datasetFromAttributes(attrs) },
     disabled: false,
     classList: new FakeClassList({ className: '' }),
     renderedHtml,
@@ -382,6 +383,65 @@ const backupPayload = {
   truncated: 0,
 };
 
+const switchPreviewPayload = {
+  schemaVersion: 1,
+  dryRun: true,
+  command: 'switch',
+  planDigest: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  previewedAt: '2026-05-16T10:12:00.000Z',
+  requiresPreviewDigest: true,
+  summary: {
+    writeCount: 2,
+    commandCount: 0,
+    rollbackReady: true,
+    hasDiffs: true,
+    localhostPortConflicts: 1,
+    suggestedLocalhostPorts: { app: 3001 },
+  },
+  root: '/workspace',
+  stateDir: '/workspace/.dev-workspace',
+  risk: 'low',
+  portConflicts: [{
+    port: 3000,
+    role: 'app',
+    projectId: 'other-api',
+    projectName: 'Other API',
+    projectPath: '/workspace/other-api',
+    conflictingRole: 'app',
+    message: 'localhost:3000 (app) is already used by other-api (app).',
+  }],
+  suggestedLocalhostPorts: { app: 3001 },
+  writes: [{
+    action: 'update',
+    path: '/workspace/demo-api/.env',
+    relativePath: 'demo-api/.env',
+    effect: 'update',
+    rollback: { strategy: 'restore-existing' },
+    diff: {
+      available: true,
+      lines: [
+        '-APP_URL=http://demo-api.test',
+        '+APP_URL=http://localhost:3000',
+      ],
+    },
+  }, {
+    action: 'upsert',
+    path: '/workspace/.dev-workspace/projects.yaml',
+    relativePath: '.dev-workspace/projects.yaml',
+    effect: 'update',
+    rollback: { strategy: 'restore-existing' },
+    diff: { available: false, reason: 'Registry diff omitted.' },
+  }],
+  commands: [],
+  warnings: [],
+  backups: [{
+    path: '/workspace/demo-api/.env',
+    relativePath: 'demo-api/.env',
+    strategy: 'restore-existing',
+  }],
+  steps: [],
+};
+
 const doctorPayload = {
   ok: true,
   summary: {
@@ -441,6 +501,9 @@ async function fakeFetch(rawPath, options = {}) {
   }
   if (requestPath === '/api/projects/demo-api/backups?limit=8') {
     return createResponse(backupPayload);
+  }
+  if (requestPath === '/api/projects/demo-api/switch-preview?mode=localhost&start=0') {
+    return createResponse(switchPreviewPayload);
   }
   if (requestPath === '/api/projects/demo-api/verify') {
     verifyCallCount += 1;
@@ -566,6 +629,28 @@ check('project detail renders expanded insights', detailBody.innerHTML.includes(
 check('backup history renders read-only metadata', backupHistoryEl?.innerHTML.includes('onboard') && backupHistoryEl.innerHTML.includes('.env') && backupHistoryEl.innerHTML.includes('.dev-workspace/backups/demo-api-onboard-20260516100500'));
 check('backup history uses relative backup paths', backupPayload.backups[0].relativePath.startsWith('.dev-workspace/backups/') && !backupPayload.backups[0].relativePath.includes('..'));
 check('backup history does not expose file contents or absolute paths', !backupHistoryEl?.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !backupHistoryEl?.innerHTML.includes('super-secret') && !backupHistoryEl?.innerHTML.includes('/workspace/') && !backupHistoryEl?.innerHTML.includes('/Users/') && !backupHistoryEl?.innerHTML.includes('/private/tmp/') && !backupHistoryEl?.innerHTML.includes('C:\\') && !backupHistoryEl?.innerHTML.toLowerCase().includes('password') && !backupHistoryEl?.innerHTML.toLowerCase().includes('token'));
+
+const switchPreviewButton = renderedProjectButton(detailBody, 'switch-localhost', 'demo-api', 'Preview Localhost');
+check('mode switch preview button is rendered in project detail', Boolean(switchPreviewButton), {
+  action: 'switch-localhost',
+  projectId: 'demo-api',
+});
+
+if (switchPreviewButton) {
+  await detailBody.dispatch('click', {
+    target: switchPreviewButton,
+  });
+  await settle();
+}
+
+const switchPreviewRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/switch-preview?mode=localhost&start=0');
+check('mode switch preview endpoint is read-only', Boolean(switchPreviewRequest) && switchPreviewRequest.options?.method === 'GET' && !hasHeader(switchPreviewRequest.options?.headers, 'X-StackDesk-Write-Token') && !hasHeader(switchPreviewRequest.options?.headers, 'Authorization'), {
+  request: switchPreviewRequest,
+});
+check('mode switch preview renders plan before applying', detailBody.innerHTML.includes('Plan de cambio de modo') && detailBody.innerHTML.includes('./devctl switch demo-api --mode localhost --dry-run') && detailBody.innerHTML.includes('Aplicar cambio') && detailBody.innerHTML.includes('data-preview-digest="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"') && detailBody.innerHTML.includes('Conflictos localhost') && detailBody.innerHTML.includes('other-api') && detailBody.innerHTML.includes('APP_URL=http://localhost:3000'));
+check('mode switch preview does not post apply action automatically', !fetchRequests.some((request) => request.path === '/api/projects/demo-api/switch'), {
+  requests: fetchRequests.filter((request) => request.path.includes('/switch')),
+});
 
 const verifyButton = renderedProjectButton(projectsEl, 'verify', 'demo-api', 'Verificar');
 check('project verify button is available for insight refresh', Boolean(verifyButton), {
