@@ -181,7 +181,7 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 pnpm run verify
 ```
 
-The harness checks JavaScript syntax, supply-chain policy, portal visual evidence, Compose config, registry safety, project scanning, dry runs, schema validation, path boundaries, recipes and mode switching behavior.
+The harness checks JavaScript syntax, supply-chain policy, portal visual evidence, portal interaction evidence, Compose config, registry safety, project scanning, dry runs, schema validation, path boundaries, recipes and mode switching behavior.
 
 The same harness runs in GitHub Actions for pushes and pull requests.
 

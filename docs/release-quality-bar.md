@@ -25,6 +25,7 @@ Local static checks:
 pnpm run check
 pnpm run supply-chain:check
 pnpm run portal:evidence
+pnpm run portal:interaction
 pnpm run compose:check
 pnpm test
 ```
@@ -57,7 +58,7 @@ curl -fsS http://127.0.0.1:7777/api/overview
 curl -fsSI http://127.0.0.1:7777/favicon.svg
 ```
 
-The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract, event redaction, demo credential redaction and portal verification evidence contracts.
+The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract, event redaction, demo credential redaction, portal verification evidence contracts and the Workspace health interaction from `Comprobar` to `Ver reporte`.
 
 Safety checks:
 

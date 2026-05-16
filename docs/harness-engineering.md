@@ -157,6 +157,7 @@ A release candidate should pass:
 - semantic Docker Compose config checks per recipe, including Traefik port reset and localhost port preservation
 - Docker Compose config validation for portal and Traefik
 - portal API smoke test
+- portal interaction evidence for critical dashboard flows
 - browser visual check of dashboard
 - secret scan
 - documentation link check
