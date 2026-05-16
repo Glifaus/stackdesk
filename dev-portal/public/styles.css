@@ -570,8 +570,20 @@ input {
   display: inline-flex;
   font-size: 13px;
   font-weight: 750;
+  gap: 8px;
   min-height: 34px;
   padding: 0 10px;
+}
+
+.notice span {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.notice-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .plan-card {

@@ -50,7 +50,7 @@ pnpm install --frozen-lockfile
 make up
 ```
 
-`./devctl doctor` returns structured JSON with install checks, environment metadata and `nextActions`. Errors mean StackDesk cannot reliably run yet; warnings cover things that may be expected before `make up`, such as the `web` Docker network not existing, `.test` names not resolving, or ports already occupied by a running StackDesk instance. The portal also exposes a Workspace health check; it intentionally skips host port and DNS probes when running from a container, so use the CLI doctor for complete host diagnostics.
+`./devctl doctor` returns structured JSON with install checks, environment metadata and `nextActions`. Errors mean StackDesk cannot reliably run yet; warnings cover things that may be expected before `make up`, such as the `web` Docker network not existing, `.test` names not resolving, direct host ports still published by a Traefik-mode legacy project, or ports already occupied by a running StackDesk instance. The portal also exposes a Workspace health check; it intentionally skips host port, DNS and host-tool probes when running from a container, so use the CLI doctor for complete host diagnostics.
 
 Open:
 

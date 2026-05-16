@@ -453,6 +453,7 @@ const doctorPayload = {
     workspaceRoot: '/workspace',
     diagnostics: {
       hostProbes: false,
+      hostToolProbes: false,
     },
   },
   nextActions: [{
@@ -568,6 +569,43 @@ check('workspace health starts idle', systemPanel.innerHTML.includes('Workspace 
 check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 backups'));
 check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('Backups disponibles'));
 
+overviewPayload.projects[0].state = 'running';
+overviewPayload.projects[0].serviceSummary = { total: 1, running: 1, stopped: 0, unhealthy: 0 };
+overviewPayload.projects[0].services = [{
+  service: 'api',
+  name: 'demo-api-1',
+  state: 'running',
+  status: 'Up 1 minute',
+  health: '',
+  ports: '0.0.0.0:3000->3000/tcp',
+  publishers: [{ url: '0.0.0.0', targetPort: 3000, publishedPort: 3000, protocol: 'tcp' }],
+}];
+overviewPayload.projects[0].hostPortExposure = {
+  ok: false,
+  expected: true,
+  mode: 'traefik',
+  state: 'direct-host-ports',
+  count: 1,
+  directHostPorts: [{ service: 'api', container: 'demo-api-1', host: '0.0.0.0', publishedPort: 3000, targetPort: 3000, protocol: 'tcp' }],
+  truncated: 0,
+};
+await refreshEl.dispatch('click');
+await settle();
+check('traefik host-port exposure renders as contextual warning', projectsEl.innerHTML.includes('Puertos host activos') && projectsEl.innerHTML.includes('publicado directamente 0.0.0.0:3000') && systemPanel.innerHTML.includes('Puertos host activos'));
+
+overviewPayload.projects[0].services[0].publishers[0].url = '127.0.0.1';
+overviewPayload.projects[0].hostPortExposure.directHostPorts[0].host = '127.0.0.1';
+await refreshEl.dispatch('click');
+await settle();
+check('loopback-only host-port exposure stays out of attention inbox', projectsEl.innerHTML.includes('fallback localhost') && projectsEl.innerHTML.includes('directo :3000') && !systemPanel.innerHTML.includes('Puertos host activos'));
+
+overviewPayload.projects[0].state = 'stopped';
+overviewPayload.projects[0].serviceSummary = { total: 0, running: 0, stopped: 0, unhealthy: 0 };
+overviewPayload.projects[0].services = [];
+delete overviewPayload.projects[0].hostPortExposure;
+await refreshEl.dispatch('click');
+await settle();
+
 const doctorButton = renderedSystemButton(systemPanel, 'doctor', 'Comprobar');
 check('workspace health renders check button', Boolean(doctorButton), {
   action: 'doctor',
@@ -582,7 +620,7 @@ if (doctorButton) {
 
 check('doctor endpoint is called by system action', fetchCalls.includes('/api/doctor'), { calls: [...fetchCalls] });
 check('warnings render as attention', systemPanel.innerHTML.includes('Revisar') && systemPanel.innerHTML.includes('Warnings') && systemPanel.innerHTML.includes('docker-network-web'));
-check('portal doctor copy explains omitted host probes', systemPanel.innerHTML.includes('sin probes de puerto/DNS del host'));
+check('portal doctor copy explains omitted host probes', systemPanel.innerHTML.includes('sin probes de puerto/DNS ni herramientas del host'));
 
 const reportButton = renderedSystemButton(systemPanel, 'doctor-detail', 'Ver reporte');
 check('doctor report action becomes available', Boolean(reportButton), {
@@ -599,7 +637,7 @@ if (reportButton) {
 check('doctor detail dialog opens', detailDialog.open === true && detailDialog.showModalCalls === 1);
 check('doctor detail has workspace health title', detailTitle.textContent === 'Workspace health');
 check('doctor detail summarizes warning state', detailSubtitle.textContent.includes('0 errores') && detailSubtitle.textContent.includes('1 warnings'));
-check('doctor detail shows host probe scope', detailBody.innerHTML.includes('Host probes') && detailBody.innerHTML.includes('Omitidos'));
+check('doctor detail shows host probe scope', detailBody.innerHTML.includes('Host probes') && detailBody.innerHTML.includes('Host tool probes') && detailBody.innerHTML.includes('Omitidos'));
 check('doctor detail shows checks and next actions', detailBody.innerHTML.includes('Next actions') && detailBody.innerHTML.includes('Checks') && detailBody.innerHTML.includes('docker-network-web'));
 
 const detailButton = renderedProjectButton(projectsEl, 'detail', 'demo-api', 'Detalle');

@@ -331,6 +331,16 @@ function shouldRunHostProbes(options = {}) {
   return optionEnabled(options.hostProbes, true);
 }
 
+function shouldRunHostToolProbes(options = {}) {
+  if (options.noHostToolProbes === true || options.noHostToolProbes === 'true') {
+    return false;
+  }
+  if (options.hostToolProbes !== undefined) {
+    return optionEnabled(options.hostToolProbes, true);
+  }
+  return options.source === 'portal' ? false : true;
+}
+
 function createOperationPlan(command, details = {}) {
   const writes = enrichPlannedWrites(details.writes ?? []);
   const commands = details.commands ?? [];
@@ -1533,6 +1543,7 @@ export function listRecipes() {
 export function doctorWorkspace(options = {}) {
   const checks = [];
   const hostProbes = shouldRunHostProbes(options);
+  const hostToolProbes = shouldRunHostToolProbes(options);
   const packageJson = readPackageJson(REPO_DIR);
   const add = (id, ok, message, details = {}, severity = 'error', hint = null) => {
     checks.push({
@@ -1612,14 +1623,21 @@ export function doctorWorkspace(options = {}) {
     }
   }
 
-  addCommandCheck(checks, 'corepack', 'Corepack is available', 'corepack', ['--version'], 'Install Node.js with Corepack enabled, then run corepack enable.', 'warning');
-  const pnpmVersion = checkPnpmVersion(packageManager);
-  add('pnpm-version', pnpmVersion.ok, pnpmVersion.ok
-    ? `pnpm ${pnpmVersion.actual} matches packageManager`
-    : 'pnpm is missing or does not match packageManager', pnpmVersion, 'warning', packageManagerSpec.version
-      ? `Run corepack prepare pnpm@${packageManagerSpec.version} --activate.`
-      : 'Install pnpm through Corepack.');
-  addCommandCheck(checks, 'make', 'make is available', 'make', ['--version'], 'Install make, or run the equivalent Docker Compose commands manually.', 'warning');
+  if (hostToolProbes) {
+    addCommandCheck(checks, 'corepack', 'Corepack is available', 'corepack', ['--version'], 'Install Node.js with Corepack enabled, then run corepack enable.', 'warning');
+    const pnpmVersion = checkPnpmVersion(packageManager);
+    add('pnpm-version', pnpmVersion.ok, pnpmVersion.ok
+      ? `pnpm ${pnpmVersion.actual} matches packageManager`
+      : 'pnpm is missing or does not match packageManager', pnpmVersion, 'warning', packageManagerSpec.version
+        ? `Run corepack prepare pnpm@${packageManagerSpec.version} --activate.`
+        : 'Install pnpm through Corepack.');
+    addCommandCheck(checks, 'make', 'make is available', 'make', ['--version'], 'Install make, or run the equivalent Docker Compose commands manually.', 'warning');
+  } else {
+    add('host-tool-probes', true, 'Host tool command probes skipped for portal diagnostics', {
+      skipped: ['corepack', 'pnpm', 'make'],
+      source: options.source ?? null,
+    }, 'warning');
+  }
   addCommandCheck(checks, 'docker-cli', 'Docker CLI is available', 'docker', ['--version'], 'Install Docker Desktop or Docker Engine and make sure docker is on PATH.');
   addCommandCheck(checks, 'docker-compose', 'Docker Compose plugin is available', 'docker', ['compose', 'version'], 'Install a Docker version with the compose plugin.');
   addCommandCheck(checks, 'docker-daemon', 'Docker daemon is responding', 'docker', ['info', '--format', '{{json .ServerVersion}}'], 'Open Docker Desktop or start the Docker daemon.');
@@ -1686,6 +1704,10 @@ export function doctorWorkspace(options = {}) {
         }, 'warning', `Run ./devctl prepare ${project.id} to generate missing mode files.`);
         const modeStatus = detectModeStatus(project);
         add(`project:${project.id}:mode-status`, modeStatus.matches, `Mode status: ${project.id}`, modeStatus, 'warning', `Run ./devctl switch ${project.id} --mode ${project.activeMode ?? 'traefik'} to apply the recorded mode.`);
+        const hostPortExposure = runtimeHostPortExposure(project);
+        add(`project:${project.id}:traefik-host-ports`, hostPortExposure.ok !== false, hostPortExposureMessage(project, hostPortExposure), hostPortExposure, 'warning', hostPortExposure.ok === false
+          ? `Inspect ${project.id} Compose overrides or run ./devctl switch ${project.id} --mode traefik after reviewing the plan.`
+          : null);
       } catch (error) {
         add(`project:${projectEntry.id ?? 'unknown'}`, false, error.message, { project: projectEntry });
       }
@@ -1712,6 +1734,7 @@ export function doctorWorkspace(options = {}) {
       packageManager,
       diagnostics: {
         hostProbes,
+        hostToolProbes,
       },
       traefik: {
         project: TRAEFIK_PROJECT,
@@ -2701,6 +2724,7 @@ export function statusProject(projectId) {
   const services = parseComposeJsonLines(result.stdout);
   const serviceSummary = summarizeServices(services);
   const modeStatus = detectModeStatus(project);
+  const hostPortExposure = detectHostPortExposure(project, services);
   const serviceState = deriveServiceState(result.status, serviceSummary);
   const state = !modeStatus.matches && serviceState === 'running' ? 'partial' : serviceState;
 
@@ -2708,6 +2732,7 @@ export function statusProject(projectId) {
     ...projectApiDetails(project),
     state,
     modeStatus,
+    hostPortExposure,
     backupSummary: backupSummaryForProject(project),
     serviceSummary,
     services,
@@ -2745,6 +2770,7 @@ export function compactProjectStatus(project) {
     primaryUrl: selectPrimaryUrl(project),
     urls: compactUrlMap(project.urls),
     modeStatus: project.modeStatus ?? detectModeStatus(project),
+    hostPortExposure: project.hostPortExposure ?? detectHostPortExposure(project, services),
     backupSummary: project.backupSummary ?? backupSummaryForProject(project),
     serviceSummary,
     services: services.slice(0, MAX_COMPACT_SERVICES).map(compactServiceStatus),
@@ -4069,11 +4095,116 @@ function compactPublishers(publishers) {
   }
 
   return publishers.slice(0, 20).map((publisher) => ({
-    url: compactText(publisher.URL, 120),
-    targetPort: publisher.TargetPort,
-    publishedPort: publisher.PublishedPort,
-    protocol: compactText(publisher.Protocol, 20),
+    url: compactText(publisher.URL ?? publisher.url, 120),
+    targetPort: publisher.TargetPort ?? publisher.targetPort,
+    publishedPort: publisher.PublishedPort ?? publisher.publishedPort,
+    protocol: compactText(publisher.Protocol ?? publisher.protocol, 20),
   }));
+}
+
+function detectHostPortExposure(project, services = []) {
+  const activeMode = project.activeMode ?? 'traefik';
+  const expected = activeMode === 'traefik';
+  const directHostPorts = [];
+  const seen = new Set();
+
+  if (expected) {
+    for (const service of services) {
+      const serviceNameValue = serviceNameForExposure(service);
+      const containerName = compactText(service.Name ?? service.name, 160);
+      for (const publisher of normalizedPublishersForExposure(service)) {
+        const host = compactText(publisher.url || '0.0.0.0', 120);
+        const key = [
+          serviceNameValue,
+          hostExposureGroup(host),
+          publisher.publishedPort,
+          publisher.targetPort,
+          publisher.protocol ?? 'tcp',
+        ].join(':');
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        directHostPorts.push({
+          service: serviceNameValue,
+          container: containerName,
+          host,
+          publishedPort: publisher.publishedPort,
+          targetPort: publisher.targetPort,
+          protocol: compactText(publisher.protocol ?? 'tcp', 20),
+        });
+      }
+    }
+  }
+
+  const count = directHostPorts.length;
+  return {
+    ok: !expected || count === 0,
+    expected,
+    mode: activeMode,
+    state: !expected ? 'not-traefik' : count > 0 ? 'direct-host-ports' : 'clean',
+    count,
+    directHostPorts: directHostPorts.slice(0, 20),
+    truncated: Math.max(0, directHostPorts.length - 20),
+  };
+}
+
+function runtimeHostPortExposure(project) {
+  const activeMode = project.activeMode ?? 'traefik';
+  if (activeMode !== 'traefik') {
+    return detectHostPortExposure(project, []);
+  }
+
+  const result = runCompose(project, ['ps', '--format', 'json'], { allowFailure: true });
+  if (result.status !== 0) {
+    return {
+      ok: true,
+      expected: true,
+      mode: activeMode,
+      state: 'unknown',
+      skipped: true,
+      count: 0,
+      directHostPorts: [],
+      truncated: 0,
+      commandStatus: result.status,
+      error: compactText(result.stderr || result.error?.message, MAX_OUTPUT_LENGTH),
+    };
+  }
+
+  return detectHostPortExposure(project, parseComposeJsonLines(result.stdout));
+}
+
+function hostPortExposureMessage(project, exposure) {
+  if (exposure.skipped) {
+    return `Traefik host-port check skipped: ${project.id}`;
+  }
+  if (!exposure.expected) {
+    return `Direct host ports allowed outside Traefik mode: ${project.id}`;
+  }
+  if (exposure.ok) {
+    return `No direct host ports in Traefik mode: ${project.id}`;
+  }
+  return `${exposure.count} direct host port${exposure.count === 1 ? '' : 's'} active in Traefik mode: ${project.id}`;
+}
+
+function normalizedPublishersForExposure(service) {
+  const publishers = compactPublishers(service.Publishers ?? service.publishers);
+  return publishers.filter((publisher) => Number(publisher.publishedPort) > 0);
+}
+
+function hostExposureGroup(host) {
+  const normalized = String(host ?? '').trim().toLowerCase();
+  if (!normalized || ['0.0.0.0', '::', '[::]', '*'].includes(normalized)) {
+    return 'wildcard';
+  }
+  if (['127.0.0.1', 'localhost', '::1', '[::1]'].includes(normalized)) {
+    return 'loopback';
+  }
+  return normalized;
+}
+
+function serviceNameForExposure(service) {
+  return compactText(service.Service ?? service.service ?? service.Name ?? service.name ?? 'service', 120);
 }
 
 function compactText(value, maxLength = MAX_SHORT_TEXT_LENGTH) {

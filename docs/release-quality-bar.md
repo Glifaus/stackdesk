@@ -58,7 +58,7 @@ curl -fsS http://127.0.0.1:7777/api/overview
 curl -fsSI http://127.0.0.1:7777/favicon.svg
 ```
 
-The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract, read-only mode-switch previews, stale switch-plan rejection, localhost port-conflict evidence, event redaction, demo credential redaction, portal verification evidence contracts and the Workspace health interaction from `Comprobar` to `Ver reporte`.
+The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract, read-only mode-switch previews, stale switch-plan rejection, localhost port-conflict evidence, Traefik-mode direct host-port warnings, event redaction, demo credential redaction, portal verification evidence contracts and the Workspace health interaction from `Comprobar` to `Ver reporte`.
 
 Safety checks:
 

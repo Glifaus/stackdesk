@@ -268,7 +268,7 @@ function renderWorkspaceHealth() {
           ${doctorMetric('Errores', summary.failedErrors ?? 0, 'error')}
           ${doctorMetric('Warnings', summary.failedWarnings ?? 0, 'warning')}
         </div>
-        <p>${hostProbes === false ? 'Diagnostico del portal sin probes de puerto/DNS del host.' : 'Diagnostico completo del host.'}</p>
+        <p>${hostProbes === false ? 'Diagnostico del portal sin probes de puerto/DNS ni herramientas del host.' : 'Diagnostico completo del host.'}</p>
         ${nextActions.length ? `
           <div class="attention-list">
             ${nextActions.map((item) => `
@@ -324,6 +324,15 @@ function projectInsights(project) {
     insights.push(projectInsight('warning', 'Modo desalineado', `Detectado ${project.modeStatus.detectedMode ?? 'custom'} frente a ${project.activeMode}.`, true));
   }
 
+  if (hasHostPortExposure(project)) {
+    insights.push(projectInsight(
+      'warning',
+      'Puertos host activos',
+      hostPortExposureInsightDetail(project),
+      hostPortExposureNeedsAttention(project),
+    ));
+  }
+
   if ((serviceSummary.unhealthy ?? 0) > 0) {
     insights.push(projectInsight('critical', 'Servicios unhealthy', `${serviceSummary.unhealthy} servicios reportan health negativo.`, true));
   } else if (serviceTotal === 0) {
@@ -376,6 +385,41 @@ function verificationSignature(project) {
 
 function projectInsight(tone, title, detail, attention = false) {
   return { tone, title, detail, attention };
+}
+
+function hasHostPortExposure(project) {
+  const exposure = project?.hostPortExposure;
+  return project?.activeMode === 'traefik'
+    && ['running', 'partial'].includes(project?.state)
+    && exposure?.ok === false
+    && (exposure.directHostPorts?.length ?? 0) > 0;
+}
+
+function hostPortExposureNeedsAttention(project) {
+  const ports = project?.hostPortExposure?.directHostPorts ?? [];
+  return ports.some((port) => !isLoopbackExposureHost(port.host));
+}
+
+function isLoopbackExposureHost(host) {
+  return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(String(host ?? '').trim().toLowerCase());
+}
+
+function hostPortExposureInsightDetail(project) {
+  const summary = hostPortExposureSummary(project);
+  if (hostPortExposureNeedsAttention(project)) {
+    return `Traefik sigue como principal; también queda publicado directamente ${summary}.`;
+  }
+  return `Traefik sigue como principal; también queda directo ${summary} como fallback localhost.`;
+}
+
+function hostPortExposureSummary(project) {
+  const ports = project?.hostPortExposure?.directHostPorts ?? [];
+  const visible = ports.slice(0, 3).map((port) => {
+    const host = String(port.host ?? '').trim();
+    return host && !isLoopbackExposureHost(host) ? `${host}:${port.publishedPort}` : `:${port.publishedPort}`;
+  }).join(', ');
+  const extra = (project?.hostPortExposure?.count ?? ports.length) - ports.slice(0, 3).length;
+  return `${visible}${extra > 0 ? ` y ${extra} más` : ''}`;
 }
 
 function insightRank(item) {
@@ -893,6 +937,7 @@ function showProjectDetail(project, extra = null) {
       <h3>Evidencia</h3>
       ${renderProjectInsights(project, { limit: 6, density: 'detail' })}
       ${renderVerificationEvidence(verificationEvidenceFor(project))}
+      ${renderHostPortExposure(project)}
     </section>
     <section class="detail-section">
       <h3>Backups</h3>
@@ -950,6 +995,34 @@ function renderChecks(checks) {
           <span class="${check.ok ? 'result-ok' : 'result-fail'}">${check.skipped ? 'skip' : check.statusCode ?? 'fail'}</span>
         </div>
       `).join('')}
+    </div>
+  `;
+}
+
+function renderHostPortExposure(project) {
+  if (!hasHostPortExposure(project)) {
+    return '';
+  }
+
+  const ports = project.hostPortExposure.directHostPorts ?? [];
+  const notice = hostPortExposureNeedsAttention(project)
+    ? 'Hay puertos publicados directamente en el host. Revísalo si esperabas que este stack solo entrara por Traefik.'
+    : 'Puede ser intencional en stacks legacy. Retíralo cuando ya no necesites el fallback localhost.';
+  return `
+    <div class="notice-list">
+      <div class="notice">
+        <strong>Puertos host activos</strong>
+        <span>${escapeHtml(notice)}</span>
+      </div>
+      <div class="result-table">
+        ${ports.map((port) => `
+          <div class="result-row">
+            <strong>${escapeHtml(port.service)}</strong>
+            <span>${escapeHtml(port.host)}:${escapeHtml(port.publishedPort)} -> ${escapeHtml(port.targetPort)}/${escapeHtml(port.protocol ?? 'tcp')}</span>
+            <span class="result-fail">host</span>
+          </div>
+        `).join('')}
+      </div>
     </div>
   `;
 }
@@ -1084,6 +1157,7 @@ function showDoctorDetail() {
         ${field('Errores', report.summary.failedErrors)}
         ${field('Warnings', report.summary.failedWarnings)}
         ${field('Host probes', report.environment?.diagnostics?.hostProbes ? 'Activos' : 'Omitidos')}
+        ${field('Host tool probes', report.environment?.diagnostics?.hostToolProbes ? 'Activos' : 'Omitidos')}
         ${field('Workspace', report.environment?.workspaceRoot)}
       </div>
     </section>

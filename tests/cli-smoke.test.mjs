@@ -1363,6 +1363,122 @@ test('recipes command lists supported recipes', () => {
   assert.ok(recipes.some((recipe) => recipe.id === 'go-api'));
 });
 
+test('status reports direct host ports while a project is in traefik mode', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'generic-compose',
+      name: 'Generic Compose',
+      type: 'docker-compose',
+      path: projectPath,
+      composeProject: 'generic-compose',
+      appService: 'web',
+      activeMode: 'traefik',
+      webPort: 80,
+      urls: { traefik: 'http://generic-compose.test' },
+    }],
+  }));
+
+  const core = await importCoreForWorkspace(workspace, stateDir);
+  const runner = createRecordingCommandRunner([
+    {
+      command: 'docker',
+      args: ['compose', 'ps', '--format', 'json'],
+      status: 0,
+      stdout: `${JSON.stringify({
+        Service: 'web',
+        Name: 'generic-compose-web-1',
+        Project: 'generic-compose',
+        State: 'running',
+        Status: 'Up 1 minute',
+        Health: '',
+        Publishers: [
+          { URL: '0.0.0.0', TargetPort: 80, PublishedPort: 8080, Protocol: 'tcp' },
+          { URL: '::', TargetPort: 80, PublishedPort: 8080, Protocol: 'tcp' },
+          { URL: '127.0.0.1', TargetPort: 80, PublishedPort: 8080, Protocol: 'tcp' },
+          { URL: '::1', TargetPort: 80, PublishedPort: 8080, Protocol: 'tcp' },
+        ],
+      })}\n`,
+    },
+  ]);
+
+  core.setCommandRunnerForTests(runner);
+  try {
+    const status = core.statusProject('generic-compose');
+    const compact = core.compactProjectStatus(status);
+
+    assert.equal(status.hostPortExposure.ok, false);
+    assert.equal(status.hostPortExposure.state, 'direct-host-ports');
+    assert.equal(status.hostPortExposure.count, 2);
+    assert.equal(status.hostPortExposure.directHostPorts[0].service, 'web');
+    assert.deepEqual(status.hostPortExposure.directHostPorts.map((port) => port.host), ['0.0.0.0', '127.0.0.1']);
+    assert.equal(status.hostPortExposure.directHostPorts[0].publishedPort, 8080);
+    assert.equal(compact.hostPortExposure.count, 2);
+    assert.equal(compact.services[0].publishers[0].publishedPort, 8080);
+  } finally {
+    core.resetCommandRunnerForTests();
+  }
+});
+
+test('status ignores direct host ports outside traefik mode', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'generic-compose',
+      name: 'Generic Compose',
+      type: 'docker-compose',
+      path: projectPath,
+      composeProject: 'generic-compose',
+      appService: 'web',
+      activeMode: 'localhost',
+      webPort: 80,
+      urls: { localhost: 'http://localhost:8080' },
+    }],
+  }));
+
+  const core = await importCoreForWorkspace(workspace, stateDir);
+  const runner = createRecordingCommandRunner([
+    {
+      command: 'docker',
+      args: ['compose', 'ps', '--format', 'json'],
+      status: 0,
+      stdout: `${JSON.stringify({
+        Service: 'web',
+        Name: 'generic-compose-web-1',
+        Project: 'generic-compose',
+        State: 'running',
+        Status: 'Up 1 minute',
+        Health: '',
+        Publishers: [
+          { URL: '0.0.0.0', TargetPort: 80, PublishedPort: 8080, Protocol: 'tcp' },
+        ],
+      })}\n`,
+    },
+  ]);
+
+  core.setCommandRunnerForTests(runner);
+  try {
+    const status = core.statusProject('generic-compose');
+
+    assert.equal(status.hostPortExposure.ok, true);
+    assert.equal(status.hostPortExposure.expected, false);
+    assert.equal(status.hostPortExposure.state, 'not-traefik');
+    assert.equal(status.hostPortExposure.count, 0);
+  } finally {
+    core.resetCommandRunnerForTests();
+  }
+});
+
 test('doctor reports stable check shape', () => {
   const workspace = tempWorkspace();
   const result = runDevctlResult(['doctor'], { workspaceRoot: workspace });
@@ -1388,6 +1504,73 @@ test('doctor reports stable check shape', () => {
   assert.ok(report.checks.some((check) => check.id === 'host-port-80'));
   assert.ok(report.checks.some((check) => check.id === 'host-port-7777'));
   assert.ok(report.checks.some((check) => check.id === 'dns-stackdesk-test'));
+});
+
+test('doctor warns when traefik mode still publishes direct host ports', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'generic-compose',
+      name: 'Generic Compose',
+      type: 'docker-compose',
+      path: projectPath,
+      composeProject: 'generic-compose',
+      appService: 'web',
+      activeMode: 'traefik',
+      webPort: 80,
+      urls: { traefik: 'http://generic-compose.test' },
+    }],
+  }));
+
+  const core = await importCoreForWorkspace(workspace, stateDir);
+  const runner = createRecordingCommandRunner([
+    { command: 'corepack', args: ['--version'], status: 0, stdout: '0.34.0\n' },
+    { command: 'pnpm', args: ['--version'], status: 0, stdout: '11.0.8\n' },
+    { command: 'make', args: ['--version'], status: 0, stdout: 'GNU Make 4.4\n' },
+    { command: 'docker', args: ['--version'], status: 0, stdout: 'Docker version 29.0.0\n' },
+    { command: 'docker', args: ['compose', 'version'], status: 0, stdout: 'Docker Compose version v2.40.0\n' },
+    { command: 'docker', args: ['info', '--format', '{{json .ServerVersion}}'], status: 0, stdout: '"29.0.0"\n' },
+    { command: 'docker', args: ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'], status: 0, stdout: '"unix:///var/run/docker.sock"\n' },
+    {
+      command: 'docker',
+      args: ['compose', 'ps', '--format', 'json'],
+      status: 0,
+      stdout: `${JSON.stringify({
+        Service: 'web',
+        Name: 'generic-compose-web-1',
+        Project: 'generic-compose',
+        State: 'running',
+        Status: 'Up 1 minute',
+        Health: '',
+        Publishers: [
+          { URL: '0.0.0.0', TargetPort: 80, PublishedPort: 8080, Protocol: 'tcp' },
+        ],
+      })}\n`,
+    },
+    { command: 'docker', argsPrefix: ['compose', '-f'], status: 0, stdout: '' },
+    { command: 'curl', args: ['--version'], status: 0, stdout: 'curl 8.0.0\n' },
+    { command: 'docker', args: ['network', 'inspect', 'web'], status: 0, stdout: '[]\n' },
+  ]);
+
+  core.setCommandRunnerForTests(runner);
+  try {
+    const report = core.doctorWorkspace({ hostProbes: false });
+    const exposure = report.checks.find((check) => check.id === 'project:generic-compose:traefik-host-ports');
+
+    assert.equal(report.ok, true);
+    assert.equal(exposure.ok, false);
+    assert.equal(exposure.severity, 'warning');
+    assert.equal(exposure.details.count, 1);
+    assert.match(exposure.message, /direct host port/);
+    assert.ok(report.nextActions.some((action) => action.id === 'project:generic-compose:traefik-host-ports'));
+  } finally {
+    core.resetCommandRunnerForTests();
+  }
 });
 
 test('doctor honors a custom portal port in checks and environment', () => {
@@ -1441,9 +1624,35 @@ test('doctor can skip host probes for portal/container diagnostics', () => {
     const report = doctorWorkspace({ hostProbes: false });
 
     assert.equal(report.environment.diagnostics.hostProbes, false);
+    assert.equal(report.environment.diagnostics.hostToolProbes, true);
     assert.equal(report.checks.some((check) => check.id.startsWith('host-port-')), false);
     assert.equal(report.checks.some((check) => check.id.startsWith('dns-')), false);
     assert.equal(runner.calls.some((call) => call.command === process.execPath), false);
+  } finally {
+    resetCommandRunnerForTests();
+  }
+});
+
+test('portal doctor skips host tool probes that belong to the host CLI', () => {
+  const runner = createRecordingCommandRunner([
+    { command: 'docker', args: ['--version'], status: 0, stdout: 'Docker version 28.0.0\n' },
+    { command: 'docker', args: ['compose', 'version'], status: 0, stdout: 'Docker Compose version v2.38.0\n' },
+    { command: 'docker', args: ['info', '--format', '{{json .ServerVersion}}'], status: 0, stdout: '"28.0.0"\n' },
+    { command: 'docker', args: ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'], status: 0, stdout: '"unix:///var/run/docker.sock"\n' },
+    { command: 'docker', argsPrefix: ['compose', '-f'], status: 0, stdout: '' },
+    { command: 'curl', args: ['--version'], status: 0, stdout: 'curl 8.0.0\n' },
+    { command: 'docker', args: ['network', 'inspect', 'web'], status: 0, stdout: '[]\n' },
+  ]);
+
+  setCommandRunnerForTests(runner);
+  try {
+    const report = doctorWorkspace({ source: 'portal', hostProbes: false });
+
+    assert.equal(report.environment.diagnostics.hostProbes, false);
+    assert.equal(report.environment.diagnostics.hostToolProbes, false);
+    assert.ok(report.checks.some((check) => check.id === 'host-tool-probes' && check.ok));
+    assert.equal(report.checks.some((check) => check.id === 'pnpm-version'), false);
+    assert.equal(runner.calls.some((call) => ['corepack', 'pnpm', 'make'].includes(call.command)), false);
   } finally {
     resetCommandRunnerForTests();
   }
