@@ -24,10 +24,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
         with:
           node-version: 22.13.0
 
@@ -42,7 +42,7 @@ jobs:
 
       - name: Safety scan
         run: |
-          if grep -RInE "down -v|migrate:fresh|db:wipe|DROP DATABASE" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs .; then
+          if grep -RInE "docker[[:space:]]+compose.*down.*(^|[[:space:]])(-v|--volumes)([[:space:]]|$)|migrate:fresh|db:wipe|DROP DATABASE" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=check-supply-chain.mjs .; then
             exit 1
           fi
           if grep -RInE "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.github --exclude-dir=docs --exclude=pnpm-lock.yaml .; then

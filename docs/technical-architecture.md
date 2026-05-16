@@ -140,7 +140,7 @@ Initial recipes:
 - Current `.env` read/write code can lose formatting or edge cases.
 - Current string-generated Compose files need stronger escaping/validation.
 - Current status checks scale linearly with project count.
-- Current UI write protection uses Origin checks but no local token.
+- Current UI write protection uses Origin checks plus a local write token for every mutating request.
 
 ## Preferred Safety Direction
 

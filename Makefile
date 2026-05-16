@@ -6,6 +6,8 @@ STACKDESK_SOURCE ?= $(CURDIR)
 DEMO_WORKSPACE_ROOT ?= $(CURDIR)/examples/sample-workspace
 DEV_UID ?= $(shell id -u)
 DEV_GID ?= $(shell id -g)
+DEV_PORTAL_PORT ?= 7777
+STACKDESK_PORTAL_URL ?= http://127.0.0.1:$(DEV_PORTAL_PORT)
 
 export DEV_WORKSPACE_ROOT
 export DEV_WORKSPACE_STATE_DIR
@@ -13,13 +15,14 @@ export DEV_WORKSPACE_SOURCE
 export STACKDESK_SOURCE
 export DEV_UID
 export DEV_GID
+export DEV_PORTAL_PORT
 
 TRAEFIK_PROJECT ?= stackdesk-traefik
 TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence verify verify-urls release-check install-local uninstall-local
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence portal-smoke runtime-smoke verify verify-urls release-check install-local-smoke install-local uninstall-local
 
 help:
 	@echo "StackDesk"
@@ -30,6 +33,8 @@ help:
 	@echo "make status        Show infra, portal, and registered project status"
 	@echo "make verify        Run the local harness"
 	@echo "make portal-evidence Validate portal visual evidence and public assets"
+	@echo "make portal-smoke    Start StackDesk and smoke-test the portal HTTP shell"
+	@echo "make runtime-smoke   Run the sample workspace runtime dogfood lane"
 	@echo "make release-check Run the private release quality gate"
 	@echo "make install-local Install the stackdesk-devctl symlink"
 	@echo "make uninstall-local Remove the stackdesk-devctl symlink"
@@ -100,10 +105,17 @@ demo-status:
 	DEV_WORKSPACE_ROOT="$(DEMO_WORKSPACE_ROOT)" DEV_WORKSPACE_STATE_DIR="$(DEMO_WORKSPACE_ROOT)/.dev-workspace" ./devctl status
 
 dogfood-sample:
-	node scripts/dogfood-sample-workspace.mjs
+	STACKDESK_PORTAL_URL="$(STACKDESK_PORTAL_URL)" node scripts/dogfood-sample-workspace.mjs
 
 portal-evidence:
 	pnpm run portal:evidence
+
+portal-smoke:
+	STACKDESK_PORTAL_URL="$(STACKDESK_PORTAL_URL)" node scripts/portal-smoke.mjs || $(MAKE) up
+	STACKDESK_PORTAL_URL="$(STACKDESK_PORTAL_URL)" node scripts/portal-smoke.mjs
+
+runtime-smoke: portal-smoke
+	STACKDESK_DOGFOOD_REQUIRE_PORTAL=1 $(MAKE) dogfood-sample
 
 verify:
 	pnpm run verify
@@ -118,6 +130,9 @@ release-check:
 	./devctl preview examples/fixtures/python-api
 	./devctl preview examples/fixtures/go-api
 	$(MAKE) demo-preview
+
+install-local-smoke:
+	pnpm run install-local:smoke
 
 install-local:
 	sh scripts/install-local.sh
