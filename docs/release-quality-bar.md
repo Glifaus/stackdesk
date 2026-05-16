@@ -74,6 +74,14 @@ For pre-release runtime evidence:
 STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal
 ```
 
+Docker image smoke:
+
+```sh
+make image-smoke
+```
+
+The image smoke builds the root `Dockerfile`, starts the self-contained image without mounting the StackDesk checkout, verifies the portal API/assets/doctor report, onboards and starts a tiny Compose project through the Docker socket using host-compatible workspace paths, and removes the temporary project/container/image.
+
 Safety checks:
 
 ```sh
@@ -211,6 +219,7 @@ Each release should include:
 - commit hash
 - OS tested
 - Docker version
+- image tag and image-smoke result
 - fixture results
 - screenshots
 - known limitations

@@ -3,6 +3,7 @@ DEV_WORKSPACE_ROOT ?= $(CURDIR)
 DEV_WORKSPACE_STATE_DIR ?= $(DEV_WORKSPACE_ROOT)/.dev-workspace
 DEV_WORKSPACE_SOURCE ?= $(DEV_WORKSPACE_ROOT)
 STACKDESK_SOURCE ?= $(CURDIR)
+STACKDESK_IMAGE ?= stackdesk:self-contained
 DEMO_WORKSPACE_ROOT ?= $(CURDIR)/examples/sample-workspace
 DEV_UID ?= $(shell id -u)
 DEV_GID ?= $(shell id -g)
@@ -22,7 +23,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence portal-smoke runtime-smoke verify verify-urls release-check install-rehearsal install-local-smoke install-local uninstall-local
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence portal-smoke runtime-smoke image-build image-smoke verify verify-urls release-check install-rehearsal install-local-smoke install-local uninstall-local
 
 help:
 	@echo "StackDesk"
@@ -35,6 +36,8 @@ help:
 	@echo "make portal-evidence Validate portal visual evidence and public assets"
 	@echo "make portal-smoke    Start StackDesk and smoke-test the portal HTTP shell"
 	@echo "make runtime-smoke   Run the sample workspace runtime dogfood lane"
+	@echo "make image-build     Build the self-contained StackDesk image"
+	@echo "make image-smoke     Build and smoke-test the self-contained image"
 	@echo "make release-check Run the private release quality gate"
 	@echo "make install-rehearsal Rehearse install/checks from an isolated clean copy"
 	@echo "make install-local Install the stackdesk-devctl symlink"
@@ -117,6 +120,12 @@ portal-smoke:
 
 runtime-smoke: portal-smoke
 	STACKDESK_DOGFOOD_REQUIRE_PORTAL=1 $(MAKE) dogfood-sample
+
+image-build:
+	docker build -t $(STACKDESK_IMAGE) .
+
+image-smoke:
+	pnpm run image:smoke
 
 verify:
 	pnpm run verify

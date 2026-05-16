@@ -15,6 +15,7 @@ Current local state:
 ## Current GitHub Setup
 
 - GitHub Actions runs `pnpm run verify` for pushes and pull requests.
+- GitHub Actions runs a non-publishing Docker image smoke for pushes and pull requests.
 - Labels, milestones and issue templates are configured.
 - Branch protection is tracked in issue `#1`.
 - Full branch protection is currently blocked by GitHub private-repo plan limits unless the repo is made public or upgraded.
@@ -42,6 +43,14 @@ git tag -a v0.1.4-private -m "StackDesk v0.1.4 private release candidate"
 git push origin v0.1.4-private
 gh release create v0.1.4-private --repo Glifaus/stackdesk --title "StackDesk v0.1.4 private release candidate" --notes-file docs/releases/v0.1.4-private.md
 ```
+
+The Docker image publish workflow is intentionally not enabled yet. The planned image name is:
+
+```text
+ghcr.io/glifaus/stackdesk
+```
+
+Before publishing, `make image-smoke` must pass on the release commit and the publish workflow should run only from reviewed tags or manual dispatch.
 
 ## Public/Open-Source Later
 
