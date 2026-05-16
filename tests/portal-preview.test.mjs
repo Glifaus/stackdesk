@@ -43,6 +43,11 @@ function copyNodeApiFixture(name) {
   return projectPath;
 }
 
+function backupCount() {
+  const backupDir = path.join(portalStateDir, 'backups');
+  return fs.existsSync(backupDir) ? fs.readdirSync(backupDir).length : 0;
+}
+
 test('portal preview endpoint returns onboarding plan without writing or requiring a token', async () => {
   const projectPath = copyNodeApiFixture('node-api-preview');
   const { handleApiForTests } = await portalModule;
@@ -91,6 +96,112 @@ test('portal onboard endpoint applies add prepare and switch through one write a
     assert.equal(backups.body.backups[0].label, 'onboard');
     assert.ok(backups.body.backups[0].files.some((file) => file.source === '.env'));
     assert.equal(JSON.stringify(backups.body).includes('portal-secret-value'), false);
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
+});
+
+test('portal switch preview is read-only and switch apply remains token protected', async () => {
+  const ownerPath = copyNodeApiFixture('node-api-switch-port-owner');
+  const projectPath = copyNodeApiFixture('node-api-switch-preview');
+  fs.appendFileSync(path.join(projectPath, '.env'), '\nPASSWORD=switch-preview-secret\n');
+  const { handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const owner = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { path: ownerPath, id: 'node-api-switch-port-owner', name: 'Node Api Switch Port Owner', mode: 'traefik', start: false },
+    );
+    assert.equal(owner.status, 201);
+
+    const onboard = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { path: projectPath, id: 'node-api-switch-preview', name: 'Node Api Switch Preview', mode: 'traefik', start: false },
+    );
+    assert.equal(onboard.status, 201);
+    assert.equal(onboard.body.activeMode, 'traefik');
+
+    const registryPath = path.join(portalStateDir, 'projects.yaml');
+    const beforeRegistry = fs.readFileSync(registryPath, 'utf8');
+    const beforeBackups = backupCount();
+
+    const preview = await handleApiForTests(
+      'GET',
+      '/api/projects/node-api-switch-preview/switch-preview?mode=localhost&start=1',
+    );
+
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.command, 'switch');
+    assert.equal(preview.body.dryRun, true);
+    assert.match(preview.body.planDigest, /^[a-f0-9]{64}$/u);
+    assert.equal(preview.body.requiresPreviewDigest, true);
+    assert.ok(preview.body.summary.writeCount > 0);
+    assert.ok(preview.body.summary.commandCount > 0);
+    assert.ok(preview.body.summary.localhostPortConflicts > 0);
+    assert.ok(preview.body.portConflicts.some((conflict) => conflict.projectId === 'node-api-switch-port-owner' && conflict.port === 3000));
+    assert.ok(preview.body.commands.some((command) => command.includes('up') && command.includes('-d')));
+    assert.ok(preview.body.writes.some((write) => write.relativePath === '.env' || write.relativePath.endsWith('/.env')));
+    assert.equal(JSON.stringify(preview.body).includes('switch-preview-secret'), false);
+    assert.equal(fs.readFileSync(registryPath, 'utf8'), beforeRegistry);
+    assert.equal(backupCount(), beforeBackups);
+
+    await assert.rejects(
+      () => handleApiForTests(
+        'POST',
+        '/api/projects/node-api-switch-preview/switch',
+        {},
+        { mode: 'localhost', start: false },
+      ),
+      /Write token is required/,
+    );
+
+    await assert.rejects(
+      () => handleApiForTests(
+        'POST',
+        '/api/projects/node-api-switch-preview/switch',
+        { 'x-stackdesk-write-token': 'test-token' },
+        { mode: 'localhost', start: false },
+      ),
+      /Switch preview is required/,
+    );
+
+    const applyPreview = await handleApiForTests(
+      'GET',
+      '/api/projects/node-api-switch-preview/switch-preview?mode=localhost&start=0',
+    );
+    assert.match(applyPreview.body.planDigest, /^[a-f0-9]{64}$/u);
+
+    fs.appendFileSync(path.join(projectPath, '.env'), '\nEXTRA_VALUE=changed-after-preview\n');
+    await assert.rejects(
+      () => handleApiForTests(
+        'POST',
+        '/api/projects/node-api-switch-preview/switch',
+        { 'x-stackdesk-write-token': 'test-token' },
+        { mode: 'localhost', start: false, previewDigest: applyPreview.body.planDigest },
+      ),
+      /Switch preview is stale/,
+    );
+    assert.equal(backupCount(), beforeBackups);
+
+    const freshPreview = await handleApiForTests(
+      'GET',
+      '/api/projects/node-api-switch-preview/switch-preview?mode=localhost&start=0',
+    );
+    const applied = await handleApiForTests(
+      'POST',
+      '/api/projects/node-api-switch-preview/switch',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { mode: 'localhost', start: false, previewDigest: freshPreview.body.planDigest },
+    );
+    assert.equal(applied.status, 200);
+    assert.equal(applied.body.activeMode, 'localhost');
+    assert.equal(backupCount(), beforeBackups + 1);
   } finally {
     restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
   }

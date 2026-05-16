@@ -91,4 +91,6 @@ Project IDs are unique inside a workspace. Adding a different folder with an exi
 
 `add`, `prepare`, `switch` and `onboard` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement, rollback-on-write-failure and a workspace lock. Dry-runs include rollback metadata and redact `.env` secret-like values from diffs.
 
+In the portal, Traefik/localhost mode buttons open the same switch plan first. Applying the plan is a separate write action protected by the local write token, and StackDesk rejects stale apply requests if files or registry state changed after the preview.
+
 Use `./devctl backups <project-id>` or the project detail view to inspect backup history. StackDesk returns labels, timestamps, file names and byte counts only; it does not expose backup file contents.

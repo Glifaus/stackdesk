@@ -287,6 +287,106 @@ function switchProjectOptions(body) {
   };
 }
 
+function switchPreviewOptions(url) {
+  const start = ['1', 'true', 'yes'].includes(String(url.searchParams.get('start') ?? '').toLowerCase());
+  return {
+    dryRun: true,
+    host: url.searchParams.get('host') ?? undefined,
+    start,
+    stopFirst: start,
+  };
+}
+
+function switchPreviewPayload(projectId, mode, options) {
+  return attachSwitchPreviewDigest(switchProject(projectId, mode, {
+    ...options,
+    dryRun: true,
+  }));
+}
+
+function attachSwitchPreviewDigest(plan) {
+  return {
+    ...plan,
+    planDigest: switchPlanDigest(plan),
+    previewedAt: new Date().toISOString(),
+    requiresPreviewDigest: true,
+  };
+}
+
+function switchPlanDigest(plan) {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify(switchPlanFingerprint(plan)))
+    .digest('hex');
+}
+
+function switchPlanFingerprint(plan) {
+  return {
+    schemaVersion: plan.schemaVersion,
+    command: plan.command,
+    risk: plan.risk,
+    summary: {
+      writeCount: plan.summary?.writeCount,
+      commandCount: plan.summary?.commandCount,
+      localhostPortConflicts: plan.summary?.localhostPortConflicts ?? 0,
+    },
+    commands: plan.commands,
+    writes: (plan.writes ?? []).map((write) => ({
+      action: write.action,
+      relativePath: write.relativePath,
+      effect: write.effect,
+      before: fileFingerprint(write.before),
+      after: fileFingerprint(write.after),
+      rollback: write.rollback?.strategy,
+    })),
+    portConflicts: (plan.portConflicts ?? []).map((conflict) => ({
+      port: conflict.port,
+      role: conflict.role,
+      projectId: conflict.projectId,
+      conflictingRole: conflict.conflictingRole,
+    })),
+    suggestedLocalhostPorts: sortedObject(plan.suggestedLocalhostPorts),
+  };
+}
+
+function fileFingerprint(snapshot) {
+  return {
+    exists: Boolean(snapshot?.exists),
+    bytes: snapshot?.bytes ?? 0,
+    sha256: snapshot?.sha256 ?? null,
+  };
+}
+
+function sortedObject(value = {}) {
+  return Object.fromEntries(Object.entries(value ?? {}).sort(([left], [right]) => left.localeCompare(right)));
+}
+
+function assertFreshSwitchPreview(projectId, mode, body) {
+  const expectedDigest = body.previewDigest ?? body.planDigest;
+  if (!expectedDigest) {
+    const error = new Error('Switch preview is required before applying a mode change.');
+    error.status = 409;
+    throw error;
+  }
+
+  const currentPlan = switchProject(projectId, mode, {
+    ...switchProjectOptions(body),
+    dryRun: true,
+  });
+  const currentDigest = switchPlanDigest(currentPlan);
+  if (!safeDigestEqual(expectedDigest, currentDigest)) {
+    const error = new Error('Switch preview is stale. Refresh the preview before applying this mode change.');
+    error.status = 409;
+    throw error;
+  }
+}
+
+function safeDigestEqual(left, right) {
+  const leftBuffer = Buffer.from(String(left), 'utf8');
+  const rightBuffer = Buffer.from(String(right), 'utf8');
+  return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
+
 function pickOptions(body, allowedKeys) {
   return Object.fromEntries(allowedKeys
     .filter((key) => body[key] !== undefined)
@@ -573,6 +673,20 @@ async function handleApi(request, response, url) {
       return;
     }
 
+    if (request.method === 'GET' && action === 'switch-preview') {
+      const mode = url.searchParams.get('mode');
+      const payload = switchPreviewPayload(projectId, mode, switchPreviewOptions(url));
+      recordEvent('project.switch-preview', {
+        id: projectId,
+        mode,
+        start: ['1', 'true', 'yes'].includes(String(url.searchParams.get('start') ?? '').toLowerCase()),
+        writeCount: payload.summary?.writeCount,
+        commandCount: payload.summary?.commandCount,
+      });
+      sendJson(response, 200, payload);
+      return;
+    }
+
     if (request.method === 'GET' && action === 'verify') {
       const checks = verifyProject(projectId);
       recordEvent('project.verify', { id: projectId, ...summarizeChecks(checks) });
@@ -587,6 +701,9 @@ async function handleApi(request, response, url) {
           return prepareProject(projectId, body);
         }
         if (action === 'switch') {
+          if (body.dryRun !== true && body.dryRun !== 'true') {
+            assertFreshSwitchPreview(projectId, body.mode, body);
+          }
           return switchProject(projectId, body.mode, switchProjectOptions(body));
         }
         if (action === 'start') {

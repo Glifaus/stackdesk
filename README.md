@@ -139,6 +139,7 @@ See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) fo
 - Mode switch:
   - `legacy-override` copies the active mode into `docker-compose.override.yml`
   - `compose-file-chain` runs Docker Compose with `-f base -f mode` and avoids writing `docker-compose.override.yml`
+- The portal opens a read-only mode-switch preview before applying Traefik/localhost changes and refuses stale apply requests.
 - `.env` may be updated during mode switches, preserving known secret keys.
 
 Use `preview` or `--dry-run` before `add`, `prepare`, `switch`, `onboard` and `infra-up` when you want planned writes, commands, diffs, snapshots and rollback metadata without applying them.

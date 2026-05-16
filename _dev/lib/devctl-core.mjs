@@ -2288,14 +2288,28 @@ function planSwitchProject(project, mode, options = {}) {
       traefik: options.host ? `http://${options.host}` : project.urls.traefik,
     },
   });
-
-  return createOperationPlan('switch', {
+  const portCheck = mode === 'localhost'
+    ? projectPortCheck(nextProject)
+    : { conflicts: [], suggestions: {}, warnings: [] };
+  const plan = createOperationPlan('switch', {
     writes: planSwitchWrites(nextProject, mode, options),
     commands: [
       ...(options.stopFirst ? [composeCommandDisplay(nextProject, ['stop'])] : []),
       ...(options.start ? [composeCommandDisplay(nextProject, ['up', '-d'])] : []),
     ],
+    warnings: portCheck.warnings,
   });
+
+  return {
+    ...plan,
+    portConflicts: portCheck.conflicts,
+    suggestedLocalhostPorts: portCheck.suggestions,
+    summary: {
+      ...plan.summary,
+      localhostPortConflicts: portCheck.conflicts.length,
+      suggestedLocalhostPorts: portCheck.suggestions,
+    },
+  };
 }
 
 function planSwitchWrites(project, mode, options = {}) {
