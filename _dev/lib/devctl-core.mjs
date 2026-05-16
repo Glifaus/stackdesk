@@ -2526,7 +2526,6 @@ function projectApiDetails(project) {
     localhostPorts: project.localhostPorts ?? {},
     demoUsers: (project.demoUsers ?? []).slice(0, 20).map((user) => ({
       email: compactText(user.email, 160),
-      password: user.password ? '********' : '',
       hasPassword: Boolean(user.password),
       role: compactText(user.role ?? 'user', 80),
     })),

@@ -57,7 +57,7 @@ curl -fsS http://127.0.0.1:7777/api/overview
 curl -fsSI http://127.0.0.1:7777/favicon.svg
 ```
 
-The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract and event redaction.
+The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract, event redaction, demo credential redaction and portal verification evidence contracts.
 
 Safety checks:
 
@@ -152,6 +152,7 @@ Do not release if:
 - a destructive command can be triggered without an explicit danger flag
 - a project outside allowed workspace roots can be modified
 - secrets appear in API responses, logs or screenshots
+- raw demo passwords appear in public portal API responses
 - Traefik mode exposes direct app host ports unexpectedly
 - localhost mode overwrites Traefik config without backup
 - dashboard state disagrees with Docker state

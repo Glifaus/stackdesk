@@ -80,13 +80,18 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.match(css.headers['Content-Type'], /text\/css/);
   assert.match(css.body, /\.empty-workspace/);
   assert.match(css.body, /\.attention-panel/);
+  assert.match(css.body, /\.verify-evidence/);
+  assert.match(css.body, /\.credential-state/);
 
   const app = await requestServer(server, 'GET', '/app.js');
   assert.equal(app.status, 200);
   assert.match(app.headers['Content-Type'], /text\/javascript/);
   assert.match(app.body, /function renderEmptyState/);
   assert.match(app.body, /function renderAttentionList/);
+  assert.match(app.body, /function renderVerificationEvidence/);
+  assert.match(app.body, /function renderDemoUsers/);
   assert.match(app.body, /function primaryProjectAction/);
+  assert.doesNotMatch(app.body, /user\.password/);
 
   const favicon = await requestServer(server, 'GET', '/favicon.svg');
   assert.equal(favicon.status, 200);
