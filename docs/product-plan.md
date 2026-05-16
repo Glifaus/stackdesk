@@ -455,6 +455,8 @@ Each recipe should implement:
 - `verify(project)`
 - `docs(project)`
 
+The current behavioral contract is documented in [Recipe Authoring Guide](recipe-authoring.md). External recipe packs are still future work; new recipes currently live in core with fixtures and semantic Compose tests.
+
 ## 17. Roadmap
 
 ### Milestone 0: Repository Extraction
