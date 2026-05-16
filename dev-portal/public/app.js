@@ -811,7 +811,9 @@ function showProjectDetail(project, extra = null) {
     </section>
     ${extra ? `<section class="detail-section"><h3>${escapeHtml(extra.title)}</h3>${extra.content}</section>` : ''}
   `;
-  detailDialog.showModal();
+  if (!detailDialog.open) {
+    detailDialog.showModal();
+  }
   loadBackupHistory(project.id);
 }
 
@@ -862,15 +864,27 @@ function renderBackupHistory(project, history = null) {
             <span>${escapeHtml(new Date(backup.createdAt).toLocaleString())}</span>
           </div>
           <div class="backup-files">
-            ${(backup.files ?? []).slice(0, 5).map((file) => `<span>${escapeHtml(file.source ?? file.name)} · ${escapeHtml(formatBytes(file.bytes))}</span>`).join('')}
+            ${(backup.files ?? []).slice(0, 5).map((file) => `<span>${escapeHtml(backupDisplayPath(file.source ?? file.name, 'archivo no mostrado'))} · ${escapeHtml(formatBytes(file.bytes))}</span>`).join('')}
             ${(backup.files?.length ?? 0) > 5 ? `<span>+${escapeHtml(backup.files.length - 5)} mas</span>` : ''}
           </div>
-          <small>${escapeHtml(backup.fileCount)} archivos · ${escapeHtml(formatBytes(backup.totalBytes))} · ${escapeHtml(backup.relativePath)}</small>
+          <small>${escapeHtml(backup.fileCount)} archivos · ${escapeHtml(formatBytes(backup.totalBytes))} · ${escapeHtml(backupDisplayPath(backup.relativePath, 'ruta no mostrada'))}</small>
         </div>
       `).join('')}
       ${history.data.truncated ? `<span class="project-meta">+${escapeHtml(history.data.truncated)} backups mas</span>` : ''}
     </div>
   `;
+}
+
+function backupDisplayPath(value, fallback = 'ruta no mostrada') {
+  const text = String(value ?? '').trim().replaceAll('\\', '/');
+  if (!text || text.includes('\0') || text.startsWith('/') || /^[A-Za-z]:\//u.test(text) || text.split('/').includes('..') || containsSensitiveToken(text)) {
+    return fallback;
+  }
+  return text;
+}
+
+function containsSensitiveToken(value) {
+  return /(password|passwd|secret|token|credential|authorization|auth)/iu.test(String(value));
 }
 
 function formatBytes(value) {
@@ -968,7 +982,9 @@ function showDoctorDetail() {
       ${renderDoctorChecks(report)}
     </section>
   `;
-  detailDialog.showModal();
+  if (!detailDialog.open) {
+    detailDialog.showModal();
+  }
 }
 
 function renderDoctorNextActions(actions) {

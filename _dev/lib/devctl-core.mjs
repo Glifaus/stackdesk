@@ -2033,14 +2033,14 @@ function uniqueBackupPath(projectId, label, stamp) {
 }
 
 export function listProjectBackups(projectId, options = {}) {
-  const { project } = loadProject(projectId);
+  const { registry, project } = loadProject(projectId);
   const limit = options.limit === undefined ? 20 : clampInteger(options.limit, 1, 100, 20);
-  const backups = listBackupEntriesForProject(project.id)
+  const backups = listBackupEntriesForProject(project.id, knownProjectIds(registry, project.id))
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 
   return {
     projectId: project.id,
-    backupDir: path.relative(ROOT_DIR, BACKUP_DIR),
+    backupDir: relativeDisplayPath(BACKUP_DIR),
     summary: summarizeBackups(backups),
     backups: backups.slice(0, limit),
     truncated: Math.max(0, backups.length - limit),
@@ -2048,23 +2048,26 @@ export function listProjectBackups(projectId, options = {}) {
 }
 
 function backupSummaryForProject(project) {
-  return summarizeBackups(listBackupEntriesForProject(project.id));
+  return summarizeBackups(listBackupEntriesForProject(project.id, knownProjectIds(null, project.id)));
 }
 
-function listBackupEntriesForProject(projectId) {
+function listBackupEntriesForProject(projectId, projectIds = new Set([projectId])) {
   if (!fs.existsSync(BACKUP_DIR) || !fs.lstatSync(BACKUP_DIR).isDirectory()) {
     return [];
   }
 
   return fs.readdirSync(BACKUP_DIR, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => backupEntryFromDirectory(projectId, entry.name))
+    .map((entry) => backupEntryFromDirectory(projectId, entry.name, projectIds))
     .filter(Boolean);
 }
 
-function backupEntryFromDirectory(projectId, directoryName) {
+function backupEntryFromDirectory(projectId, directoryName, projectIds = new Set([projectId])) {
   const prefix = `${projectId}-`;
   if (!directoryName.startsWith(prefix) || /[/\\\0]/u.test(directoryName)) {
+    return null;
+  }
+  if (matchesLongerProjectPrefix(projectId, directoryName, projectIds)) {
     return null;
   }
 
@@ -2082,6 +2085,9 @@ function backupEntryFromDirectory(projectId, directoryName) {
   }
 
   const metadata = readBackupMetadata(backupPath);
+  if (metadata?.projectId && metadata.projectId !== projectId) {
+    return null;
+  }
   const createdAt = validIsoDate(metadata?.createdAt) ? metadata.createdAt : backupStampToIso(stamp);
   const files = backupFiles(backupPath, metadata);
 
@@ -2090,7 +2096,7 @@ function backupEntryFromDirectory(projectId, directoryName) {
     projectId,
     label: compactText(normalizeBackupLabel(metadata?.label ?? label), 120),
     createdAt,
-    relativePath: path.relative(ROOT_DIR, backupPath),
+    relativePath: relativeDisplayPath(backupPath),
     fileCount: files.length,
     totalBytes: files.reduce((total, file) => total + (file.bytes ?? 0), 0),
     files,
@@ -2110,13 +2116,33 @@ function readBackupMetadata(backupPath) {
   }
 }
 
+function knownProjectIds(registry = null, projectId = null) {
+  const ids = new Set(projectId ? [projectId] : []);
+  const source = registry ?? readRegistry();
+  for (const project of source.projects ?? []) {
+    if (project?.id) {
+      ids.add(project.id);
+    }
+  }
+  return ids;
+}
+
+function matchesLongerProjectPrefix(projectId, directoryName, projectIds) {
+  for (const id of projectIds) {
+    if (id !== projectId && id.length > projectId.length && id.startsWith(`${projectId}-`) && directoryName.startsWith(`${id}-`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function backupFiles(backupPath, metadata = null) {
   if (Array.isArray(metadata?.files)) {
     return metadata.files
       .filter((file) => file && typeof file === 'object')
       .map((file) => ({
-        name: compactText(file.name ?? file.source ?? 'unknown', 160),
-        source: compactText(file.source ?? file.name ?? 'unknown', 160),
+        name: safeBackupMetadataPath(file.name ?? file.source),
+        source: safeBackupMetadataPath(file.source ?? file.name),
         bytes: safeByteCount(file.bytes),
       }));
   }
@@ -2125,12 +2151,26 @@ function backupFiles(backupPath, metadata = null) {
     .filter((entry) => entry.isFile() && entry.name !== BACKUP_METADATA_FILE)
     .map((entry) => {
       const filePath = path.join(backupPath, entry.name);
+      const source = safeBackupMetadataPath(entry.name.replaceAll('__', '/'));
       return {
-        name: compactText(entry.name, 160),
-        source: compactText(entry.name.replaceAll('__', '/'), 160),
+        name: source,
+        source,
         bytes: fs.statSync(filePath).size,
       };
     });
+}
+
+function safeBackupMetadataPath(value) {
+  const raw = compactText(value, 160);
+  if (!raw) {
+    return 'unknown';
+  }
+
+  const text = String(raw).replaceAll('\\', '/');
+  if (text.includes('\0') || path.posix.isAbsolute(text) || path.win32.isAbsolute(raw) || text.split('/').includes('..') || isSensitiveKey(text)) {
+    return 'unknown';
+  }
+  return text;
 }
 
 function summarizeBackups(backups) {
