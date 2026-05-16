@@ -97,6 +97,8 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.match(css.body, /\.attention-panel/);
   assert.match(css.body, /\.doctor-panel/);
   assert.match(css.body, /\.verify-evidence/);
+  assert.match(css.body, /\.project-insights/);
+  assert.match(css.body, /\.insight-item/);
   assert.match(css.body, /\.backup-list/);
   assert.match(css.body, /\.credential-state/);
 
@@ -107,6 +109,7 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.match(app.body, /function renderAttentionList/);
   assert.match(app.body, /function renderWorkspaceHealth/);
   assert.match(app.body, /function renderVerificationEvidence/);
+  assert.match(app.body, /function renderProjectInsights/);
   assert.match(app.body, /function renderBackupHistory/);
   assert.match(app.body, /function renderDemoUsers/);
   assert.match(app.body, /function primaryProjectAction/);

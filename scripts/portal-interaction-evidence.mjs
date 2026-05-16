@@ -409,6 +409,16 @@ const doctorPayload = {
   ],
 };
 
+const skippedVerifyPayload = [
+  { label: 'traefik', url: 'http://demo-api.test', ok: true, statusCode: 200 },
+  { label: 'localhost', url: 'http://localhost:3000', ok: false, skipped: true, output: 'Inactive mode' },
+];
+const failedVerifyPayload = [
+  { label: 'traefik', url: 'http://demo-api.test', ok: false, statusCode: 503 },
+  { label: 'localhost', url: 'http://localhost:3000', ok: true, statusCode: 200 },
+];
+let verifyCallCount = 0;
+
 function createResponse(body, status = 200) {
   return {
     ok: status >= 200 && status < 300,
@@ -431,6 +441,10 @@ async function fakeFetch(rawPath, options = {}) {
   }
   if (requestPath === '/api/projects/demo-api/backups?limit=8') {
     return createResponse(backupPayload);
+  }
+  if (requestPath === '/api/projects/demo-api/verify') {
+    verifyCallCount += 1;
+    return createResponse(verifyCallCount === 1 ? skippedVerifyPayload : failedVerifyPayload);
   }
   return createResponse({ error: `Unexpected request: ${requestPath}` }, 404);
 }
@@ -483,11 +497,13 @@ const detailDialog = document.elements.get('detail-dialog');
 const detailTitle = document.elements.get('detail-title');
 const detailSubtitle = document.elements.get('detail-subtitle');
 const detailBody = document.elements.get('detail-body');
+const refreshEl = document.elements.get('refresh');
 
 check('portal boot loads overview', fetchCalls.includes('/api/overview'), { calls: [...fetchCalls] });
 check('workspace health is lazy on boot', !fetchCalls.includes('/api/doctor'), { calls: [...fetchCalls] });
 check('workspace health starts idle', systemPanel.innerHTML.includes('Workspace health') && systemPanel.innerHTML.includes('Sin ejecutar'));
 check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 backups'));
+check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('Backups disponibles'));
 
 const doctorButton = renderedSystemButton(systemPanel, 'doctor', 'Comprobar');
 check('workspace health renders check button', Boolean(doctorButton), {
@@ -546,9 +562,73 @@ check('backup history endpoint is called on detail open', Boolean(backupRequest)
 check('backup history fetch is read-only', Boolean(backupRequest) && backupRequest.options?.method === 'GET' && !hasHeader(backupRequest.options?.headers, 'X-StackDesk-Write-Token') && !hasHeader(backupRequest.options?.headers, 'Authorization'), {
   request: backupRequest,
 });
+check('project detail renders expanded insights', detailBody.innerHTML.includes('project-insights') && detailBody.innerHTML.includes('Sin contenedores'));
 check('backup history renders read-only metadata', backupHistoryEl?.innerHTML.includes('onboard') && backupHistoryEl.innerHTML.includes('.env') && backupHistoryEl.innerHTML.includes('.dev-workspace/backups/demo-api-onboard-20260516100500'));
 check('backup history uses relative backup paths', backupPayload.backups[0].relativePath.startsWith('.dev-workspace/backups/') && !backupPayload.backups[0].relativePath.includes('..'));
 check('backup history does not expose file contents or absolute paths', !backupHistoryEl?.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !backupHistoryEl?.innerHTML.includes('super-secret') && !backupHistoryEl?.innerHTML.includes('/workspace/') && !backupHistoryEl?.innerHTML.includes('/Users/') && !backupHistoryEl?.innerHTML.includes('/private/tmp/') && !backupHistoryEl?.innerHTML.includes('C:\\') && !backupHistoryEl?.innerHTML.toLowerCase().includes('password') && !backupHistoryEl?.innerHTML.toLowerCase().includes('token'));
+
+const verifyButton = renderedProjectButton(projectsEl, 'verify', 'demo-api', 'Verificar');
+check('project verify button is available for insight refresh', Boolean(verifyButton), {
+  action: 'verify',
+  projectId: 'demo-api',
+});
+
+if (verifyButton) {
+  await projectsEl.dispatch('click', {
+    target: verifyButton,
+  });
+  await settle();
+}
+
+const verifyRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/verify');
+check('project verify endpoint is read-only', Boolean(verifyRequest) && verifyRequest.options?.method === 'GET' && !hasHeader(verifyRequest.options?.headers, 'X-StackDesk-Write-Token'), {
+  request: verifyRequest,
+});
+check('skipped verification stays out of attention inbox', projectsEl.innerHTML.includes('HTTP parcial') && !systemPanel.innerHTML.includes('HTTP parcial'));
+
+const failedVerifyButton = renderedProjectButton(projectsEl, 'verify', 'demo-api', 'Verificar');
+if (failedVerifyButton) {
+  await projectsEl.dispatch('click', {
+    target: failedVerifyButton,
+  });
+  await settle();
+}
+
+check('failed verification updates project insights', projectsEl.innerHTML.includes('HTTP con fallos') && projectsEl.innerHTML.includes('1/2 HTTP ok'));
+check('failed verification updates attention inbox', systemPanel.innerHTML.includes('HTTP con fallos') && systemPanel.innerHTML.includes('Atencion'));
+check('failed verification detail shows checks', detailBody.innerHTML.includes('Verificacion HTTP') && detailBody.innerHTML.includes('traefik') && detailBody.innerHTML.includes('503'));
+
+overviewPayload.projects[0].activeMode = 'localhost';
+await refreshEl.dispatch('click');
+await settle();
+check('stale verification evidence clears after mode changes', !projectsEl.innerHTML.includes('HTTP con fallos') && !systemPanel.innerHTML.includes('HTTP con fallos'));
+
+const urlVerifyButton = renderedProjectButton(projectsEl, 'verify', 'demo-api', 'Verificar');
+if (urlVerifyButton) {
+  await projectsEl.dispatch('click', {
+    target: urlVerifyButton,
+  });
+  await settle();
+}
+
+overviewPayload.projects[0].urls = {};
+await refreshEl.dispatch('click');
+await settle();
+check('stale verification evidence clears after URL changes', !projectsEl.innerHTML.includes('HTTP con fallos') && !systemPanel.innerHTML.includes('HTTP con fallos'));
+check('stopped projects without URLs do not show URL noise', !projectsEl.innerHTML.includes('Sin URL principal') && !systemPanel.innerHTML.includes('Sin URL principal'));
+
+const stateVerifyButton = renderedProjectButton(projectsEl, 'verify', 'demo-api', 'Verificar');
+if (stateVerifyButton) {
+  await projectsEl.dispatch('click', {
+    target: stateVerifyButton,
+  });
+  await settle();
+}
+
+overviewPayload.projects[0].state = 'running';
+await refreshEl.dispatch('click');
+await settle();
+check('stale verification evidence clears after state changes', !projectsEl.innerHTML.includes('HTTP con fallos') && !systemPanel.innerHTML.includes('HTTP con fallos'));
 
 const failures = checks.filter((item) => !item.ok);
 const report = {

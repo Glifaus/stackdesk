@@ -301,6 +301,110 @@ function doctorMetric(label, value, tone) {
   `;
 }
 
+function projectInsights(project) {
+  const insights = [];
+  const evidence = verificationEvidenceFor(project);
+  const services = project.services ?? [];
+  const serviceSummary = project.serviceSummary ?? {};
+  const serviceTotal = serviceSummary.total ?? services.length;
+  const activeUrl = primaryUrl(project);
+  const backupCount = project.backupSummary?.count ?? 0;
+
+  if (project.state === 'misconfigured') {
+    insights.push(projectInsight('critical', 'Setup incompleto', 'Revisa manifest, compose o permisos antes de arrancar.', true));
+  } else if (project.state === 'partial') {
+    insights.push(projectInsight('warning', 'Arranque parcial', 'Hay servicios que no estan en estado esperado.', true));
+  } else if (project.state === 'running') {
+    insights.push(projectInsight('ok', 'Stack activo', activeUrl ? 'Listo para abrir y verificar.' : 'Activo, pero sin URL principal.'));
+  } else {
+    insights.push(projectInsight('neutral', 'Parado', 'Listo para arrancar cuando lo necesites.'));
+  }
+
+  if (project.modeStatus?.matches === false) {
+    insights.push(projectInsight('warning', 'Modo desalineado', `Detectado ${project.modeStatus.detectedMode ?? 'custom'} frente a ${project.activeMode}.`, true));
+  }
+
+  if ((serviceSummary.unhealthy ?? 0) > 0) {
+    insights.push(projectInsight('critical', 'Servicios unhealthy', `${serviceSummary.unhealthy} servicios reportan health negativo.`, true));
+  } else if (serviceTotal === 0) {
+    insights.push(projectInsight('neutral', 'Sin contenedores', 'Compose no esta exponiendo servicios ahora mismo.'));
+  }
+
+  if (!activeUrl && ['running', 'partial'].includes(project.state)) {
+    insights.push(projectInsight('warning', 'Sin URL principal', 'No hay ruta Traefik o localhost lista para abrir.', true));
+  }
+
+  if (evidence) {
+    if (evidence.failed > 0) {
+      insights.push(projectInsight('critical', 'HTTP con fallos', `${evidence.failed} URLs no respondieron en la ultima verificacion.`, true));
+    } else if (evidence.skipped > 0) {
+      insights.push(projectInsight('warning', 'HTTP parcial', `${evidence.skipped} checks omitidos en la ultima verificacion.`));
+    } else if (evidence.total > 0) {
+      insights.push(projectInsight('ok', 'HTTP verificado', `${evidence.ok}/${evidence.total} URLs alcanzables.`));
+    }
+  } else if (activeUrl && project.state === 'running') {
+    insights.push(projectInsight('warning', 'Sin verificacion HTTP', 'Ejecuta Verificar para guardar evidencia de alcance.'));
+  }
+
+  if (backupCount > 0) {
+    insights.push(projectInsight('ok', 'Backups disponibles', `${backupCount} snapshots registrados.`));
+  } else {
+    insights.push(projectInsight('warning', 'Sin backups', 'Aun no hay snapshot de seguridad registrado.'));
+  }
+
+  return insights.sort((left, right) => insightRank(left) - insightRank(right));
+}
+
+function verificationEvidenceFor(project) {
+  const evidence = state.verificationEvidence.get(project.id);
+  if (!evidence) {
+    return null;
+  }
+  if (evidence.signature && evidence.signature !== verificationSignature(project)) {
+    return null;
+  }
+  return evidence;
+}
+
+function verificationSignature(project) {
+  return JSON.stringify({
+    activeMode: project.activeMode ?? null,
+    state: project.state ?? null,
+    urls: urlEntries(project),
+  });
+}
+
+function projectInsight(tone, title, detail, attention = false) {
+  return { tone, title, detail, attention };
+}
+
+function insightRank(item) {
+  return {
+    critical: 0,
+    warning: 1,
+    neutral: 2,
+    ok: 3,
+  }[item.tone] ?? 4;
+}
+
+function renderProjectInsights(project, options = {}) {
+  const limit = options.limit ?? 3;
+  const insights = projectInsights(project);
+  const visible = insights.slice(0, limit);
+
+  return `
+    <div class="project-insights" data-density="${escapeHtml(options.density ?? 'compact')}">
+      ${visible.map((item) => `
+        <div class="insight-item" data-tone="${escapeHtml(item.tone)}">
+          <strong>${escapeHtml(item.title)}</strong>
+          <span>${escapeHtml(item.detail)}</span>
+        </div>
+      `).join('')}
+      ${insights.length > visible.length ? `<span class="project-meta">+${escapeHtml(insights.length - visible.length)} senales mas</span>` : ''}
+    </div>
+  `;
+}
+
 function attentionItems() {
   const items = [];
   const traefikState = state.system?.traefik?.state ?? 'unknown';
@@ -314,33 +418,11 @@ function attentionItems() {
   }
 
   for (const project of state.projects) {
-    if (project.state === 'misconfigured') {
+    for (const insight of projectInsights(project).filter((item) => item.attention)) {
       items.push({
-        tone: 'misconfigured',
+        tone: insight.tone === 'critical' ? 'misconfigured' : 'partial',
         title: project.name ?? project.id,
-        detail: 'Configuracion incompleta o no legible.',
-      });
-    } else if (project.state === 'partial') {
-      items.push({
-        tone: 'partial',
-        title: project.name ?? project.id,
-        detail: 'Algunos servicios necesitan revision.',
-      });
-    }
-
-    if (project.modeStatus && project.modeStatus.matches === false) {
-      items.push({
-        tone: 'partial',
-        title: project.name ?? project.id,
-        detail: `Modo activo desalineado: ${project.modeStatus.detectedMode ?? 'custom'}.`,
-      });
-    }
-
-    if ((project.serviceSummary?.unhealthy ?? 0) > 0) {
-      items.push({
-        tone: 'misconfigured',
-        title: project.name ?? project.id,
-        detail: `${project.serviceSummary.unhealthy} servicios unhealthy.`,
+        detail: `${insight.title}: ${insight.detail}`,
       });
     }
   }
@@ -440,7 +522,7 @@ function renderProjectCard(project) {
   const usersVisible = state.visibleUsers.has(project.id);
   const summary = project.serviceSummary ?? {};
   const activeUrl = primaryUrl(project);
-  const evidence = state.verificationEvidence.get(project.id);
+  const evidence = verificationEvidenceFor(project);
 
   return `
     <article class="project-card" data-state="${escapeHtml(project.state)}">
@@ -478,6 +560,7 @@ function renderProjectCard(project) {
         `).join('') || '<div class="service-pill stopped"><strong>sin contenedores</strong><span>compose ps vacio</span></div>'}
       </div>
 
+      ${renderProjectInsights(project)}
       ${renderVerificationEvidence(evidence)}
 
       <div class="project-footer">
@@ -531,7 +614,7 @@ function renderVerificationEvidence(evidence) {
   `;
 }
 
-function summarizeVerification(checks) {
+function summarizeVerification(checks, project = null) {
   const total = checks.length;
   const ok = checks.filter((item) => item.ok).length;
   const skipped = checks.filter((item) => item.skipped).length;
@@ -544,6 +627,7 @@ function summarizeVerification(checks) {
     failed,
     checkedAt: new Date().toISOString(),
     checkedAtLabel: new Date().toLocaleTimeString(),
+    signature: project ? verificationSignature(project) : null,
   };
 }
 
@@ -659,6 +743,12 @@ async function refresh(options = {}) {
         state.verificationEvidence.delete(projectId);
       }
     }
+    for (const project of state.projects) {
+      const evidence = state.verificationEvidence.get(project.id);
+      if (evidence?.signature && evidence.signature !== verificationSignature(project)) {
+        state.verificationEvidence.delete(project.id);
+      }
+    }
     renderAll();
   } catch (error) {
     showToast('No se pudo refrescar', error.message, 'error');
@@ -709,9 +799,9 @@ async function handleProjectAction(action, id, button) {
 
   if (action === 'verify') {
     const result = await api(`/api/projects/${encodeURIComponent(id)}/verify`);
-    const evidence = summarizeVerification(result);
+    const evidence = summarizeVerification(result, project);
     state.verificationEvidence.set(id, evidence);
-    renderProjects();
+    renderAll();
     showProjectDetail(project, {
       title: 'Verificacion HTTP',
       content: renderChecks(result),
@@ -778,7 +868,8 @@ function showProjectDetail(project, extra = null) {
     </section>
     <section class="detail-section">
       <h3>Evidencia</h3>
-      ${renderVerificationEvidence(state.verificationEvidence.get(project.id))}
+      ${renderProjectInsights(project, { limit: 6, density: 'detail' })}
+      ${renderVerificationEvidence(verificationEvidenceFor(project))}
     </section>
     <section class="detail-section">
       <h3>Backups</h3>
