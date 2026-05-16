@@ -42,6 +42,7 @@ const MAX_LOG_TAIL = 1000;
 const MAX_OUTPUT_LENGTH = 2000;
 const MAX_SHORT_TEXT_LENGTH = 240;
 const MAX_PLAN_DIFF_LINES = 80;
+const BACKUP_METADATA_FILE = '.stackdesk-backup.json';
 const TRAEFIK_COMPOSE_FILE = path.join(REPO_DIR, '_infra', 'traefik', 'compose.yaml');
 const DEV_PORTAL_COMPOSE_FILE = path.join(REPO_DIR, 'dev-portal', 'compose.yaml');
 const TRAEFIK_PROJECT = process.env.TRAEFIK_PROJECT ?? 'stackdesk-traefik';
@@ -160,8 +161,10 @@ function ensureStatePathsSafe() {
   }
   assertPathInsideBase(STATE_DIR, ROOT_DIR, `State directory must stay inside ${ROOT_DIR}: ${STATE_DIR}`);
   assertPathInsideBase(REGISTRY_PATH, ROOT_DIR, `Registry path must stay inside ${ROOT_DIR}: ${REGISTRY_PATH}`);
+  assertPathInsideBase(BACKUP_DIR, ROOT_DIR, `Backup directory must stay inside ${ROOT_DIR}: ${BACKUP_DIR}`);
   assertRealPathInsideBase(STATE_DIR, ROOT_DIR, `State directory resolves outside ${ROOT_DIR}: ${STATE_DIR}`);
   assertRealPathInsideBase(REGISTRY_PATH, ROOT_DIR, `Registry path resolves outside ${ROOT_DIR}: ${REGISTRY_PATH}`);
+  assertRealPathInsideBase(BACKUP_DIR, ROOT_DIR, `Backup directory resolves outside ${ROOT_DIR}: ${BACKUP_DIR}`);
 }
 
 function defaultRegistry() {
@@ -1965,8 +1968,10 @@ function planAddProjectWrites(project, options = {}) {
 
 export function backupProject(project, label = 'backup') {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  const backupPath = path.join(BACKUP_DIR, `${project.id}-${label}-${stamp}`);
+  const safeLabel = normalizeBackupLabel(label);
+  const backupPath = uniqueBackupPath(project.id, safeLabel, stamp);
   fs.mkdirSync(backupPath, { recursive: true });
+  const copiedFiles = [];
 
   const candidates = [
     '.env',
@@ -1983,11 +1988,174 @@ export function backupProject(project, label = 'backup') {
   for (const file of candidates) {
     const source = path.join(project.path, file);
     if (fs.existsSync(source) && fs.statSync(source).isFile()) {
-      fs.copyFileSync(source, path.join(backupPath, file.replaceAll('/', '__')));
+      const backupName = file.replaceAll('/', '__');
+      const destination = path.join(backupPath, backupName);
+      fs.copyFileSync(source, destination);
+      copiedFiles.push({
+        source: file,
+        name: backupName,
+        bytes: fs.statSync(destination).size,
+      });
     }
   }
 
+  fs.writeFileSync(path.join(backupPath, BACKUP_METADATA_FILE), `${JSON.stringify({
+    version: 1,
+    projectId: project.id,
+    projectName: project.name,
+    label: safeLabel,
+    createdAt: backupStampToIso(stamp),
+    files: copiedFiles,
+  }, null, 2)}\n`);
+
   return backupPath;
+}
+
+function normalizeBackupLabel(label) {
+  return String(label || 'backup')
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    || 'backup';
+}
+
+function uniqueBackupPath(projectId, label, stamp) {
+  let suffix = '';
+  let attempt = 1;
+  while (true) {
+    const backupPath = path.join(BACKUP_DIR, `${projectId}-${label}${suffix}-${stamp}`);
+    if (!fs.existsSync(backupPath)) {
+      return backupPath;
+    }
+    attempt += 1;
+    suffix = `-${attempt}`;
+  }
+}
+
+export function listProjectBackups(projectId, options = {}) {
+  const { project } = loadProject(projectId);
+  const limit = options.limit === undefined ? 20 : clampInteger(options.limit, 1, 100, 20);
+  const backups = listBackupEntriesForProject(project.id)
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+
+  return {
+    projectId: project.id,
+    backupDir: path.relative(ROOT_DIR, BACKUP_DIR),
+    summary: summarizeBackups(backups),
+    backups: backups.slice(0, limit),
+    truncated: Math.max(0, backups.length - limit),
+  };
+}
+
+function backupSummaryForProject(project) {
+  return summarizeBackups(listBackupEntriesForProject(project.id));
+}
+
+function listBackupEntriesForProject(projectId) {
+  if (!fs.existsSync(BACKUP_DIR) || !fs.lstatSync(BACKUP_DIR).isDirectory()) {
+    return [];
+  }
+
+  return fs.readdirSync(BACKUP_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => backupEntryFromDirectory(projectId, entry.name))
+    .filter(Boolean);
+}
+
+function backupEntryFromDirectory(projectId, directoryName) {
+  const prefix = `${projectId}-`;
+  if (!directoryName.startsWith(prefix) || /[/\\\0]/u.test(directoryName)) {
+    return null;
+  }
+
+  const stamp = directoryName.slice(-14);
+  const separator = directoryName.at(-15);
+  const label = directoryName.slice(prefix.length, -15);
+  if (!/^\d{14}$/u.test(stamp) || separator !== '-' || !label) {
+    return null;
+  }
+
+  const backupPath = path.resolve(BACKUP_DIR, directoryName);
+  const relativeToBackupDir = path.relative(BACKUP_DIR, backupPath);
+  if (relativeToBackupDir.startsWith('..') || path.isAbsolute(relativeToBackupDir)) {
+    return null;
+  }
+
+  const metadata = readBackupMetadata(backupPath);
+  const createdAt = validIsoDate(metadata?.createdAt) ? metadata.createdAt : backupStampToIso(stamp);
+  const files = backupFiles(backupPath, metadata);
+
+  return {
+    id: directoryName,
+    projectId,
+    label: compactText(normalizeBackupLabel(metadata?.label ?? label), 120),
+    createdAt,
+    relativePath: path.relative(ROOT_DIR, backupPath),
+    fileCount: files.length,
+    totalBytes: files.reduce((total, file) => total + (file.bytes ?? 0), 0),
+    files,
+  };
+}
+
+function readBackupMetadata(backupPath) {
+  const metadataPath = path.join(backupPath, BACKUP_METADATA_FILE);
+  if (!fs.existsSync(metadataPath) || !fs.lstatSync(metadataPath).isFile()) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function backupFiles(backupPath, metadata = null) {
+  if (Array.isArray(metadata?.files)) {
+    return metadata.files
+      .filter((file) => file && typeof file === 'object')
+      .map((file) => ({
+        name: compactText(file.name ?? file.source ?? 'unknown', 160),
+        source: compactText(file.source ?? file.name ?? 'unknown', 160),
+        bytes: safeByteCount(file.bytes),
+      }));
+  }
+
+  return fs.readdirSync(backupPath, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name !== BACKUP_METADATA_FILE)
+    .map((entry) => {
+      const filePath = path.join(backupPath, entry.name);
+      return {
+        name: compactText(entry.name, 160),
+        source: compactText(entry.name.replaceAll('__', '/'), 160),
+        bytes: fs.statSync(filePath).size,
+      };
+    });
+}
+
+function summarizeBackups(backups) {
+  const sorted = [...backups].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  return {
+    count: backups.length,
+    latestAt: sorted[0]?.createdAt ?? null,
+    latestLabel: sorted[0]?.label ?? null,
+  };
+}
+
+function validIsoDate(value) {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
+function safeByteCount(value) {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return 0;
+  }
+  return Math.round(bytes);
+}
+
+function backupStampToIso(stamp) {
+  return `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}.000Z`;
 }
 
 function planPrepareWrites(project) {
@@ -2149,6 +2317,7 @@ export function statusProject(projectId) {
     ...projectApiDetails(project),
     state,
     modeStatus,
+    backupSummary: backupSummaryForProject(project),
     serviceSummary,
     services,
     commandStatus: result.status,
@@ -2185,6 +2354,7 @@ export function compactProjectStatus(project) {
     primaryUrl: selectPrimaryUrl(project),
     urls: compactUrlMap(project.urls),
     modeStatus: project.modeStatus ?? detectModeStatus(project),
+    backupSummary: project.backupSummary ?? backupSummaryForProject(project),
     serviceSummary,
     services: services.slice(0, MAX_COMPACT_SERVICES).map(compactServiceStatus),
     truncatedServices: Math.max(0, services.length - MAX_COMPACT_SERVICES),

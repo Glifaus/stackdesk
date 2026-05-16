@@ -63,6 +63,7 @@ Useful read-only checks:
 ./devctl status
 ./devctl scan examples/fixtures/generic-compose
 ./devctl preview examples/fixtures/node-api
+./devctl backups <project-id>
 ./devctl recipes
 ```
 
@@ -134,6 +135,7 @@ See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) fo
 - Project manifest: `dev.project.yaml`
 - Mode files: `compose.modes/compose.traefik.yaml` and `compose.modes/compose.localhost.yaml`
 - Backups: `.dev-workspace/backups`
+- Backup history is visible read-only through `./devctl backups <project-id>` and the project detail view.
 - Mode switch:
   - `legacy-override` copies the active mode into `docker-compose.override.yml`
   - `compose-file-chain` runs Docker Compose with `-f base -f mode` and avoids writing `docker-compose.override.yml`

@@ -110,6 +110,12 @@ Start with a preview:
 
 The preview shows planned writes, commands, diffs and rollback metadata. StackDesk only writes files when you run `onboard`, `add`, `prepare` or `switch` without `--dry-run`.
 
+After write operations, inspect file backups without exposing file contents:
+
+```sh
+./devctl backups <project-id>
+```
+
 ## Update
 
 ```sh

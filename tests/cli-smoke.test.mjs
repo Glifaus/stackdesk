@@ -1023,6 +1023,44 @@ test('onboard rolls back combined add prepare and switch writes on failure', asy
   assert.equal(fs.existsSync(path.join(projectPath, 'compose.modes', 'compose.localhost.yaml')), false);
 });
 
+test('backup history lists metadata without exposing file contents', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.appendFileSync(path.join(projectPath, '.env'), '\nPASSWORD=super-secret-value\n');
+  const core = await importCoreForWorkspace(workspace, stateDir);
+
+  const project = core.addProject(projectPath);
+  fs.mkdirSync(core.BACKUP_DIR, { recursive: true });
+  fs.mkdirSync(path.join(core.BACKUP_DIR, `${project.id}-invalid`));
+  fs.mkdirSync(path.join(core.BACKUP_DIR, `other-${project.id}-prepare-20260516120000`));
+
+  core.prepareProject(project.id);
+  const prepareBackup = fs.readdirSync(core.BACKUP_DIR).find((entry) => entry.startsWith(`${project.id}-prepare-`));
+  fs.writeFileSync(path.join(core.BACKUP_DIR, prepareBackup, '.stackdesk-backup.json'), JSON.stringify({
+    label: 'Prepare!',
+    createdAt: false,
+    files: [
+      { name: '.env', bytes: -20 },
+      null,
+      'invalid',
+    ],
+  }));
+  core.switchProject(project.id, 'localhost');
+
+  const history = core.listProjectBackups(project.id);
+  const labels = history.backups.map((backup) => backup.label);
+
+  assert.equal(history.backupDir, path.relative(workspace, core.BACKUP_DIR));
+  assert.equal(history.summary.count, 2);
+  assert.ok(labels.includes('prepare'));
+  assert.ok(labels.includes('switch-localhost'));
+  assert.ok(history.backups.every((backup) => /^\d{4}-\d{2}-\d{2}T/u.test(backup.createdAt)));
+  assert.ok(history.backups.some((backup) => backup.files.some((file) => file.source === '.env')));
+  assert.equal(JSON.stringify(history).includes(core.BACKUP_DIR), false);
+  assert.equal(JSON.stringify(history).includes('super-secret-value'), false);
+});
+
 test('registry rejects unsupported schemaVersion', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -1157,6 +1195,21 @@ test('doctor honors a custom portal port in checks and environment', () => {
   assert.equal(report.environment.portal.port, 8888);
   assert.equal(report.environment.portal.fallbackUrl, 'http://127.0.0.1:8888');
   assert.equal(portalPort.details.port, 8888);
+});
+
+test('doctor reports backup directories outside the workspace root', () => {
+  const workspace = tempWorkspace();
+  const result = runDevctlResult(['doctor'], {
+    workspaceRoot: workspace,
+    env: {
+      DEV_WORKSPACE_BACKUP_DIR: path.join(os.tmpdir(), 'stackdesk-outside-backups'),
+    },
+  });
+  const report = JSON.parse(result.stdout);
+  const statePaths = report.checks.find((check) => check.id === 'state-paths');
+
+  assert.equal(statePaths.ok, false);
+  assert.match(statePaths.message, /Backup directory must stay inside/);
 });
 
 test('doctor can skip host probes for portal/container diagnostics', () => {

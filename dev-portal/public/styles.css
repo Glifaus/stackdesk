@@ -1184,6 +1184,56 @@ input {
   color: var(--stopped);
 }
 
+.backup-list {
+  display: grid;
+  gap: 8px;
+}
+
+.backup-item {
+  background: #f8faf8;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 9px 10px;
+}
+
+.backup-head {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.backup-head strong {
+  font-size: 13px;
+}
+
+.backup-head span,
+.backup-item small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.backup-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.backup-files span {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  min-height: 24px;
+  padding: 5px 8px;
+}
+
 .empty-state,
 .loading-state,
 .empty-workspace {
