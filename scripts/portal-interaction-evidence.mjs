@@ -281,6 +281,7 @@ function createDocument() {
     'folder-body',
     'folder-subtitle',
     'folder-picker',
+    'language-switch',
     'glossary',
     'toasts',
     'refresh',
@@ -390,7 +391,7 @@ const overviewPayload = {
     },
     portal: {
       name: 'StackDesk',
-      version: '0.1.4',
+      version: '1.0.0',
       state: 'running',
       uptimeSeconds: 42,
       urls: {
@@ -474,7 +475,7 @@ const backupPayload = {
     projectId: 'demo-api',
     label: 'manual',
     createdAt: '2026-05-16T10:10:00.000Z',
-    relativePath: '/Users/example/Code/Testing/.dev-workspace/backups/demo-api-manual-20260516101000',
+    relativePath: '/Users/example/Code/workspace/.dev-workspace/backups/demo-api-manual-20260516101000',
     fileCount: 1,
     totalBytes: 128,
     files: [
@@ -772,8 +773,8 @@ check('portal boot loads overview', fetchCalls.includes('/api/overview'), { call
 check('workspace health is lazy on boot', !fetchCalls.includes('/api/doctor'), { calls: [...fetchCalls] });
 check('workspace health starts idle', systemPanel.innerHTML.includes('Diagnostico') && systemPanel.innerHTML.includes('Sin ejecutar'));
 check('external Docker published ports are visible', systemPanel.innerHTML.includes('Puertos Docker externos') && systemPanel.innerHTML.includes(':8088') && systemPanel.innerHTML.includes('legacy-web/web'));
-check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 backups'));
-check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('backups'));
+check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 copias'));
+check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('copias'));
 check('project card actions expose contextual accessible names', projectsEl.innerHTML.includes('aria-label="Logs de Demo API"') && projectsEl.innerHTML.includes('aria-label="Detalle de Demo API"') && projectsEl.innerHTML.includes('aria-label="Verificar URLs de Demo API"') && projectsEl.innerHTML.includes('aria-labelledby="project-title-demo-api"'));
 
 await scanPathInput.dispatch('click');

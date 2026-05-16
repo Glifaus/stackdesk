@@ -2,6 +2,15 @@
 
 StackDesk is designed around existing projects. A project does not need to be rewritten to join the workspace. It needs to be detectable, registered and prepared.
 
+Every project must be inside the managed workspace root (`DEV_WORKSPACE_ROOT`). The dashboard's folder picker cannot browse above that folder by design. If your projects already live outside the StackDesk checkout, install or start StackDesk with the parent folder:
+
+```sh
+./install.sh --workspace /path/to/workspace
+stackdesk up
+```
+
+The installer stores that choice in local `.stackdesk.env`, which is ignored by git.
+
 ## Recommended Flow
 
 For the usual one-shot path, preview first and then onboard:
@@ -23,7 +32,7 @@ For a staged path, run the same work as separate steps:
 ./devctl switch <id> --mode traefik --start
 ```
 
-Use the same commands with `DEV_WORKSPACE_ROOT=/path/to/workspace` when the project lives outside this repository.
+Use the same commands with `DEV_WORKSPACE_ROOT=/path/to/workspace` when the project lives outside this repository and you have not saved `.stackdesk.env` through the installer.
 
 `preview` combines the first onboarding path before anything is written: `add`, `prepare` and `switch --mode traefik --start`. It returns the planned writes, commands, sanitized diffs, before/after snapshots and rollback metadata that the dashboard shows before confirmation.
 

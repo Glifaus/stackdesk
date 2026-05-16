@@ -14,6 +14,18 @@ StackDesk is currently installed from a cloned repository. This keeps the first 
 
 On some Linux/rootless Docker setups, binding port `80` may require an extra host setting or a higher local port. The portal still works through `http://127.0.0.1:7777` while you sort out host networking.
 
+## Platform Support
+
+StackDesk `v1.0.0` supports macOS, Linux and Windows through WSL2:
+
+| Platform | Status | Notes |
+| --- | --- | --- |
+| macOS | Supported | Docker Desktop or OrbStack provide the Docker daemon. The installer can open them when installed but stopped. |
+| Linux | Supported | Docker Engine/Desktop with the Compose plugin. Rootless setups may need extra work for ports `80` and `443`. |
+| Windows | Supported through WSL2 | Run StackDesk inside WSL2 with Docker Desktop WSL integration enabled. Native Windows Docker named-pipe runtime is not part of v1.0. |
+
+The v1.0 container runtime expects a Linux Docker socket at `/var/run/docker.sock` because Traefik and the Docker socket proxy both watch Docker events from that socket. On Windows, clone the repository inside WSL2, install dependencies there, keep project paths under a WSL-visible workspace, and use Docker Desktop's WSL integration for the distro.
+
 ## Guided Install
 
 After cloning the repository, use the guided installer for the first run:
@@ -49,10 +61,12 @@ Useful modes:
 ```sh
 ./install.sh --dry-run
 ./install.sh --dry-run --json
-./install.sh --workspace /Users/you/Code/Testing
+./install.sh --workspace /Users/you/Code/workspace
 ./install.sh --trust-local-cert
 ./install.sh --no-start
 ```
+
+`--workspace` is the important option when your projects already exist outside the StackDesk checkout. It should point to the parent folder that contains the projects you want to manage. The installer saves that choice in `.stackdesk.env` inside the StackDesk checkout, so future `stackdesk up`, `stackdesk status`, `stackdesk token` and `stackdesk scan ...` commands keep using the same workspace without hardcoded paths in the repository.
 
 ## Manual Bootstrap
 
@@ -97,8 +111,8 @@ Then install the local root CA when you want a clean padlock:
 Supported trust-store automation:
 
 - macOS: current user's login keychain, no `sudo`, but Keychain may ask for approval.
-- Windows: current user's Root certificate store.
 - Linux: Debian/Ubuntu `update-ca-certificates` or Fedora/RHEL `update-ca-trust`, usually through `sudo`.
+- Windows through WSL2: StackDesk runs the Linux trust-store path inside WSL. If you browse from Windows and want a clean padlock in a Windows browser, import `_infra/traefik/certs/stackdesk-local-root-ca.crt` into the Windows CurrentUser Root store or run the equivalent PowerShell import from Windows.
 
 To undo the trust-store change without deleting StackDesk certificate files:
 
@@ -172,12 +186,29 @@ The guided installer is separate from `make install-local`: `./install.sh` prepa
 
 ## Manage Another Workspace
 
-StackDesk defaults to managing projects under the current repository. To manage a separate workspace:
+StackDesk separates the tool installation from the projects it manages.
+
+- **Install path**: the StackDesk checkout, for example `/Users/you/Code/stackdesk`.
+- **Managed workspace root**: the folder StackDesk is allowed to scan, register and modify, for example `/Users/you/Code/workspace`.
+
+All dashboard projects must be inside the managed workspace root. This is a safety boundary: the folder picker cannot go above it, symlink escapes are rejected, and scans outside it fail. If your existing projects are siblings of the StackDesk checkout, use their common parent as `DEV_WORKSPACE_ROOT` or install with `--workspace`.
+
+Recommended for an existing project folder:
 
 ```sh
-DEV_WORKSPACE_ROOT=/Users/you/Code/Testing ./devctl init
-DEV_WORKSPACE_ROOT=/Users/you/Code/Testing ./devctl doctor
-DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make up
+./install.sh --workspace /Users/you/Code/workspace
+stackdesk workspace
+stackdesk up
+```
+
+The installer writes a local `.stackdesk.env` file in the StackDesk checkout. It is ignored by git and stores only your machine-specific workspace paths. Do not hardcode personal workspace paths in committed files.
+
+Manual equivalent:
+
+```sh
+DEV_WORKSPACE_ROOT=/Users/you/Code/workspace ./devctl init
+DEV_WORKSPACE_ROOT=/Users/you/Code/workspace ./devctl doctor
+DEV_WORKSPACE_ROOT=/Users/you/Code/workspace make up
 ```
 
 Run those commands from the StackDesk checkout, not from an older workspace-local copy of `_dev` or `dev-portal`. `make up` mounts the current StackDesk source as the tool runtime and mounts `DEV_WORKSPACE_ROOT` as the workspace being managed.
@@ -187,8 +218,8 @@ If the workspace came from an older build and still has its own portal on port `
 ```sh
 docker ps --filter publish=7777
 docker compose ls
-docker compose -p old-dev-portal-project -f /Users/you/Code/Testing/dev-portal/compose.yaml down
-DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make up
+docker compose -p old-dev-portal-project -f /Users/you/Code/workspace/dev-portal/compose.yaml down
+DEV_WORKSPACE_ROOT=/Users/you/Code/workspace make up
 ```
 
 Use the Compose project name from that older workspace. The migrated StackDesk portal should identify itself as `StackDesk` in `/api/system`, not as a workspace-specific portal.
@@ -198,8 +229,15 @@ When using Docker Compose directly instead of `make`, set both `DEV_WORKSPACE_RO
 The same environment variable works with the installed command:
 
 ```sh
-DEV_WORKSPACE_ROOT=/Users/you/Code/Testing stackdesk scan /Users/you/Code/Testing/my-app
-DEV_WORKSPACE_ROOT=/Users/you/Code/Testing stackdesk up
+DEV_WORKSPACE_ROOT=/Users/you/Code/workspace stackdesk scan /Users/you/Code/workspace/my-app
+DEV_WORKSPACE_ROOT=/Users/you/Code/workspace stackdesk up
+```
+
+If `.stackdesk.env` already points to that workspace, the shorter form is enough:
+
+```sh
+stackdesk scan /Users/you/Code/workspace/my-app
+stackdesk up
 ```
 
 For the containerized portal, StackDesk mounts its own source code separately from the workspace it manages. The workspace is mounted at the same absolute path inside the container so Docker Compose sees host-compatible project paths. Docker access goes through the bundled `docker-socket-proxy` sidecar instead of mounting the Docker socket directly into the portal container.
@@ -237,7 +275,7 @@ If you manage a workspace outside the StackDesk checkout, run the release check 
 
 ```sh
 make release-check
-DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make restart
+DEV_WORKSPACE_ROOT=/Users/you/Code/workspace make restart
 ```
 
 If `DEV_WORKSPACE_ROOT` is exported in your shell, unset it for `make release-check` so the release gate checks StackDesk's own sample fixtures, then set it again for `make restart`.
@@ -264,7 +302,7 @@ For release tags:
 
 ```sh
 git fetch --tags
-git checkout v0.2.0
+git checkout v1.0.0
 corepack enable
 corepack prepare pnpm@11.0.8 --activate
 pnpm install --frozen-lockfile
@@ -280,5 +318,5 @@ make release-check
 - Docker is not responding: run `./install.sh --dry-run` to see whether Docker Desktop, OrbStack, Colima or DDEV is detected. On macOS, rerun `./install.sh` and confirm the prompt to open Docker Desktop/OrbStack, or open it manually and run `docker compose version`.
 - Port `80` is busy: stop the other local reverse proxy, or use `http://127.0.0.1:7777`.
 - Port `7777` is busy: stop the existing portal, or set a different `DEV_PORTAL_PORT` before `make up`. The portal fallback URL follows `DEV_PORTAL_PORT` unless you also set `PUBLIC_FALLBACK_URL`.
-- A portal action asks for access: create/login with the local admin user, or read the emergency token path with `make portal-token`. For an external workspace, use the same root: `DEV_WORKSPACE_ROOT=/Users/you/Code/Testing make portal-token`.
+- A portal action asks for access: create/login with the local admin user, or read the emergency token path with `make portal-token`. For an external workspace, use the same root: `DEV_WORKSPACE_ROOT=/Users/you/Code/workspace make portal-token`.
 - A project scan says `needsReview`: inspect the preview and add a `dev.project.yaml` manifest if auto-detection cannot decide safely.

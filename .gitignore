@@ -6,6 +6,7 @@
 !examples/sample-workspace/**/.env
 node_modules/
 .dev-workspace/
+.stackdesk.env
 .stackdesk-rehearsal/
 _dev/projects.yaml
 _dev/backups/

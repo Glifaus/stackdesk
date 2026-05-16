@@ -39,9 +39,9 @@ git push origin main
 Create a public release tag when the quality bar is green:
 
 ```sh
-git tag -a v0.2.0 -m "StackDesk v0.2.0"
-git push origin v0.2.0
-gh release create v0.2.0 --repo Glifaus/stackdesk --title "StackDesk v0.2.0" --notes-file docs/releases/v0.2.0.md
+git tag -a v1.0.0 -m "StackDesk v1.0.0"
+git push origin v1.0.0
+gh release create v1.0.0 --repo Glifaus/stackdesk --title "StackDesk v1.0.0" --notes-file docs/releases/v1.0.0.md
 ```
 
 The Docker image publish workflow is manual-only and dry-run by default. The image name is:
@@ -61,7 +61,7 @@ gh workflow run "Publish Image" --field publish=false
 Publish only after reviewing the release checklist:
 
 ```sh
-gh workflow run "Publish Image" --field publish=true --field release_tag=0.2.0
+gh workflow run "Publish Image" --field publish=true --field release_tag=1.0.0
 ```
 
 The workflow always prepares an immutable `sha-<short-sha>` image tag and rejects `latest`.
@@ -74,6 +74,6 @@ Before changing visibility:
 - remove local/private screenshots if any contain machine-specific details
 - confirm branch protection or equivalent CI gating
 - review `SECURITY.md`
-- confirm the first public tag, currently planned as `v0.2.0`
+- confirm the first public tag, currently planned as `v1.0.0`
 
 Do not change repository visibility from automation unless the owner has explicitly approved that final switch.

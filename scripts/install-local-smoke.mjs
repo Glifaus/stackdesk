@@ -13,6 +13,20 @@ const env = {
   ...process.env,
   STACKDESK_BIN_DIR: binDir,
 };
+const workspaceEnvKeys = [
+  'DEV_WORKSPACE_ROOT',
+  'DEV_WORKSPACE_STATE_DIR',
+  'DEV_WORKSPACE_SOURCE',
+  'STACKDESK_SOURCE',
+];
+
+function withoutWorkspaceEnv(extraEnv = {}) {
+  const next = { ...env, ...extraEnv };
+  for (const key of workspaceEnvKeys) {
+    delete next[key];
+  }
+  return next;
+}
 
 function run(script, extraEnv = {}) {
   const result = spawnSync('sh', [path.join(repoRoot, 'scripts', script)], {
@@ -45,6 +59,42 @@ try {
   assert.equal(installedHelp.status, 0);
   assert.match(installedHelp.stdout, /StackDesk/u);
   assert.match(installedHelp.stdout, /stackdesk up/u);
+
+  const workspaceParent = fs.mkdtempSync(path.join(os.tmpdir(), 'stackdesk managed workspace parent '));
+  const managedWorkspace = path.join(workspaceParent, 'workspace with spaces');
+  const managedStateDir = path.join(workspaceParent, 'state dir with spaces');
+  fs.mkdirSync(managedWorkspace);
+  const localEnvFile = path.join(binDir, 'stackdesk.env');
+  fs.writeFileSync(localEnvFile, [
+    `DEV_WORKSPACE_ROOT='${managedWorkspace}'`,
+    `DEV_WORKSPACE_STATE_DIR='${managedStateDir}'`,
+    `DEV_WORKSPACE_SOURCE='${managedWorkspace}'`,
+    '',
+  ].join('\n'));
+
+  const installedWorkspace = spawnSync(appCommand, ['workspace'], {
+    cwd: repoRoot,
+    env: withoutWorkspaceEnv({ STACKDESK_LOCAL_ENV: localEnvFile }),
+    encoding: 'utf8',
+  });
+  assert.equal(installedWorkspace.status, 0, installedWorkspace.stderr);
+  assert.equal(installedWorkspace.stdout.trim(), managedWorkspace);
+
+  const installedToken = spawnSync(appCommand, ['token'], {
+    cwd: repoRoot,
+    env: withoutWorkspaceEnv({ STACKDESK_LOCAL_ENV: localEnvFile }),
+    encoding: 'utf8',
+  });
+  assert.equal(installedToken.status, 0, installedToken.stderr);
+  assert.equal(installedToken.stdout.trim(), path.join(managedStateDir, 'portal-write-token'));
+
+  const installedDevctlHelp = spawnSync(appCommand, ['devctl', '--help'], {
+    cwd: repoRoot,
+    env,
+    encoding: 'utf8',
+  });
+  assert.equal(installedDevctlHelp.status, 0, installedDevctlHelp.stderr);
+  assert.match(installedDevctlHelp.stdout, /StackDesk devctl/u);
 
   const devctlHelp = spawnSync(devctlCommand, ['--help'], {
     cwd: repoRoot,

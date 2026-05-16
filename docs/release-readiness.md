@@ -2,11 +2,11 @@
 
 This document tracks the public release gate for StackDesk.
 
-Last reviewed: 2026-05-16.
+Last reviewed: 2026-05-17.
 
 ## Current Verdict
 
-StackDesk `v0.2.0` is public-ready for its intended scope: local machines and private admin hosts that manage multiple Docker Compose development stacks.
+StackDesk `v1.0.0` is public-ready for its intended scope: local machines and private admin hosts that manage multiple Docker Compose development stacks.
 
 It is useful, tested and dogfooded. The release is not positioned as a public-internet service or a replacement for Docker Desktop, Portainer or production deployment tooling. The remaining adoption work is about broader platform proof, published image evidence, accessibility depth and community workflow polish.
 
@@ -18,6 +18,7 @@ It is useful, tested and dogfooded. The release is not positioned as a public-in
 - CLI supports init, doctor, scan, preview, onboard, add, prepare, switch, remove/unregister, start, stop, restart, status, logs, verify, backups, restore and recipes.
 - A friendly `stackdesk` terminal command starts, stops, checks, routes through devctl and runs the guided uninstaller from any shell after local install.
 - Portal supports overview, add-project flow, folder selection, project cards, project detail, logs, verify, backup/restore history, safe unregister preview, mode-switch preview, workspace health, auth and local HTTPS.
+- Portal supports English and Spanish with an in-app language switch and committed screenshots for both languages.
 - Portal includes an environment view for workspace root, portal URLs, Traefik status, recipes, local users and write-token metadata without exposing token values, password hashes or off-workspace token-file paths.
 - Portal write APIs require a local session role or the admin token fallback. Shared/admin hosts can enable read auth with `DEV_PORTAL_REQUIRE_READ_AUTH=1`.
 - Demo credentials and secret-like event fields are redacted from API output. Revealing demo passwords is an explicit admin-only action.
@@ -71,7 +72,7 @@ Complete these before tagging or announcing a public release:
 
 ## Non-Blocking Adoption Gaps
 
-These are not blockers for `v0.2.0`, but they matter before wider adoption:
+These are not blockers for `v1.0.0`, but they matter before wider adoption:
 
 - First GHCR image publish and pull/run proof are still pending.
 - Manual fresh-machine walkthrough should be repeated on at least one clean macOS host and one Linux host.
@@ -87,7 +88,7 @@ These are not blockers for `v0.2.0`, but they matter before wider adoption:
 1. Run the release verification lanes on the release commit.
 2. Push the release branch.
 3. Open a pull request or merge after CI is green.
-4. Tag `v0.2.0` with `docs/releases/v0.2.0.md`.
+4. Tag `v1.0.0` with `docs/releases/v1.0.0.md`.
 5. Optionally publish the GHCR image after image smoke and release checklist review.
 6. Change repository visibility only after the owner explicitly approves it.
 

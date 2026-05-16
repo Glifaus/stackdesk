@@ -14,6 +14,7 @@ const [PACKAGE_MANAGER_NAME, PACKAGE_MANAGER_VERSION] = PACKAGE_MANAGER.split('@
 const DEFAULT_WORKSPACE = process.env.DEV_WORKSPACE_ROOT || REPO_DIR;
 const PORTAL_PROJECT = process.env.PORTAL_PROJECT || 'stackdesk';
 const PORTAL_COMPOSE = path.join(REPO_DIR, 'dev-portal', 'compose.yaml');
+const LOCAL_CONFIG_FILE = path.join(REPO_DIR, '.stackdesk.env');
 
 const HELP = `StackDesk guided installer
 
@@ -28,7 +29,7 @@ Options:
   --no-start         Do not start Traefik or the portal.
   --trust-local-cert Offer to install StackDesk's local HTTPS root CA in the OS trust store.
   --json            Print a machine-readable report.
-  --workspace PATH   Workspace root StackDesk should manage.
+  --workspace PATH   Workspace root StackDesk should manage. Saved locally in .stackdesk.env.
   --no-open-docker   Do not offer to open Docker Desktop or OrbStack.
   --strict          Exit non-zero when required checks are not ready.
   --help            Show this help.
@@ -170,7 +171,10 @@ export function createInstallPlan(options = {}) {
   const actions = [];
   const notes = [];
   const workspace = workspaceState(options);
+  const platformSupport = platformSupportState();
   const nodeOk = compareSemver(process.versions.node, MINIMUM_NODE_VERSION) >= 0;
+
+  addCheck(checks, 'platform-support', platformSupport.ok, platformSupport.message, platformSupport.details, platformSupport.ok ? 'warning' : 'error', platformSupport.hint);
 
   addCheck(checks, 'node-version', nodeOk, nodeOk
     ? `Node.js ${process.versions.node} is ready`
@@ -247,6 +251,7 @@ export function createInstallPlan(options = {}) {
 
   const providers = detectProviders();
   notes.push(...providerNotes(providers));
+  notes.push(...platformNotes(platformSupport));
   if (dockerCli.ok && dockerCompose.ok && !dockerInfo.ok && options.openDocker !== false) {
     const openAction = dockerOpenAction(providers);
     if (openAction) {
@@ -263,6 +268,23 @@ export function createInstallPlan(options = {}) {
       env: workspaceEnv(workspace),
       requiresConfirmation: true,
       reason: 'Creates .dev-workspace/projects.yaml if it does not exist.',
+    });
+  }
+
+  const localConfig = localConfigState(workspace);
+  addCheck(checks, 'workspace-config', localConfig.ready, localConfig.ready
+    ? `Local workspace config is saved: ${localConfig.file}`
+    : `Local workspace config will be saved: ${localConfig.file}`, localConfig, 'warning', 'Confirm the installer action so stackdesk up keeps using this workspace.');
+  if (!localConfig.ready) {
+    actions.push({
+      id: 'write-local-config',
+      label: 'Save StackDesk workspace selection',
+      kind: 'write-local-config',
+      command: ['write-file', LOCAL_CONFIG_FILE],
+      cwd: REPO_DIR,
+      workspace,
+      requiresConfirmation: true,
+      reason: 'Writes .stackdesk.env in the StackDesk checkout so stackdesk up, stackdesk status and stackdesk token reuse this workspace root.',
     });
   }
 
@@ -349,11 +371,67 @@ export function createInstallPlan(options = {}) {
       arch: process.arch,
       node: process.versions.node,
       packageManager: PACKAGE_MANAGER,
+      isWsl: platformSupport.details.isWsl,
     },
     providers,
     checks,
     actions,
     notes,
+  };
+}
+
+function wslRuntimeInfo() {
+  if (process.platform !== 'linux') {
+    return { detected: false, version: null };
+  }
+
+  let detected = false;
+  let version = null;
+  for (const filePath of ['/proc/version', '/proc/sys/kernel/osrelease']) {
+    try {
+      const content = fs.readFileSync(filePath, 'utf8');
+      if (/microsoft|wsl/iu.test(content)) {
+        detected = true;
+      }
+      if (/wsl2|microsoft-standard/iu.test(content)) {
+        version = '2';
+      }
+    } catch {
+      // Ignore missing procfs files on non-standard Linux hosts.
+    }
+  }
+  return { detected, version };
+}
+
+function platformSupportState() {
+  const wsl = wslRuntimeInfo();
+  if (process.platform === 'win32') {
+    return {
+      ok: false,
+      message: 'Native Windows runtime is not supported in StackDesk v1.0',
+      hint: 'Run StackDesk inside WSL2 with Docker Desktop WSL integration enabled.',
+      details: {
+        platform: process.platform,
+        isWsl: false,
+        wslVersion: null,
+        supportedRuntime: 'WSL2',
+        reason: 'Traefik and the Docker socket proxy expect a Linux Docker socket at /var/run/docker.sock.',
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    message: wsl.detected
+      ? 'WSL Linux runtime detected; Docker checks will confirm readiness'
+      : `${process.platform} runtime is supported`,
+    hint: null,
+    details: {
+      platform: process.platform,
+      isWsl: wsl.detected,
+      wslVersion: wsl.version,
+      supportedRuntime: wsl.detected ? 'WSL2 recommended' : process.platform,
+    },
   };
 }
 
@@ -378,6 +456,18 @@ function detectProviders() {
       kind: 'dev-environment',
     },
   };
+}
+
+function platformNotes(platformSupport) {
+  const notes = [];
+  if (platformSupport.details.isWsl) {
+    notes.push('WSL detected. Keep your projects under the WSL filesystem when possible and enable Docker Desktop WSL integration for this distro.');
+    notes.push('If you browse from Windows and want a clean HTTPS padlock, import _infra/traefik/certs/stackdesk-local-root-ca.crt into the Windows CurrentUser Root store.');
+  }
+  if (process.platform === 'win32') {
+    notes.push('Run the v1.0 Docker runtime from WSL2. Native Windows named-pipe Docker support is planned, but not part of this release.');
+  }
+  return notes;
 }
 
 function providerNotes(providers) {
@@ -460,13 +550,48 @@ function localCommandState() {
   };
 }
 
+function localConfigState(workspace) {
+  const expected = localConfigContent(workspace);
+  const current = fs.existsSync(LOCAL_CONFIG_FILE)
+    ? fs.readFileSync(LOCAL_CONFIG_FILE, 'utf8')
+    : null;
+  return {
+    ready: current === expected,
+    file: LOCAL_CONFIG_FILE,
+    exists: current !== null,
+    workspace: workspace.workspace,
+    stateDir: workspace.stateDir,
+  };
+}
+
 function workspaceEnv(workspace) {
   return {
     DEV_WORKSPACE_ROOT: workspace.workspace,
     DEV_WORKSPACE_STATE_DIR: workspace.stateDir,
-    DEV_WORKSPACE_SOURCE: REPO_DIR,
+    DEV_WORKSPACE_SOURCE: workspace.workspace,
     STACKDESK_SOURCE: REPO_DIR,
   };
+}
+
+function localConfigContent(workspace) {
+  const env = workspaceEnv(workspace);
+  return [
+    '# Generated by StackDesk install.sh.',
+    '# Local machine config; ignored by git.',
+    `DEV_WORKSPACE_ROOT=${shellQuote(env.DEV_WORKSPACE_ROOT)}`,
+    `DEV_WORKSPACE_STATE_DIR=${shellQuote(env.DEV_WORKSPACE_STATE_DIR)}`,
+    `DEV_WORKSPACE_SOURCE=${shellQuote(env.DEV_WORKSPACE_SOURCE)}`,
+    '',
+  ].join('\n');
+}
+
+function writeLocalConfig(workspace) {
+  fs.writeFileSync(LOCAL_CONFIG_FILE, localConfigContent(workspace));
+  try {
+    fs.chmodSync(LOCAL_CONFIG_FILE, 0o600);
+  } catch {
+    // Best-effort on filesystems without POSIX permissions.
+  }
 }
 
 async function ask(question, options) {
@@ -497,6 +622,11 @@ async function runAction(action, options) {
   const confirmed = await ask(`${action.label}: ${action.command.join(' ')}`, { ...options, requiresExplicitConfirmation: action.requiresExplicitConfirmation });
   if (!confirmed) {
     return { id: action.id, skipped: true, reason: 'not confirmed' };
+  }
+
+  if (action.kind === 'write-local-config') {
+    writeLocalConfig(action.workspace);
+    return { id: action.id, ok: true, file: LOCAL_CONFIG_FILE };
   }
 
   const result = run(action.command[0], action.command.slice(1), {

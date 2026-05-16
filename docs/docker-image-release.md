@@ -36,8 +36,8 @@ Use immutable tags first:
 
 ```text
 ghcr.io/glifaus/stackdesk:sha-<short-sha>
-ghcr.io/glifaus/stackdesk:0.2.0
-ghcr.io/glifaus/stackdesk:0.2.1
+ghcr.io/glifaus/stackdesk:1.0.0
+ghcr.io/glifaus/stackdesk:1.0.1
 ```
 
 Do not use `latest` until the maintainer intentionally opts into a rolling stable channel. If a rolling channel is needed before then, use:
@@ -95,7 +95,7 @@ The publish workflow uses:
 - explicit `workflow_dispatch`
 - image smoke before push
 - immutable `sha-<short-sha>` tag for every published image
-- optional release tag such as `0.2.0`
+- optional release tag such as `1.0.0`
 - no `latest` tag unless explicitly chosen for a stable rolling channel
 
 Dry-run the publish lane:
@@ -107,7 +107,7 @@ gh workflow run "Publish Image" --field publish=false
 Publish a release image intentionally:
 
 ```sh
-gh workflow run "Publish Image" --field publish=true --field release_tag=0.2.0
+gh workflow run "Publish Image" --field publish=true --field release_tag=1.0.0
 ```
 
 ## Runtime Model

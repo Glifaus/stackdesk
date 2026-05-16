@@ -1,5 +1,12 @@
 # StackDesk
 
+[![Release](https://img.shields.io/badge/release-v1.0.0-145f56)](docs/releases/v1.0.0.md)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Node.js >=22.13](https://img.shields.io/badge/node-%3E%3D22.13-43853d)](package.json)
+[![pnpm 11.0.8](https://img.shields.io/badge/pnpm-11.0.8-f69220)](package.json)
+[![Docker Compose](https://img.shields.io/badge/Docker%20Compose-required-2496ed)](docs/install.md)
+[![Traefik](https://img.shields.io/badge/Traefik-local%20routing-24a1c1)](docs/technical-architecture.md)
+
 Local admin for many Docker Compose stacks with Traefik.
 
 StackDesk scans existing projects, registers them with a small manifest, prepares Traefik `.test` URLs, shows project state, and keeps common local actions behind a safer CLI and dashboard.
@@ -8,17 +15,23 @@ It is built for local machines or private admin servers that keep several projec
 
 ## Preview
 
-![StackDesk empty workspace](docs/assets/screenshots/empty-workspace.png)
+### English
 
-![StackDesk dashboard](docs/assets/screenshots/dashboard.png)
+![StackDesk dashboard in English](docs/assets/screenshots/en/dashboard.png)
 
-![StackDesk onboarding preview](docs/assets/screenshots/onboarding-preview.png)
+![StackDesk project detail in English](docs/assets/screenshots/en/project-detail.png)
 
-![StackDesk project detail](docs/assets/screenshots/project-detail-desktop.png)
+![StackDesk environment view in English](docs/assets/screenshots/en/environment.png)
 
-![StackDesk logs view](docs/assets/screenshots/logs-desktop.png)
+### Español
 
-![StackDesk mobile dashboard](docs/assets/screenshots/mobile-dashboard.png)
+![Panel principal de StackDesk en español](docs/assets/screenshots/es/dashboard.png)
+
+![Detalle de proyecto de StackDesk en español](docs/assets/screenshots/es/project-detail.png)
+
+![Entorno local de StackDesk en español](docs/assets/screenshots/es/environment.png)
+
+Additional committed evidence: [empty workspace](docs/assets/screenshots/empty-workspace.png), [onboarding preview](docs/assets/screenshots/onboarding-preview.png), [logs](docs/assets/screenshots/logs-desktop.png) and [mobile dashboard](docs/assets/screenshots/mobile-dashboard.png).
 
 ## What StackDesk Does
 
@@ -32,6 +45,7 @@ It is built for local machines or private admin servers that keep several projec
 - Manual backup and restore for StackDesk-managed config files.
 - Local HTTPS with a stable local root CA workflow.
 - Optional local AI analysis for risky setup scripts and onboarding hints.
+- English and Spanish UI with a small in-app language switch.
 - Recipes for common stack shapes instead of Laravel-only assumptions.
 - CLI and portal share the same safety model.
 
@@ -41,7 +55,7 @@ StackDesk is not a deployment platform, a SaaS control plane or a replacement fo
 
 ## Status
 
-StackDesk `v0.2.0` is the first public-ready local release. It is stable for local machines and private admin hosts that manage development stacks, with a tested CLI/portal harness, safe previews, rollback, local HTTPS, a Docker socket proxy and a sanitized audit log. It is not meant to be exposed directly to the public internet.
+StackDesk `v1.0.0` is the first stable public release. It is ready for local machines and private admin hosts that manage development stacks, with a tested CLI/portal harness, safe previews, rollback, local HTTPS, a Docker socket proxy, bilingual UI and a sanitized audit log. It is not meant to be exposed directly to the public internet.
 
 ## Requirements
 
@@ -52,6 +66,16 @@ StackDesk `v0.2.0` is the first public-ready local release. It is stable for loc
 - `curl`
 - Port `80` available for Traefik `.test` URLs
 - Local DNS or hosts support for `.test` names, or the fallback portal URL below
+
+## Platform Support
+
+StackDesk `v1.0.0` supports:
+
+- macOS with Docker Desktop or OrbStack.
+- Linux with Docker Engine, Docker Desktop or a compatible Docker daemon.
+- Windows through WSL2 with Docker Desktop WSL integration enabled.
+
+Native Windows PowerShell/CMD is not a supported Docker runtime in `v1.0.0` because Traefik and the StackDesk Docker socket proxy expect the Linux Docker socket at `/var/run/docker.sock`. The CLI core is Node-based, but for Windows machines the recommended and tested path is to clone and run StackDesk inside WSL2, keep managed projects under a WSL-visible workspace, and browse through `http://127.0.0.1:7777` or the configured `.test` hosts.
 
 ## Quickstart
 
@@ -75,6 +99,16 @@ stackdesk uninstall
 ```
 
 `stackdesk up` starts Traefik plus the portal from any terminal. `stackdesk-devctl` is also installed as a direct CLI alias for lower-level commands.
+
+Clean removal is also guided:
+
+```sh
+stackdesk uninstall
+./uninstall.sh --dry-run
+./uninstall.sh
+```
+
+The uninstaller shows what it will remove and keeps destructive cleanup, such as state, cert trust or dependencies, behind explicit prompts or flags.
 
 Manual path:
 
@@ -118,7 +152,7 @@ Useful read-only checks:
 StackDesk includes an assistant pass for onboarding. It is local by default:
 
 - `./devctl ai analyze <path>` summarizes the detected stack, scripts, risks and suggested manifest.
-- The portal exposes the same analysis from the scan preview with **Analizar con IA**.
+- The portal exposes the same analysis from the scan preview with **Analyze with AI** / **Analizar con IA**.
 - Default mode uses a deterministic local rule engine. It does not send project files to any external provider.
 - It is designed to flag setup scripts that may run migrations, reset databases, remove Docker volumes or touch host permissions before an admin runs them.
 
@@ -158,7 +192,22 @@ stackdesk-devctl doctor
 
 ## Managing Another Workspace
 
-By default, the workspace root is this repository. To manage projects in another folder:
+StackDesk has two paths:
+
+- the StackDesk install path: where this repository lives
+- the managed workspace root: the folder that contains the projects StackDesk can see and modify
+
+By default, both are the StackDesk repository. This is simple for demos, but most real setups already have projects somewhere like `/path/to/workspace/my-app`. In that case, install StackDesk anywhere you like and choose the parent folder as the workspace:
+
+```sh
+./install.sh --workspace /path/to/workspace
+stackdesk workspace
+stackdesk up
+```
+
+The installer writes `.stackdesk.env` in the StackDesk checkout so installed commands remember that workspace. This file is local-only and ignored by git.
+
+All projects managed by the dashboard must live under `DEV_WORKSPACE_ROOT`. The folder picker intentionally cannot browse above that root, and scans outside it are rejected. If your projects are siblings of the StackDesk checkout, set the workspace root to their common parent:
 
 ```sh
 DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl init
@@ -171,6 +220,8 @@ For the dashboard against another workspace, run StackDesk with the same root:
 ```sh
 DEV_WORKSPACE_ROOT=/path/to/workspace make up
 ```
+
+Do not commit machine-specific workspace paths. Use `./install.sh --workspace ...`, `DEV_WORKSPACE_ROOT=...`, or the generated local `.stackdesk.env`.
 
 ## Adding A Project
 
@@ -306,7 +357,7 @@ make image-smoke
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
 - [Release Readiness](docs/release-readiness.md)
-- [Release Notes v0.2.0](docs/releases/v0.2.0.md)
+- [Release Notes v1.0.0](docs/releases/v1.0.0.md)
 - [GitHub Project Plan](docs/github-project-plan.md)
 - [Publish To GitHub](docs/publish-to-github.md)
 - [Project Manifest Example](examples/dev.project.yaml)

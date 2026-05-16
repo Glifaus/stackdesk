@@ -27,8 +27,449 @@ const folderDialog = $('#folder-dialog');
 const folderBody = $('#folder-body');
 const folderSubtitle = $('#folder-subtitle');
 const scanPathInput = $('#scan-path');
+const languageSwitch = $('#language-switch');
 
 const WRITE_TOKEN_STORAGE_KEY = 'stackdesk.writeToken';
+const LANGUAGE_STORAGE_KEY = 'stackdesk.language';
+const SUPPORTED_LANGUAGES = new Set(['en', 'es']);
+const originalTextNodes = new WeakMap();
+const originalAttributes = new WeakMap();
+
+const COPY = {
+  en: {
+    'Idioma': 'Language',
+    'Admin local de stacks': 'Local stack admin',
+    'Inventario local de Docker Compose y Traefik.': 'Local Docker Compose and Traefik inventory.',
+    'Entrar': 'Sign in',
+    'Crear admin': 'Create admin',
+    'Glosario': 'Glossary',
+    'Pausar': 'Pause',
+    'Reanudar': 'Resume',
+    'Actualizar': 'Refresh',
+    'Registrar carpeta': 'Register folder',
+    'Escanea un proyecto Compose y prepara su modo Traefik o localhost.': 'Scan a Compose project and prepare Traefik or localhost mode.',
+    'Pega una ruta o elige carpeta': 'Paste a path or choose a folder',
+    'Ruta del proyecto': 'Project path',
+    'Elegir carpeta': 'Choose folder',
+    'Escanear': 'Scan',
+    'Limpiar': 'Clear',
+    'Proyectos': 'Projects',
+    'Cargando inventario.': 'Loading inventory.',
+    'Detalle': 'Detail',
+    'Proyecto': 'Project',
+    'Cerrar': 'Close',
+    'Login local': 'Local login',
+    'Entrar en StackDesk': 'Sign in to StackDesk',
+    'Crear admin local': 'Create local admin',
+    'Usa tu usuario local. El token queda como acceso de emergencia para admins.': 'Use your local user. The token remains as emergency admin access.',
+    'Usa un usuario local. El token de emergencia sigue disponible para recuperacion o automatizaciones.': 'Use a local user. The emergency token remains available for recovery or automation.',
+    'No hay usuarios locales. Crea el primer admin para operar StackDesk con login normal.': 'No local users exist. Create the first admin to operate StackDesk with a normal login.',
+    'Usuario': 'User',
+    'Rol': 'Role',
+    'Password': 'Password',
+    'Token emergencia': 'Emergency token',
+    'Token admin': 'Admin token',
+    'Cancelar': 'Cancel',
+    'Workspace': 'Workspace',
+    'Seleccionar carpeta': 'Select folder',
+    'Solo rutas dentro del workspace configurado.': 'Only paths inside the configured workspace.',
+    'Cerrar selector': 'Close picker',
+    'Resumen del entorno': 'Environment summary',
+    'Controles del portal': 'Portal controls',
+    'Auto-refresh activo': 'Auto-refresh on',
+    'Auto-refresh pausado': 'Auto-refresh paused',
+    'Activo': 'Running',
+    'Parado': 'Stopped',
+    'Parcial': 'Partial',
+    'Error': 'Error',
+    'Sin proyectos': 'No projects',
+    'Mixto': 'Mixed',
+    'Revisar': 'Review',
+    'Desconocido': 'Unknown',
+    'No configurado': 'Not configured',
+    'Ruta externa oculta': 'External path hidden',
+    'Sin ejecutar': 'Not run',
+    'Omitidos en portal': 'Skipped in portal',
+    'CLI completo': 'Full CLI',
+    'Arrancar': 'Start',
+    'Parar': 'Stop',
+    'Status': 'Status',
+    'Infraestructura': 'Infrastructure',
+    'Traefik Activo': 'Traefik running',
+    'Traefik Parado': 'Traefik stopped',
+    'Traefik Parcial': 'Traefik partial',
+    'Traefik Error': 'Traefik error',
+    'Portal': 'Portal',
+    'Fallback': 'Fallback',
+    'Entorno': 'Environment',
+    'Portal activo': 'Portal running',
+    'Docker sin lectura': 'Docker unreadable',
+    'Puertos Docker externos': 'External Docker ports',
+    'Sin lectura': 'Unreadable',
+    'Docker no disponible': 'Docker unavailable',
+    'No hay puertos publicados por contenedores fuera del registro de StackDesk.': 'No ports are published by containers outside the StackDesk registry.',
+    'contenedor Docker': 'Docker container',
+    'imagen n/a': 'image n/a',
+    'Diagnostico': 'Diagnostics',
+    'Comprobando': 'Checking',
+    'Listo': 'Ready',
+    'Checks': 'Checks',
+    'Errores': 'Errors',
+    'Warnings': 'Warnings',
+    'Diagnostico del portal sin probes de puerto/DNS ni herramientas del host.': 'Portal diagnostics without host port/DNS probes or host tools.',
+    'Diagnostico completo del host.': 'Full host diagnostics.',
+    'Sin acciones pendientes en este diagnostico.': 'No pending actions in this diagnostic.',
+    'Ejecuta una comprobacion operativa cuando algo no cuadre.': 'Run an operational check when something looks off.',
+    'Comprobando...': 'Checking...',
+    'Comprobar': 'Check',
+    'Ver reporte': 'View report',
+    'Setup incompleto': 'Incomplete setup',
+    'Revisa manifest, compose o permisos antes de arrancar.': 'Review manifest, Compose or permissions before starting.',
+    'Arranque parcial': 'Partial startup',
+    'Hay servicios que no estan en estado esperado.': 'Some services are not in the expected state.',
+    'Stack activo': 'Stack running',
+    'Listo para abrir y verificar.': 'Ready to open and verify.',
+    'Activo, pero sin URL principal.': 'Running, but without a primary URL.',
+    'Listo para arrancar cuando lo necesites.': 'Ready to start when needed.',
+    'Modo desalineado': 'Mode drift',
+    'Puertos host activos': 'Host ports active',
+    'Localhost ocupado': 'Localhost busy',
+    'Servicios unhealthy': 'Unhealthy services',
+    'Sin contenedores': 'No containers',
+    'Compose no esta exponiendo servicios ahora mismo.': 'Compose is not exposing services right now.',
+    'Sin URL principal': 'No primary URL',
+    'No hay ruta Traefik o localhost lista para abrir.': 'No Traefik or localhost route is ready to open.',
+    'HTTP con fallos': 'HTTP failures',
+    'HTTP parcial': 'Partial HTTP',
+    'HTTP verificado': 'HTTP verified',
+    'Sin verificacion HTTP': 'No HTTP verification',
+    'Pulsa Verificar para probar las URLs configuradas.': 'Click Verify to test configured URLs.',
+    'Backups disponibles': 'Backups available',
+    'Sin backups': 'No backups',
+    'Crea un snapshot antes de tocar configuracion.': 'Create a snapshot before changing configuration.',
+    'Atencion': 'Attention',
+    'Todo tranquilo': 'All calm',
+    'Puerto 80 y red web': 'Port 80 and web network',
+    'Limpio': 'Clear',
+    'Sin incidencias en el inventario actual.': 'No issues in the current inventory.',
+    'Workspace limpio': 'Clean workspace',
+    'Listo para conectar el primer stack local.': 'Ready to connect the first local stack.',
+    'Recetas': 'Recipes',
+    'Añadir proyecto': 'Add project',
+    'Refrescar estado': 'Refresh status',
+    'Servicios': 'Services',
+    'sin contenedores': 'no containers',
+    'Verificacion HTTP': 'HTTP verification',
+    'Sin URLs verificables.': 'No verifiable URLs.',
+    'Sin comprobacion reciente. Verificar prueba las URLs con curl y guarda evidencia en esta sesion.': 'No recent check. Verify tests URLs with curl and stores evidence in this session.',
+    'Todo alcanzable': 'Everything reachable',
+    'evidencia de sesion': 'session evidence',
+    'Sin usuarios registrados': 'No registered users',
+    'Solo son credenciales demo declaradas en StackDesk; no se escanea la base de datos ni se listan usuarios reales.': 'These are only demo credentials declared in StackDesk; the database is not scanned and real users are not listed.',
+    'Passwords visibles solo en esta sesion del navegador.': 'Passwords are visible only in this browser session.',
+    'Los passwords solo se revelan con rol admin o token local.': 'Passwords are revealed only with an admin role or local token.',
+    'Ocultar passwords': 'Hide passwords',
+    'Revelar passwords': 'Reveal passwords',
+    'Password guardado - oculto': 'Password stored - hidden',
+    'Sin password registrado': 'No password registered',
+    'metadata local StackDesk': 'local StackDesk metadata',
+    'Abrir': 'Open',
+    'Reiniciar': 'Restart',
+    'Verificar': 'Verify',
+    'Backup': 'Backup',
+    'Logs': 'Logs',
+    'El proyecto ya esta activo.': 'The project is already running.',
+    'El proyecto esta parado; usa Arrancar.': 'The project is stopped; use Start.',
+    'No disponible con el estado actual.': 'Not available in the current state.',
+    'El proyecto no esta arrancado.': 'The project is not running.',
+    'Abre un preview para cambiar o reaplicar el modo.': 'Open a preview to change or reapply the mode.',
+    'ahora': 'now',
+    'Cargando proyectos...': 'Loading projects...',
+    'No se pudo refrescar': 'Could not refresh',
+    'No se pudo crear usuario': 'Could not create user',
+    'Usuario creado': 'User created',
+    'Passwords demo visibles': 'Demo passwords visible',
+    'Passwords ocultos': 'Passwords hidden',
+    'Sin logs.': 'No logs.',
+    'Verificacion completada': 'Verification complete',
+    'Etiqueta del backup': 'Backup label',
+    'Backup creado': 'Backup created',
+    'Backup no seleccionado.': 'No backup selected.',
+    'Restauracion cancelada o confirmacion incorrecta.': 'Restore cancelled or confirmation did not match.',
+    'Backup restaurado': 'Backup restored',
+    'Preview desregistrar': 'Unregister preview',
+    'Confirmacion cancelada o incorrecta.': 'Confirmation cancelled or incorrect.',
+    'Proyecto desregistrado': 'Project unregistered',
+    'Modo actualizado': 'Mode updated',
+    'Accion completada': 'Action complete',
+    'Resumen': 'Summary',
+    'Estado': 'State',
+    'Modo': 'Mode',
+    'Traefik HTTPS': 'Traefik HTTPS',
+    'Receta': 'Recipe',
+    'Estrategia': 'Strategy',
+    'Modo aplicado': 'Applied mode',
+    'Sincronizado': 'Synced',
+    'Sin comprobar': 'Unchecked',
+    'Compose project': 'Compose project',
+    'Compose file': 'Compose file',
+    'Servicio app': 'App service',
+    'Ruta': 'Path',
+    'URL principal': 'Primary URL',
+    'Evidencia': 'Evidence',
+    'La verificacion HTTP ejecuta comprobaciones seguras contra las URLs configuradas del proyecto. No modifica contenedores ni archivos; solo guarda el resultado en esta sesion del portal.': 'HTTP verification runs safe checks against the project URLs. It does not change containers or files; it only stores the result in this portal session.',
+    'Los backups son snapshots de archivos de configuracion que StackDesk puede tocar: .env, Compose, override, Vite config y dev.project.yaml. No incluyen bases de datos ni volumenes Docker.': 'Backups are snapshots of configuration files StackDesk may touch: .env, Compose, overrides, Vite config and dev.project.yaml. They do not include databases or Docker volumes.',
+    'Crear backup ahora': 'Create backup now',
+    'URLs': 'URLs',
+    'Usuarios demo': 'Demo users',
+    'Registro': 'Registry',
+    'Desregistrar solo quita este proyecto del inventario de StackDesk. No para contenedores, no borra archivos y no elimina volumenes Docker.': 'Unregister only removes this project from StackDesk inventory. It does not stop containers, delete files or remove Docker volumes.',
+    'Preview para desregistrar': 'Preview unregister',
+    'Hay puertos publicados directamente en el host. Revísalo si esperabas que este stack solo entrara por Traefik.': 'Some ports are published directly on the host. Review this if you expected the stack to enter only through Traefik.',
+    'Puede ser intencional en stacks legacy. Retíralo cuando ya no necesites el fallback localhost.': 'This may be intentional in legacy stacks. Remove it when you no longer need the localhost fallback.',
+    'Este stack funciona por Traefik, pero un cambio a localhost chocaría con contenedores no registrados en StackDesk.': 'This stack works through Traefik, but switching to localhost would collide with containers not registered in StackDesk.',
+    'Cargando historial de backups...': 'Loading backup history...',
+    'Historial pendiente de cargar.': 'History pending load.',
+    'Sin backups registrados.': 'No registered backups.',
+    'ruta no mostrada': 'path hidden',
+    'archivo no mostrado': 'file hidden',
+    'Sistema': 'System',
+    'Next actions': 'Next actions',
+    'Entorno local': 'Local environment',
+    'Versión': 'Version',
+    'Proceso': 'Process',
+    'Uptime': 'Uptime',
+    'Red web': 'web network',
+    'HTTPS local': 'Local HTTPS',
+    'Puerto': 'Port',
+    'Certificado': 'Certificate',
+    'Generado': 'Generated',
+    'Pendiente': 'Pending',
+    'CA local': 'Local CA',
+    'Disponible': 'Available',
+    'Trust store': 'Trust store',
+    'Scope': 'Scope',
+    'Comando': 'Command',
+    'Candado limpio': 'Clean padlock',
+    'HTTPS funciona sin confianza local, pero el navegador avisara hasta ejecutar el comando de trust desde el host.': 'HTTPS works without local trust, but the browser will warn until the trust command is run from the host.',
+    'Seguridad': 'Security',
+    'Token escritura': 'Write token',
+    'Requerido': 'Required',
+    'No requerido': 'Not required',
+    'Origen token': 'Token source',
+    'Token file': 'Token file',
+    'Usuarios locales': 'Local users',
+    'Configurados': 'Configured',
+    'Sin crear': 'Not created',
+    'Sesion': 'Session',
+    'Sin login': 'No login',
+    'Host probes': 'Host probes',
+    'Host tools': 'Host tools',
+    'Token protegido': 'Protected token',
+    'El valor del token no se muestra en la API ni en esta vista; las rutas externas se ocultan.': 'The token value is not shown in the API or this view; external paths are hidden.',
+    'Entra como admin para ver y crear usuarios locales.': 'Sign in as admin to view and create local users.',
+    'Pulsa Entrar para crear el primer admin local.': 'Click Sign in to create the first local admin.',
+    'min. 8 caracteres': 'min. 8 characters',
+    'Crear usuario': 'Create user',
+    'Configura proyectos, gestiona usuarios y revela credenciales demo declaradas.': 'Configure projects, manage users and reveal declared demo credentials.',
+    'Arranca, para, reinicia y opera infraestructura sin cambiar configuracion.': 'Start, stop, restart and operate infrastructure without changing configuration.',
+    'Supervisa estado, URLs, logs y usuarios demo sin ejecutar acciones.': 'Monitor state, URLs, logs and demo users without running actions.',
+    'Rol local': 'Local role',
+    'Analizar con IA': 'Analyze with AI',
+    'Ver JSON': 'View JSON',
+    'Ocultar JSON': 'Hide JSON',
+    'Registrar sin preparar': 'Register without preparing',
+    'Preparar y arrancar en Traefik': 'Prepare and start in Traefik',
+    'Preview de alta': 'Onboarding preview',
+    'Registrado': 'Registered',
+    'Requiere revision': 'Needs review',
+    'Listo para preparar': 'Ready to prepare',
+    'confianza': 'confidence',
+    'Detectada automaticamente': 'Detected automatically',
+    'Sin detectar': 'Not detected',
+    'Sin servicios': 'No services',
+    'Sin compose': 'No compose',
+    'Traefik ya detectado': 'Traefik already detected',
+    'StackDesk generara labels': 'StackDesk will generate labels',
+    'Sin fallback local': 'No local fallback',
+    'Analisis inteligente': 'Smart analysis',
+    'Asistente local': 'Local assistant',
+    'Fallback local': 'Local fallback',
+    'Analisis de onboarding': 'Onboarding analysis',
+    'Analisis generado localmente.': 'Analysis generated locally.',
+    'Analisis local: no se envian archivos a proveedores externos.': 'Local analysis: files are not sent to external providers.',
+    'Riesgos': 'Risks',
+    'Recomendaciones': 'Recommendations',
+    'Sin riesgos relevantes detectados.': 'No relevant risks detected.',
+    'Scripts revisados': 'Reviewed scripts',
+    'No se detectaron scripts de setup o arranque.': 'No setup or startup scripts were detected.',
+    'Manifest sugerido': 'Suggested manifest',
+    'Faltan senales para generar un manifest fiable.': 'More signals are needed to generate a reliable manifest.',
+    'Puertos': 'Ports',
+    'No se han detectado puertos explicitos; se usaran los defaults seguros de la receta.': 'No explicit ports were detected; safe recipe defaults will be used.',
+    'Puertos detectados': 'Detected ports',
+    'detectado': 'detected',
+    'Conflictos localhost': 'Localhost conflicts',
+    'proyecto': 'project',
+    'compose externo': 'external compose',
+    'servicio': 'service',
+    'otro contenedor': 'another container',
+    'registrado': 'registered',
+    'Capacidades detectadas': 'Detected capabilities',
+    'Preview no disponible': 'Preview unavailable',
+    'Requiere revision.': 'Needs review.',
+    'Plan de onboarding': 'Onboarding plan',
+    'Escrituras': 'Writes',
+    'archivos/registry': 'files/registry',
+    'Comandos': 'Commands',
+    'stop/up previstos': 'planned stop/up',
+    'sin ejecucion': 'no execution',
+    'Rollback': 'Rollback',
+    'snapshots antes de escribir': 'snapshots before writing',
+    'conflictos localhost': 'localhost conflicts',
+    'cambios mas': 'more changes',
+    'Los diffs de .env se muestran con secretos redacted.': '.env diffs are shown with secrets redacted.',
+    'Modo seguro': 'Safe mode',
+    'Preview CLI': 'CLI preview',
+    'Aplicar CLI': 'Apply CLI',
+    'Preview + arranque': 'Preview + start',
+    'Aplicar + arranque': 'Apply + start',
+    'Plan solo archivos': 'Files-only plan',
+    'Plan con arranque/recreacion': 'Plan with start/recreate',
+    'Reaplicar solo archivos': 'Reapply files only',
+    'Aplicar solo archivos': 'Apply files only',
+    'Reaplicar y arrancar': 'Reapply and start',
+    'Aplicar y arrancar': 'Apply and start',
+    'Arranque bloqueado por conflictos localhost. Puedes aplicar solo archivos o ajustar puertos antes de arrancar.': 'Start is blocked by localhost conflicts. You can apply files only or adjust ports before starting.',
+    'Accion reversible por YAML': 'YAML-reversible action',
+    'Plan de desregistro': 'Unregister plan',
+    'Desregistrar proyecto': 'Unregister project',
+    'Leyendo carpetas...': 'Reading folders...',
+    'Carpeta actual': 'Current folder',
+    'Subir': 'Up',
+    'Usar esta carpeta': 'Use this folder',
+    'Sin subcarpetas.': 'No subfolders.',
+    'Referencia': 'Reference',
+    'Estados, avisos y etiquetas del portal.': 'States, warnings and portal tags.',
+    'Estados': 'States',
+    'Todos los servicios esperados estan running.': 'All expected services are running.',
+    'Todos los servicios esperados estan activos.': 'All expected services are running.',
+    'No hay contenedores activos para ese proyecto.': 'There are no active containers for that project.',
+    'Hay servicios levantados, pero no todos o con warnings.': 'Some services are up, but not all or with warnings.',
+    'Hay servicios levantados, pero no todos o con avisos.': 'Some services are up, but not all or with warnings.',
+    'StackDesk no puede leer o validar correctamente el proyecto.': 'StackDesk cannot read or validate the project correctly.',
+    'Modos': 'Modes',
+    'El proyecto se abre con dominio .test y no deberia publicar app ports directos.': 'The project opens with a .test domain and should not publish app ports directly.',
+    'El proyecto publica puertos directos en tu maquina. Util como fallback.': 'The project publishes direct ports on your machine. Useful as a fallback.',
+    'StackDesk arranca Compose usando el archivo base y el modo elegido.': 'StackDesk starts Compose using the base file and selected mode.',
+    'StackDesk mantiene docker-compose.override.yml para respetar proyectos existentes.': 'StackDesk keeps docker-compose.override.yml to respect existing projects.',
+    'Avisos': 'Warnings',
+    'Puertos publicados por contenedores que no estan registrados como proyectos StackDesk.': 'Ports published by containers that are not registered as StackDesk projects.',
+    'Cambiar ese proyecto a localhost chocaria con puertos ya publicados.': 'Switching that project to localhost would collide with already published ports.',
+    'Un proyecto en modo Traefik sigue publicando puertos directos. Puede ser intencional o legacy.': 'A project in Traefik mode is still publishing direct ports. It may be intentional or legacy.',
+    'El proyecto esta arriba, pero aun no has pulsado Verificar para guardar evidencia.': 'The project is up, but you have not clicked Verify yet to save evidence.',
+    'Accion fallida': 'Action failed',
+    'Scan fallido': 'Scan failed',
+    'Analizando...': 'Analyzing...',
+    'Analisis fallido': 'Analysis failed',
+    'Proyecto registrado': 'Project registered',
+    'Registro fallido': 'Registration failed',
+    'Preview limpiado': 'Preview cleared',
+    'El analisis de carpeta se ha retirado.': 'The folder analysis has been cleared.',
+    'Diagnostico completado': 'Diagnostics complete',
+    'Hay acciones pendientes': 'There are pending actions',
+    'Workspace listo': 'Workspace ready',
+    'Diagnostico fallido': 'Diagnostics failed',
+    'Acceso fallido': 'Access failed',
+    'Token admin local': 'Local admin token',
+    'Acciones de escritura desbloqueadas en esta pestana.': 'Write actions unlocked in this tab.',
+    'Token cancelado': 'Token cancelled',
+    'Acceso cancelado.': 'Access cancelled.',
+    'No se pudo cerrar sesion': 'Could not sign out',
+    'Sesion cerrada': 'Session closed',
+    'Las acciones de escritura volveran a pedir acceso.': 'Write actions will ask for access again.',
+    'Sesion bloqueada': 'Session locked',
+    'Las acciones de escritura volveran a pedir el token.': 'Write actions will ask for the token again.',
+    'Sesion local': 'Local session',
+    'Acciones desbloqueadas para tu rol.': 'Actions unlocked for your role.',
+    'Sesion activa. Pulsa para cerrar o bloquear el acceso local.': 'Active session. Click to sign out or lock local access.',
+    'Entra con usuario local para arrancar, parar, crear backups o aplicar cambios.': 'Sign in with a local user to start, stop, create backups or apply changes.',
+    'Pega el token admin local de StackDesk. Ruta por defecto: .dev-workspace/portal-write-token. Se guarda solo en esta pestana.': 'Paste the local StackDesk admin token. Default path: .dev-workspace/portal-write-token. It is stored only in this tab.',
+    'Token de escritura requerido para esta accion.': 'Write token required for this action.',
+    'Traefik listo': 'Traefik ready',
+    'Infraestructura arrancada': 'Infrastructure started',
+    'No se pudo arrancar Traefik': 'Could not start Traefik',
+  },
+};
+
+const COPY_PATTERNS = {
+  en: [
+    [/^(\d+) proyectos registrados\.$/u, '$1 registered projects.'],
+    [/^(\d+) activos$/u, '$1 running'],
+    [/^(\d+) items$/u, '$1 items'],
+    [/^(\d+) avisos$/u, '$1 notices'],
+    [/^(\d+) puertos externos$/u, '$1 external ports'],
+    [/^\+(\d+) mas$/u, '+$1 more'],
+    [/^\+(\d+) mas\.$/u, '+$1 more.'],
+    [/^\+(\d+) senales mas$/u, '+$1 more signals'],
+    [/^\+(\d+) cambios mas$/u, '+$1 more changes'],
+    [/^(\d+) usuarios demo$/u, '$1 demo users'],
+    [/^(\d+) backups$/u, '$1 backups'],
+    [/^(\d+) copias$/u, '$1 backups'],
+    [/^(\d+)\/(\d+) servicios$/u, '$1/$2 services'],
+    [/^(\d+)\/(\d+) activos$/u, '$1/$2 running'],
+    [/^(\d+) unhealthy$/u, '$1 unhealthy'],
+    [/^(\d+) no saludables$/u, '$1 unhealthy'],
+    [/^(\d+)\/(\d+) activos · (\d+) no saludables$/u, '$1/$2 running · $3 unhealthy'],
+    [/^(\d+) archivos$/u, '$1 files'],
+    [/^(\d+) archivos · (.+)$/u, '$1 files · $2'],
+    [/^(\d+) fallos$/u, '$1 failures'],
+    [/^(.+) · evidencia de sesion$/u, '$1 · session evidence'],
+    [/^Principal: (.+)$/u, 'Primary: $1'],
+    [/^Activo · actualizado ahora$/u, 'Running · updated now'],
+    [/^Parado · actualizado ahora$/u, 'Stopped · updated now'],
+    [/^Parcial · actualizado ahora$/u, 'Partial · updated now'],
+    [/^Error · actualizado ahora$/u, 'Error · updated now'],
+    [/^Traefik Activo · portal Activo · (.+) puertos externos · (.+) avisos$/u, 'Traefik running · portal running · $1 external ports · $2 notices'],
+    [/^Traefik Activo · portal Parado · (.+) puertos externos · (.+) avisos$/u, 'Traefik running · portal stopped · $1 external ports · $2 notices'],
+    [/^Traefik Parado · portal Activo · (.+) puertos externos · (.+) avisos$/u, 'Traefik stopped · portal running · $1 external ports · $2 notices'],
+    [/^Traefik (.+) · portal (.+) · (.+) puertos externos · (.+) avisos$/u, 'Traefik $1 · portal $2 · $3 external ports · $4 notices'],
+    [/^(.+) · actualizado (.+)$/u, '$1 · updated $2'],
+    [/^(.+) carpetas$/u, '$1 folders'],
+    [/^Restaurar backup (.+) de (.+)$/u, 'Restore backup $1 for $2'],
+    [/^Verificar URLs de (.+)$/u, 'Verify URLs for $1'],
+    [/^Crear backup de (.+)$/u, 'Create backup for $1'],
+    [/^Logs de (.+)$/u, 'Logs for $1'],
+    [/^Detalle de (.+)$/u, 'Details for $1'],
+    [/^Abrir (.+)$/u, 'Open $1'],
+    [/^Arrancar (.+)$/u, 'Start $1'],
+    [/^Parar (.+)$/u, 'Stop $1'],
+    [/^Reiniciar (.+)$/u, 'Restart $1'],
+    [/^Preview para desregistrar (.+)$/u, 'Preview unregister for $1'],
+    [/^Password: (.+)$/u, 'Password: $1'],
+    [/^Referencia: (.+)$/u, 'Reference: $1'],
+    [/^Ref: (.+)$/u, 'Ref: $1'],
+    [/^Detectado (.+) frente a (.+)\.$/u, 'Detected $1 instead of $2.'],
+    [/^(.+) servicios reportan health negativo\.$/u, '$1 services report negative health.'],
+    [/^(.+) URLs no respondieron en la ultima verificacion\.$/u, '$1 URLs did not respond in the last verification.'],
+    [/^(.+) checks omitidos en la ultima verificacion\.$/u, '$1 checks were skipped in the last verification.'],
+    [/^(.+)\/(.+) URLs alcanzables\.$/u, '$1/$2 URLs reachable.'],
+    [/^(.+) snapshots registrados\.$/u, '$1 snapshots registered.'],
+    [/^(.+): (\d+) credenciales declaradas$/u, '$1: $2 declared credentials'],
+    [/^(.+): credenciales demo ocultas$/u, '$1: demo credentials hidden'],
+    [/^(.+): (\d+) archivos guardados$/u, '$1: $2 files saved'],
+    [/^(.+): (\d+) archivos restaurados$/u, '$1: $2 files restored'],
+    [/^(.+): ya no aparece en el inventario de StackDesk$/u, '$1: removed from StackDesk inventory'],
+    [/^(.+) ahora usa (.+) y se arrancara$/u, '$1 now uses $2 and will start'],
+    [/^(.+) ahora usa (.+)$/u, '$1 now uses $2'],
+    [/^(.+) tiene rol (.+)\.$/u, '$1 has role $2.'],
+    [/^Cambiar a localhost chocaría con (.+)\.$/u, 'Switching to localhost would collide with $1.'],
+    [/^Traefik sigue como principal; también queda publicado directamente (.+)\.$/u, 'Traefik remains primary; $1 is also directly published.'],
+    [/^Traefik sigue como principal; también queda directo (.+) como fallback localhost\.$/u, 'Traefik remains primary; $1 also remains as localhost fallback.'],
+  ],
+};
+
+let currentLanguage = detectLanguage();
 
 const state = {
   projects: [],
@@ -52,6 +493,155 @@ const state = {
 
 let refreshTimer = null;
 let pendingAuth = null;
+
+function detectLanguage() {
+  const requested = new URLSearchParams(window.location.search ?? '').get('lang');
+  if (SUPPORTED_LANGUAGES.has(requested)) {
+    safeStorageSet(LANGUAGE_STORAGE_KEY, requested);
+    return requested;
+  }
+
+  const stored = safeStorageGet(LANGUAGE_STORAGE_KEY);
+  if (SUPPORTED_LANGUAGES.has(stored)) {
+    return stored;
+  }
+
+  const browserLanguage = String(globalThis.navigator?.languages?.[0] ?? globalThis.navigator?.language ?? '').toLowerCase();
+  if (browserLanguage.startsWith('en')) {
+    return 'en';
+  }
+  if (browserLanguage.startsWith('es')) {
+    return 'es';
+  }
+  return 'es';
+}
+
+function safeStorageGet(key) {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    globalThis.localStorage?.setItem(key, value);
+  } catch {
+    // Local storage may be disabled; language still works for the current page.
+  }
+}
+
+function setLanguage(language, options = {}) {
+  if (!SUPPORTED_LANGUAGES.has(language)) {
+    return;
+  }
+  currentLanguage = language;
+  if (options.persist !== false) {
+    safeStorageSet(LANGUAGE_STORAGE_KEY, language);
+  }
+  applyLanguage();
+}
+
+function applyLanguage(root = null) {
+  document.documentElement?.setAttribute?.('lang', currentLanguage);
+  updateLanguageControls();
+  localizeDom(root ?? document.body);
+}
+
+function updateLanguageControls() {
+  if (!languageSwitch?.querySelectorAll) {
+    return;
+  }
+  for (const button of languageSwitch.querySelectorAll('button[data-language]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.language === currentLanguage));
+  }
+  languageSwitch.setAttribute('aria-label', translateCopy('Idioma'));
+}
+
+function translateCopy(value) {
+  const source = String(value ?? '');
+  if (currentLanguage === 'es') {
+    return source;
+  }
+
+  const direct = COPY[currentLanguage]?.[source];
+  if (direct) {
+    return direct;
+  }
+
+  for (const [pattern, replacement] of COPY_PATTERNS[currentLanguage] ?? []) {
+    if (pattern.test(source)) {
+      return source.replace(pattern, replacement);
+    }
+  }
+
+  return source;
+}
+
+function translatedNodeText(value) {
+  const source = String(value ?? '');
+  const trimmed = source.trim();
+  if (!trimmed) {
+    return source;
+  }
+  return source.replace(trimmed, translateCopy(trimmed));
+}
+
+function shouldSkipLocalization(node) {
+  const parent = node?.parentElement;
+  return Boolean(parent?.closest?.('code, pre, script, style, [data-i18n-skip]'));
+}
+
+function localizeDom(root = null) {
+  if (!root || !document.createTreeWalker) {
+    return;
+  }
+
+  const walker = document.createTreeWalker(root, 4);
+  const textNodes = [];
+  while (walker.nextNode()) {
+    textNodes.push(walker.currentNode);
+  }
+
+  for (const node of textNodes) {
+    if (shouldSkipLocalization(node)) {
+      continue;
+    }
+    if (!originalTextNodes.has(node)) {
+      originalTextNodes.set(node, node.nodeValue);
+    }
+    node.nodeValue = translatedNodeText(originalTextNodes.get(node));
+  }
+
+  const elements = root.querySelectorAll ? [root, ...root.querySelectorAll('*')] : [root];
+  for (const element of elements) {
+    localizeAttributes(element);
+  }
+}
+
+function localizeAttributes(element) {
+  if (!element?.getAttribute || element.closest?.('code, pre, script, style, [data-i18n-skip]')) {
+    return;
+  }
+
+  const attrs = ['aria-label', 'title', 'placeholder'];
+  let originals = originalAttributes.get(element);
+  if (!originals) {
+    originals = {};
+    originalAttributes.set(element, originals);
+  }
+
+  for (const attr of attrs) {
+    if (!element.hasAttribute?.(attr)) {
+      continue;
+    }
+    if (!(attr in originals)) {
+      originals[attr] = element.getAttribute(attr);
+    }
+    element.setAttribute(attr, translateCopy(originals[attr]));
+  }
+}
 
 async function api(path, options = {}, retryAuth = true) {
   const method = String(options.method ?? 'GET').toUpperCase();
@@ -113,9 +703,9 @@ function storedWriteToken() {
 }
 
 function getWriteToken() {
-  const token = window.prompt('Pega el token admin local de StackDesk. Ruta por defecto: .dev-workspace/portal-write-token. Se guarda solo en esta pestana.');
+  const token = window.prompt(translateCopy('Pega el token admin local de StackDesk. Ruta por defecto: .dev-workspace/portal-write-token. Se guarda solo en esta pestana.'));
   if (!token) {
-    throw new Error('Token de escritura requerido para esta accion.');
+    throw new Error(translateCopy('Token de escritura requerido para esta accion.'));
   }
   sessionStorage.setItem(WRITE_TOKEN_STORAGE_KEY, token.trim());
   updateWriteSessionState();
@@ -135,6 +725,7 @@ function updateWriteSessionState() {
   sessionButton.title = unlocked
     ? 'Sesion activa. Pulsa para cerrar o bloquear el acceso local.'
     : 'Entra con usuario local para arrancar, parar, crear backups o aplicar cambios.';
+  localizeDom(sessionButton);
 }
 
 function requestAuth() {
@@ -160,6 +751,7 @@ function requestAuth() {
   if (!authDialog.open) {
     authDialog.showModal();
   }
+  applyLanguage(authDialog);
 
   return pendingAuth.promise;
 }
@@ -351,7 +943,7 @@ function renderSummary() {
   summaryEl.innerHTML = [
     metricCard('Proyectos', summary?.totalProjects ?? projects.length, `${byState.running ?? 0} activos`, 'running'),
     metricCard('Atencion', attention, attention ? `${attention} items` : 'Todo tranquilo', attention ? 'partial' : 'running'),
-    metricCard('Servicios', `${services.running}/${services.total}`, `${services.unhealthy ?? 0} unhealthy`, services.unhealthy ? 'partial' : 'running'),
+    metricCard('Servicios', `${services.running}/${services.total}`, `${services.unhealthy ?? 0} no saludables`, services.unhealthy ? 'partial' : 'running'),
     metricCard('Traefik', stateLabel(traefikState), 'Puerto 80 y red web', traefikState),
   ].join('');
 }
@@ -851,7 +1443,7 @@ function renderProjectCard(project) {
             <span>${escapeHtml(project.modeStrategy ?? 'legacy-override')}</span>
             ${project.modeStatus && !project.modeStatus.matches ? `<span>override: ${escapeHtml(project.modeStatus.detectedMode ?? 'custom')}</span>` : ''}
             <span>${escapeHtml(summary.running ?? 0)}/${escapeHtml(summary.total ?? services.length)} servicios</span>
-            <span>${escapeHtml(project.backupSummary?.count ?? 0)} backups</span>
+            <span>${escapeHtml(project.backupSummary?.count ?? 0)} copias</span>
             <span>${escapeHtml(users.length)} usuarios demo</span>
           </div>
         </div>
@@ -900,7 +1492,7 @@ function renderCardServiceOverview(project) {
     <div class="service-overview" data-tone="${escapeHtml(unhealthy > 0 ? 'misconfigured' : (running === total && total > 0 ? 'running' : 'partial'))}">
       <div class="service-overview-head">
         <strong>Servicios</strong>
-        <span>${escapeHtml(running)}/${escapeHtml(total || services.length)} activos${unhealthy ? ` · ${escapeHtml(unhealthy)} unhealthy` : ''}</span>
+        <span>${escapeHtml(running)}/${escapeHtml(total || services.length)} activos${unhealthy ? ` · ${escapeHtml(unhealthy)} no saludables` : ''}</span>
       </div>
       <div class="service-strip">
         ${visible.map((service) => `
@@ -1118,6 +1710,7 @@ function renderAll() {
   statusLineEl.textContent = `${stateLabel(state.summary?.state)} · actualizado ${generatedAt}`;
   refreshMeter.textContent = state.paused ? 'Auto-refresh pausado' : 'Auto-refresh activo';
   refreshMeter.classList.toggle('is-paused', state.paused);
+  applyLanguage();
 }
 
 async function refresh(options = {}) {
@@ -1162,7 +1755,7 @@ async function refresh(options = {}) {
 function showToast(title, message, tone = 'success') {
   const toast = document.createElement('div');
   toast.className = `toast ${tone}`;
-  toast.innerHTML = `<strong>${escapeHtml(title)}</strong><span>${escapeHtml(message)}</span>`;
+  toast.innerHTML = `<strong>${escapeHtml(translateCopy(title))}</strong><span>${escapeHtml(translateCopy(message))}</span>`;
   toastsEl.append(toast);
   window.setTimeout(() => toast.remove(), 4200);
 }
@@ -1438,6 +2031,7 @@ function showProjectDetail(project, extra = null) {
   if (!detailDialog.open) {
     detailDialog.showModal();
   }
+  applyLanguage(detailDialog);
   loadBackupHistory(project.id);
 }
 
@@ -1666,6 +2260,7 @@ function showDoctorDetail() {
   if (!detailDialog.open) {
     detailDialog.showModal();
   }
+  applyLanguage(detailDialog);
 }
 
 function showEnvironmentDetail() {
@@ -1689,7 +2284,7 @@ function showEnvironmentDetail() {
         ${field('Root', compactOptionalPath(state.summary?.root ?? registry.root))}
         ${field('Registry', `${registry.projectCount ?? state.projects.length} proyectos`)}
         ${field('Estado', stateLabel(state.summary?.state))}
-        ${field('Servicios', `${state.summary?.services?.running ?? 0}/${state.summary?.services?.total ?? 0} running`)}
+        ${field('Servicios', `${state.summary?.services?.running ?? 0}/${state.summary?.services?.total ?? 0} activos`)}
       </div>
     </section>
     <section class="detail-section">
@@ -1711,7 +2306,7 @@ function showEnvironmentDetail() {
         ${field('Compose file', compactOptionalPath(traefik.composeFile))}
         ${field('Dashboard', traefik.urls?.dashboard ?? 'No configurado')}
         ${field('Red web', traefik.network?.exists ? 'Disponible' : 'No detectada')}
-        ${field('Servicios', `${traefik.serviceSummary?.running ?? 0}/${traefik.serviceSummary?.total ?? 0} running`)}
+        ${field('Servicios', `${traefik.serviceSummary?.running ?? 0}/${traefik.serviceSummary?.total ?? 0} activos`)}
       </div>
     </section>
     <section class="detail-section">
@@ -1762,6 +2357,7 @@ function showEnvironmentDetail() {
   if (!detailDialog.open) {
     detailDialog.showModal();
   }
+  applyLanguage(detailDialog);
 }
 
 function renderExternalDockerPortsDetail(runtime) {
@@ -1913,6 +2509,7 @@ function renderScan(result, preview = null, analysis = state.lastAiAnalysis) {
         ${scanClearButton()}
       </div>
     `;
+    applyLanguage(scanActions);
     return;
   }
 
@@ -1928,6 +2525,7 @@ function renderScan(result, preview = null, analysis = state.lastAiAnalysis) {
         ${scanClearButton()}
       </div>
     `;
+    applyLanguage(scanActions);
     return;
   }
 
@@ -1947,6 +2545,7 @@ function renderScan(result, preview = null, analysis = state.lastAiAnalysis) {
       ${scanClearButton()}
     </div>
   `;
+  applyLanguage(scanActions);
 }
 
 function scanClearButton() {
@@ -2433,13 +3032,16 @@ async function openFolderBrowser(pathValue = '') {
 
 async function loadFolderBrowser(pathValue = '') {
   folderBody.innerHTML = '<div class="empty-state">Leyendo carpetas...</div>';
+  applyLanguage(folderDialog);
   try {
     const payload = await api(`/api/fs/directories?path=${encodeURIComponent(pathValue)}`);
     state.folderBrowser = payload;
     folderSubtitle.textContent = `${payload.relativePath} · ${payload.entries.length} carpetas`;
     folderBody.innerHTML = renderFolderBrowser(payload);
+    applyLanguage(folderDialog);
   } catch (error) {
     folderBody.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+    applyLanguage(folderDialog);
   }
 }
 
@@ -2482,9 +3084,9 @@ function showGlossary() {
     <section class="detail-section">
       <h3>Estados</h3>
       <div class="glossary-grid">
-        ${glossaryItem('Activo', 'Todos los servicios esperados estan running.')}
+        ${glossaryItem('Activo', 'Todos los servicios esperados estan activos.')}
         ${glossaryItem('Parado', 'No hay contenedores activos para ese proyecto.')}
-        ${glossaryItem('Parcial', 'Hay servicios levantados, pero no todos o con warnings.')}
+        ${glossaryItem('Parcial', 'Hay servicios levantados, pero no todos o con avisos.')}
         ${glossaryItem('Error', 'StackDesk no puede leer o validar correctamente el proyecto.')}
       </div>
     </section>
@@ -2510,6 +3112,7 @@ function showGlossary() {
   if (!detailDialog.open) {
     detailDialog.showModal();
   }
+  applyLanguage(detailDialog);
 }
 
 function glossaryItem(title, body) {
@@ -2697,14 +3300,14 @@ scanActions.addEventListener('click', async (event) => {
 
   if (button.dataset.scanAction === 'toggle-json') {
     const hidden = scanResult.classList.toggle('is-hidden');
-    button.textContent = hidden ? 'Ver JSON' : 'Ocultar JSON';
+    button.textContent = translateCopy(hidden ? 'Ver JSON' : 'Ocultar JSON');
     return;
   }
 
   if (button.dataset.scanAction === 'ai-analyze') {
     button.disabled = true;
     const previousText = button.textContent;
-    button.textContent = 'Analizando...';
+    button.textContent = translateCopy('Analizando...');
     try {
       const analysis = await api(`/api/projects/ai/analyze?path=${encodeURIComponent(state.lastScan.path)}`);
       state.lastAiAnalysis = analysis;
@@ -2800,6 +3403,19 @@ function clearScanPanel(options = {}) {
 }
 
 $('#refresh').addEventListener('click', () => refresh({ silent: true }));
+
+languageSwitch?.addEventListener('click', (event) => {
+  const button = event.target.closest?.('button[data-language]');
+  if (!button) {
+    return;
+  }
+
+  setLanguage(button.dataset.language, { persist: true });
+  renderAll();
+  if (detailDialog.open) {
+    applyLanguage(detailDialog);
+  }
+});
 
 systemPanel.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-system-action]');
@@ -2947,6 +3563,7 @@ function startAutoRefresh() {
 }
 
 async function boot() {
+  applyLanguage();
   updateWriteSessionState();
   await refreshAuth();
   await refresh();

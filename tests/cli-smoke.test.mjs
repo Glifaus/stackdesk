@@ -1540,7 +1540,7 @@ test('backup history lists metadata without exposing file contents', async () =>
   const fallbackBackup = path.join(core.BACKUP_DIR, `${project.id}-manual-20260516124500`);
   fs.mkdirSync(fallbackBackup);
   fs.writeFileSync(path.join(fallbackBackup, '..__outside.env'), 'outside');
-  fs.writeFileSync(path.join(fallbackBackup, 'C:\\Users\\glifaus\\private\\password.env'), 'outside');
+  fs.writeFileSync(path.join(fallbackBackup, 'C:\\Users\\example\\private\\password.env'), 'outside');
   fs.writeFileSync(path.join(fallbackBackup, 'token.env'), 'outside');
 
   core.prepareProject(project.id);
@@ -1550,7 +1550,7 @@ test('backup history lists metadata without exposing file contents', async () =>
     createdAt: false,
     files: [
       { name: '.env', bytes: -20 },
-      { source: '/Users/glifaus/private/token.env', name: 'C:\\Users\\glifaus\\private\\password.env', bytes: 20 },
+      { source: '/Users/example/private/token.env', name: 'C:\\Users\\example\\private\\password.env', bytes: 20 },
       { source: '../outside/.env', name: '../outside/.env', bytes: 20 },
       null,
       'invalid',
@@ -1573,7 +1573,7 @@ test('backup history lists metadata without exposing file contents', async () =>
   assert.ok(history.backups.some((backup) => backup.files.some((file) => file.source === 'unknown')));
   assert.equal(JSON.stringify(history).includes(core.BACKUP_DIR), false);
   assert.equal(JSON.stringify(history).includes('super-secret-value'), false);
-  assert.equal(JSON.stringify(history).includes('/Users/glifaus'), false);
+  assert.equal(JSON.stringify(history).includes('/Users/example'), false);
   assert.equal(JSON.stringify(history).includes('C:\\Users'), false);
   assert.equal(JSON.stringify(history).includes('../outside'), false);
   assert.equal(JSON.stringify(history).toLowerCase().includes('password'), false);

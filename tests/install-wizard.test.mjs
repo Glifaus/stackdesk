@@ -46,6 +46,32 @@ test('guided installer can offer local certificate trust as an explicit action',
   assert.equal(trustAction.requiresExplicitConfirmation, true);
 });
 
+test('guided installer plans a local workspace config for installed commands', () => {
+  const workspace = path.join(tempWorkspace(), 'workspace with spaces');
+  fs.mkdirSync(workspace);
+  const options = parseArgs(['--dry-run', '--non-interactive', '--no-start', '--workspace', workspace]);
+  const plan = createInstallPlan(options);
+  const writeConfig = plan.actions.find((action) => action.id === 'write-local-config');
+
+  assert.ok(writeConfig);
+  assert.equal(writeConfig.kind, 'write-local-config');
+  assert.equal(writeConfig.workspace.workspace, workspace);
+  assert.equal(writeConfig.workspace.stateDir, path.join(workspace, '.dev-workspace'));
+});
+
+test('guided installer starts the portal with separate source and workspace mounts', () => {
+  const workspace = tempWorkspace();
+  const options = parseArgs(['--dry-run', '--non-interactive', '--workspace', workspace]);
+  const plan = createInstallPlan(options);
+  const startPortal = plan.actions.find((action) => action.id === 'start-portal');
+
+  assert.ok(startPortal);
+  assert.equal(startPortal.env.DEV_WORKSPACE_ROOT, workspace);
+  assert.equal(startPortal.env.DEV_WORKSPACE_STATE_DIR, path.join(workspace, '.dev-workspace'));
+  assert.equal(startPortal.env.DEV_WORKSPACE_SOURCE, workspace);
+  assert.equal(startPortal.env.STACKDESK_SOURCE, repoRoot);
+});
+
 test('install shell wrapper can emit JSON without prompting', () => {
   const workspace = tempWorkspace();
   const result = spawnSync('sh', [

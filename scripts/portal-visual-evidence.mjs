@@ -15,6 +15,12 @@ const screenshotFiles = [
   { filePath: path.join(screenshotDir, 'logs-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'logs-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
   { filePath: path.join(screenshotDir, 'mobile-dashboard.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
+  { filePath: path.join(screenshotDir, 'en', 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'en', 'project-detail.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'en', 'environment.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'es', 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'es', 'project-detail.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'es', 'environment.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
 ];
 const textFiles = [
   path.join(repoRoot, 'README.md'),
@@ -74,7 +80,7 @@ const index = readText('dev-portal/public/index.html');
 for (const asset of ['/styles.css', '/app.js', '/portal-icon.svg', '/favicon.svg']) {
   check(`index references ${asset}`, index.includes(asset), { asset });
 }
-for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 'projects']) {
+for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 'projects', 'language-switch']) {
   check(`index landmark ${snippet}`, index.includes(snippet), { snippet });
 }
 
@@ -87,6 +93,9 @@ const app = readText('dev-portal/public/app.js');
 for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderExternalDockerPorts', 'renderExternalDockerPortsDetail', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderFolderBrowser', 'showGlossary', 'renderBackupHistory', 'renderSwitchPreview', 'renderRemovePreview', 'renderAiAnalysis', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
   check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
 }
+check('ui localization contract is present', app.includes('LANGUAGE_STORAGE_KEY') && app.includes('function applyLanguage') && app.includes('function translateCopy'), {
+  renderer: 'i18n',
+});
 check('ui doctor warnings require attention', app.includes('function doctorNeedsAttention') && app.includes('failedWarnings ?? 0'), {
   renderer: 'renderWorkspaceHealth',
 });

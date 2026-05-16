@@ -78,7 +78,7 @@ const overviewPayload = {
       id: 'dev-portal',
       name: 'StackDesk',
       packageName: 'stackdesk',
-      version: '0.1.4',
+      version: '1.0.0',
       state: 'running',
       uptimeSeconds: 42,
       urls: { traefik: 'http://stackdesk.test', fallback: 'http://127.0.0.1:7777' },
@@ -170,6 +170,10 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, overviewPayload);
       return;
     }
+    if (url.pathname === '/api/auth/status') {
+      sendJson(response, overviewPayload.system.portal.auth ?? { enabled: true, hasUsers: true, session: null });
+      return;
+    }
     if (url.pathname === '/api/projects/demo-api/backups') {
       sendJson(response, backupPayload);
       return;
@@ -231,15 +235,21 @@ async function ensureSafe(page, label) {
   }
 }
 
-async function capture(page, baseUrl, name, viewport, action) {
+async function capture(page, baseUrl, name, viewport, action, options = {}) {
   await page.setViewportSize(viewport);
-  await page.goto(baseUrl, { waitUntil: 'networkidle' });
+  const url = new URL(baseUrl);
+  if (options.language) {
+    url.searchParams.set('lang', options.language);
+  }
+  await page.goto(url.href, { waitUntil: 'networkidle' });
   await page.getByText('Demo API').waitFor({ timeout: 5000 });
   if (action) {
     await action(page);
   }
   await ensureSafe(page, name);
-  await page.screenshot({ path: path.join(outDir, name), fullPage: false });
+  const targetPath = path.join(outDir, options.subdir ?? '', name);
+  await fs.mkdir(path.dirname(targetPath), { recursive: true });
+  await page.screenshot({ path: targetPath, fullPage: false });
 }
 
 const port = await listen();
@@ -269,41 +279,56 @@ try {
   const desktop = { width: 1280, height: 720 };
   const environmentDesktop = { width: 1280, height: 1100 };
   const mobile = { width: 390, height: 844 };
+  const readmeDesktop = { width: 1440, height: 900 };
 
-  await capture(page, baseUrl, 'mobile-dashboard.png', mobile);
+  await capture(page, baseUrl, 'mobile-dashboard.png', mobile, null, { language: 'es' });
   await capture(page, baseUrl, 'environment-desktop.png', environmentDesktop, async (target) => {
-    await target.getByRole('button', { name: 'Entorno' }).click();
-    await target.getByRole('heading', { name: 'Entorno local' }).waitFor();
-    await target.getByText('Token escritura').waitFor();
-  });
+    await target.locator('button[data-system-action="environment-detail"]').click();
+    await target.locator('#detail-title').waitFor();
+    await target.locator('#detail-body').getByText('Token escritura').waitFor();
+  }, { language: 'es' });
   await capture(page, baseUrl, 'environment-mobile.png', mobile, async (target) => {
-    await target.getByRole('button', { name: 'Entorno' }).click();
-    await target.getByRole('heading', { name: 'Entorno local' }).waitFor();
-    await target.getByText('Token escritura').waitFor();
+    await target.locator('button[data-system-action="environment-detail"]').click();
+    await target.locator('#detail-title').waitFor();
+    await target.locator('#detail-body').getByText('Token escritura').waitFor();
     await target.locator('#detail-body').evaluate((node) => { node.scrollTop = node.scrollHeight; });
-  });
+  }, { language: 'es' });
   await capture(page, baseUrl, 'project-detail-desktop.png', desktop, async (target) => {
-    await target.getByRole('button', { name: 'Detalle de Demo API' }).click();
+    await target.locator('button[data-action="detail"][data-id="demo-api"]').click();
     await target.locator('#detail-title').waitFor();
     await target.locator('#detail-body').getByText('Backups disponibles').waitFor();
-  });
+  }, { language: 'es' });
   await capture(page, baseUrl, 'project-detail-mobile.png', mobile, async (target) => {
-    await target.getByRole('button', { name: 'Detalle de Demo API' }).click();
+    await target.locator('button[data-action="detail"][data-id="demo-api"]').click();
     await target.locator('#detail-title').waitFor();
     await target.locator('#detail-body').getByText('Backups disponibles').waitFor();
-  });
+  }, { language: 'es' });
   await capture(page, baseUrl, 'logs-desktop.png', desktop, async (target) => {
-    await target.getByRole('button', { name: 'Logs de Demo API' }).click();
-    await target.getByRole('heading', { name: 'Logs: Demo API' }).waitFor();
+    await target.locator('button[data-action="logs"][data-id="demo-api"]').click();
+    await target.locator('#detail-title').waitFor();
     await target.getByText('StackDesk sample API listening').waitFor();
     await target.locator('#detail-body').evaluate((node) => { node.scrollTop = node.scrollHeight; });
-  });
+  }, { language: 'es' });
   await capture(page, baseUrl, 'logs-mobile.png', mobile, async (target) => {
-    await target.getByRole('button', { name: 'Logs de Demo API' }).click();
-    await target.getByRole('heading', { name: 'Logs: Demo API' }).waitFor();
+    await target.locator('button[data-action="logs"][data-id="demo-api"]').click();
+    await target.locator('#detail-title').waitFor();
     await target.getByText('StackDesk sample API listening').waitFor();
     await target.locator('#detail-body').evaluate((node) => { node.scrollTop = node.scrollHeight; });
-  });
+  }, { language: 'es' });
+
+  for (const language of ['en', 'es']) {
+    await capture(page, baseUrl, 'dashboard.png', readmeDesktop, null, { language, subdir: language });
+    await capture(page, baseUrl, 'project-detail.png', readmeDesktop, async (target) => {
+      await target.locator('button[data-action="detail"][data-id="demo-api"]').click();
+      await target.locator('#detail-title').waitFor();
+      await target.locator('#detail-body').getByText(language === 'en' ? 'Backups available' : 'Backups disponibles').waitFor();
+    }, { language, subdir: language });
+    await capture(page, baseUrl, 'environment.png', readmeDesktop, async (target) => {
+      await target.locator('button[data-system-action="environment-detail"]').click();
+      await target.locator('#detail-title').waitFor();
+      await target.locator('#detail-body').getByText(language === 'en' ? 'Write token' : 'Token escritura').waitFor();
+    }, { language, subdir: language });
+  }
 
   if (browserErrors.length) {
     throw new Error(`Browser errors:\n${browserErrors.join('\n')}`);
