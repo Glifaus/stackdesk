@@ -8,6 +8,7 @@ import test from 'node:test';
 import YAML from 'yaml';
 import {
   createRecordingCommandRunner,
+  doctorWorkspace,
   resetCommandRunnerForTests,
   scanProject as scanProjectCore,
   setCommandRunnerForTests,
@@ -96,6 +97,7 @@ function runDevctlResult(args, options = {}) {
     encoding: 'utf8',
     env: {
       ...process.env,
+      ...(options.env ?? {}),
       DEV_WORKSPACE_ROOT: workspaceRoot,
       DEV_WORKSPACE_STATE_DIR: options.stateDir ?? path.join(workspaceRoot, '.dev-workspace-test'),
       FORCE_COLOR: '0',
@@ -954,10 +956,170 @@ test('doctor reports stable check shape', () => {
 
   assert.equal(result.status, report.ok ? 0 : 1);
   assert.equal(typeof report.ok, 'boolean');
+  assert.equal(typeof report.environment, 'object');
+  assert.equal(Array.isArray(report.nextActions), true);
   assert.equal(Array.isArray(report.checks), true);
   assert.ok(report.checks.some((check) => check.id === 'workspace-root'));
   assert.ok(report.checks.some((check) => check.id === 'registry'));
+  assert.ok(report.checks.some((check) => check.id === 'node-version'));
+  assert.ok(report.checks.some((check) => check.id === 'package-manager'));
+  assert.ok(report.checks.some((check) => check.id === 'runtime-dependencies'));
+  assert.ok(report.checks.some((check) => check.id === 'corepack'));
+  assert.ok(report.checks.some((check) => check.id === 'pnpm-version'));
+  assert.ok(report.checks.some((check) => check.id === 'make'));
+  assert.ok(report.checks.some((check) => check.id === 'docker-daemon'));
   assert.ok(report.checks.some((check) => check.id === 'docker-compose-reset'));
+  assert.ok(report.checks.some((check) => check.id === 'traefik-compose-config'));
+  assert.ok(report.checks.some((check) => check.id === 'portal-compose-config'));
+  assert.ok(report.checks.some((check) => check.id === 'host-port-80'));
+  assert.ok(report.checks.some((check) => check.id === 'host-port-7777'));
+  assert.ok(report.checks.some((check) => check.id === 'dns-stackdesk-test'));
+});
+
+test('doctor honors a custom portal port in checks and environment', () => {
+  const workspace = tempWorkspace();
+  const result = runDevctlResult(['doctor'], {
+    workspaceRoot: workspace,
+    env: {
+      DEV_PORTAL_PORT: '8888',
+      PUBLIC_FALLBACK_URL: 'http://127.0.0.1:8888',
+    },
+  });
+  const report = JSON.parse(result.stdout);
+  const portalPort = report.checks.find((check) => check.id === 'host-port-8888');
+
+  assert.equal(report.environment.portal.port, 8888);
+  assert.equal(report.environment.portal.fallbackUrl, 'http://127.0.0.1:8888');
+  assert.equal(portalPort.details.port, 8888);
+});
+
+test('portal compose fallback URL follows custom portal port', () => {
+  const result = spawnSync('docker', ['compose', '-f', 'dev-portal/compose.yaml', 'config'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      DEV_PORTAL_PORT: '8888',
+      FORCE_COLOR: '0',
+    },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PUBLIC_FALLBACK_URL: http:\/\/127\.0\.0\.1:8888/);
+  assert.match(result.stdout, /published: "8888"/);
+});
+
+test('doctor distinguishes Docker daemon failures from Docker CLI availability', () => {
+  const runner = createRecordingCommandRunner([
+    { command: 'corepack', args: ['--version'], status: 0, stdout: '0.34.0\n' },
+    { command: 'pnpm', args: ['--version'], status: 0, stdout: '11.0.8\n' },
+    { command: 'make', args: ['--version'], status: 0, stdout: 'GNU Make 4.4\n' },
+    { command: 'docker', args: ['--version'], status: 0, stdout: 'Docker version 28.0.0\n' },
+    { command: 'docker', args: ['compose', 'version'], status: 0, stdout: 'Docker Compose version v2.38.0\n' },
+    { command: 'docker', args: ['info', '--format', '{{json .ServerVersion}}'], status: 1, stderr: 'Cannot connect to the Docker daemon\n' },
+    { command: 'docker', args: ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'], status: 0, stdout: '"unix:///var/run/docker.sock"\n' },
+    {
+      command: 'docker',
+      argsPrefix: ['compose', '-f'],
+      run(request) {
+        if (request.args.includes('--quiet')) {
+          return { status: 0, stdout: '' };
+        }
+
+        return {
+          status: 0,
+          stdout: `services:
+  app:
+    image: nginx:alpine
+    expose:
+      - "80"
+`,
+        };
+      },
+    },
+    { command: 'curl', args: ['--version'], status: 0, stdout: 'curl 8.0.0\n' },
+    { command: 'docker', args: ['network', 'inspect', 'web'], status: 1, stderr: 'network web not found\n' },
+    { command: process.execPath, argsPrefix: ['-e'], status: 0, stdout: 'ok\n' },
+  ]);
+
+  setCommandRunnerForTests(runner);
+  try {
+    const report = doctorWorkspace();
+    const dockerCli = report.checks.find((check) => check.id === 'docker-cli');
+    const dockerDaemon = report.checks.find((check) => check.id === 'docker-daemon');
+    const webNetwork = report.checks.find((check) => check.id === 'docker-network-web');
+
+    assert.equal(dockerCli.ok, true);
+    assert.equal(dockerDaemon.ok, false);
+    assert.equal(dockerDaemon.severity, 'error');
+    assert.equal(webNetwork.ok, false);
+    assert.equal(webNetwork.severity, 'warning');
+    assert.equal(report.ok, false);
+    assert.ok(report.nextActions.some((action) => action.id === 'docker-daemon'));
+  } finally {
+    resetCommandRunnerForTests();
+  }
+});
+
+test('doctor port checks distinguish permission failures from busy ports', () => {
+  const runner = createRecordingCommandRunner([
+    { command: 'corepack', args: ['--version'], status: 0, stdout: '0.34.0\n' },
+    { command: 'pnpm', args: ['--version'], status: 0, stdout: '11.0.8\n' },
+    { command: 'make', args: ['--version'], status: 0, stdout: 'GNU Make 4.4\n' },
+    { command: 'docker', args: ['--version'], status: 0, stdout: 'Docker version 28.0.0\n' },
+    { command: 'docker', args: ['compose', 'version'], status: 0, stdout: 'Docker Compose version v2.38.0\n' },
+    { command: 'docker', args: ['info', '--format', '{{json .ServerVersion}}'], status: 0, stdout: '"28.0.0"\n' },
+    { command: 'docker', args: ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'], status: 0, stdout: '"unix:///var/run/docker.sock"\n' },
+    {
+      command: 'docker',
+      argsPrefix: ['compose', '-f'],
+      run(request) {
+        if (request.args.includes('--quiet')) {
+          return { status: 0, stdout: '' };
+        }
+
+        return {
+          status: 0,
+          stdout: `services:
+  app:
+    image: nginx:alpine
+    expose:
+      - "80"
+`,
+        };
+      },
+    },
+    { command: 'curl', args: ['--version'], status: 0, stdout: 'curl 8.0.0\n' },
+    { command: 'docker', args: ['network', 'inspect', 'web'], status: 0, stdout: '[]\n' },
+    {
+      command: process.execPath,
+      argsPrefix: ['-e'],
+      run(request) {
+        if (request.args[1].includes('node:dns')) {
+          return { status: 0, stdout: '127.0.0.1\n' };
+        }
+        const port = request.args[2];
+        if (port === '80') {
+          return { status: 4, stderr: 'EPERM listen EPERM: operation not permitted 127.0.0.1:80\n' };
+        }
+        return { status: 2, stderr: 'EADDRINUSE listen EADDRINUSE: address already in use 127.0.0.1:7777\n' };
+      },
+    },
+  ]);
+
+  setCommandRunnerForTests(runner);
+  try {
+    const report = doctorWorkspace();
+    const traefikPort = report.checks.find((check) => check.id === 'host-port-80');
+    const portalPort = report.checks.find((check) => check.id === 'host-port-7777');
+
+    assert.equal(traefikPort.details.state, 'permission-denied');
+    assert.match(traefikPort.message, /could not be checked/);
+    assert.equal(portalPort.details.state, 'in-use');
+    assert.match(portalPort.message, /already in use/);
+  } finally {
+    resetCommandRunnerForTests();
+  }
 });
 
 test('command runner adapter can simulate Docker compose service discovery', () => {

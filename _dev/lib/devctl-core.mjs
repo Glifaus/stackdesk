@@ -1,15 +1,16 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import YAML from 'yaml';
 import {
   createProcessCommandRunner,
   createRecordingCommandRunner,
   normalizeCommandResult,
 } from './command-runner.mjs';
 
+const nodeRequire = createRequire(import.meta.url);
 const CORE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_DIR = path.resolve(CORE_DIR, '..', '..');
 export const ROOT_DIR = path.resolve(process.env.DEV_WORKSPACE_ROOT ?? REPO_DIR);
@@ -42,8 +43,13 @@ const MAX_OUTPUT_LENGTH = 2000;
 const MAX_SHORT_TEXT_LENGTH = 240;
 const MAX_PLAN_DIFF_LINES = 80;
 const TRAEFIK_COMPOSE_FILE = path.join(REPO_DIR, '_infra', 'traefik', 'compose.yaml');
+const DEV_PORTAL_COMPOSE_FILE = path.join(REPO_DIR, 'dev-portal', 'compose.yaml');
 const TRAEFIK_PROJECT = process.env.TRAEFIK_PROJECT ?? 'stackdesk-traefik';
 const TRAEFIK_DASHBOARD_URL = process.env.TRAEFIK_DASHBOARD_URL ?? 'http://traefik.test/dashboard/';
+const DEV_PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'http://stackdesk.test';
+const DEV_PORTAL_PORT = parsePort(process.env.DEV_PORTAL_PORT, 7777);
+const DEV_PORTAL_FALLBACK_URL = process.env.PUBLIC_FALLBACK_URL ?? `http://127.0.0.1:${DEV_PORTAL_PORT}`;
+const MINIMUM_NODE_VERSION = '22.13.0';
 const CURRENT_SCHEMA_VERSION = 1;
 const MODE_STRATEGIES = new Set(['legacy-override', 'compose-file-chain']);
 const RECIPE_DEFINITIONS = [
@@ -92,6 +98,7 @@ const RECIPE_DEFINITIONS = [
 ];
 
 let commandRunner = createProcessCommandRunner();
+let yamlModule = null;
 
 export { createRecordingCommandRunner };
 
@@ -501,16 +508,63 @@ function relativeDisplayPath(filePath) {
   return path.basename(filePath);
 }
 
-function addCommandCheck(checks, id, successMessage, command, args, hint = null) {
+function getYamlModule() {
+  if (!yamlModule) {
+    yamlModule = nodeRequire('yaml');
+  }
+  return yamlModule;
+}
+
+function resolveNodeDependency(name) {
+  try {
+    return nodeRequire.resolve(name);
+  } catch {
+    return null;
+  }
+}
+
+function compareSemver(left, right) {
+  const normalize = (value) => String(value ?? '')
+    .replace(/^v/u, '')
+    .split(/[+-]/u)[0]
+    .split('.')
+    .map((part) => Number.parseInt(part, 10) || 0);
+  const leftParts = normalize(left);
+  const rightParts = normalize(right);
+  const length = Math.max(leftParts.length, rightParts.length, 3);
+
+  for (let index = 0; index < length; index += 1) {
+    const leftPart = leftParts[index] ?? 0;
+    const rightPart = rightParts[index] ?? 0;
+    if (leftPart !== rightPart) {
+      return leftPart > rightPart ? 1 : -1;
+    }
+  }
+
+  return 0;
+}
+
+function parsePort(value, fallback) {
+  const port = Number.parseInt(value, 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return fallback;
+  }
+  return port;
+}
+
+function addCommandCheck(checks, id, successMessage, command, args, hint = null, severity = 'error') {
   const result = runCommand(command, args, REPO_DIR, { allowFailure: true });
+  const output = result.status === 0
+    ? result.stdout || result.stderr
+    : result.stderr || result.stdout;
   checks.push({
     id,
     ok: result.status === 0,
-    severity: 'error',
+    severity,
     message: result.status === 0 ? successMessage : `${successMessage} failed`,
     details: {
       command: [command, ...args].join(' '),
-      output: compactText(result.stdout || result.stderr, MAX_OUTPUT_LENGTH),
+      output: compactText(output, MAX_OUTPUT_LENGTH),
     },
     hint,
   });
@@ -550,7 +604,7 @@ function checkDockerComposeResetSupport() {
       };
     }
 
-    const config = YAML.parse(result.stdout);
+    const config = getYamlModule().parse(result.stdout);
     const ports = config?.services?.app?.ports ?? [];
     const ok = Array.isArray(ports) && ports.length === 0;
 
@@ -574,6 +628,213 @@ function checkDockerComposeResetSupport() {
   }
 }
 
+function checkRuntimeDependencies(packageJson) {
+  const dependencies = Object.keys(packageJson?.dependencies ?? {});
+  const missing = dependencies.filter((name) => !resolveNodeDependency(name));
+  return {
+    ok: missing.length === 0,
+    checked: dependencies,
+    missing,
+  };
+}
+
+function parsePackageManagerSpec(value) {
+  const match = String(value ?? '').match(/^([^@]+)@(.+)$/u);
+  if (!match) {
+    return {
+      name: null,
+      version: null,
+    };
+  }
+
+  return {
+    name: match[1],
+    version: match[2],
+  };
+}
+
+function checkPnpmVersion(expectedPackageManager) {
+  const expected = parsePackageManagerSpec(expectedPackageManager);
+  const result = runCommand('pnpm', ['--version'], REPO_DIR, { allowFailure: true });
+  const actual = compactText(result.stdout || result.stderr, MAX_OUTPUT_LENGTH);
+  const actualVersion = result.status === 0 ? String(result.stdout).trim() : null;
+  const expectedVersion = expected.name === 'pnpm' ? expected.version : null;
+  const versionMatches = expectedVersion ? actualVersion === expectedVersion : true;
+
+  return {
+    ok: result.status === 0 && versionMatches,
+    command: 'pnpm --version',
+    expected: expectedVersion,
+    actual: actualVersion,
+    output: actual,
+  };
+}
+
+function checkHostPort(port, host = '127.0.0.1') {
+  const script = `
+const net = require('node:net');
+const [rawPort, rawHost] = process.argv.slice(1);
+const host = rawHost || '127.0.0.1';
+const port = Number(rawPort);
+const server = net.createServer();
+const timeout = setTimeout(() => {
+  console.error(\`\${host}:\${port} check timed out\`);
+  process.exit(3);
+}, 2500);
+server.once('error', (error) => {
+  clearTimeout(timeout);
+  console.error(\`\${error.code || 'ERROR'} \${error.message}\`);
+  if (error.code === 'EADDRINUSE') {
+    process.exit(2);
+  }
+  if (error.code === 'EACCES' || error.code === 'EPERM') {
+    process.exit(4);
+  }
+  process.exit(3);
+});
+server.listen(port, host, () => {
+  clearTimeout(timeout);
+  console.log(\`\${host}:\${port} is available\`);
+  server.close(() => process.exit(0));
+});
+`;
+  const result = runCommand(process.execPath, ['-e', script, String(port), host], REPO_DIR, { allowFailure: true });
+  const state = ({
+    0: 'available',
+    2: 'in-use',
+    4: 'permission-denied',
+  })[result.status] ?? 'unknown';
+  return {
+    ok: result.status === 0,
+    command: `node -e <port-check> ${port} ${host}`,
+    host,
+    port,
+    state,
+    status: result.status,
+    output: compactText(result.stdout || result.stderr, MAX_OUTPUT_LENGTH),
+  };
+}
+
+function hostPortMessage(label, result) {
+  if (result.ok) {
+    return `${label} is available`;
+  }
+
+  if (result.state === 'in-use') {
+    return `${label} is already in use`;
+  }
+
+  if (result.state === 'permission-denied') {
+    return `${label} could not be checked by this user`;
+  }
+
+  return `${label} is unavailable`;
+}
+
+function hostPortHint(result, usage) {
+  if (result.state === 'permission-denied') {
+    return `The port check was denied by the OS. ${usage} may still work if Docker can publish the port; if it does not, adjust permissions or choose another port.`;
+  }
+
+  if (result.state === 'in-use') {
+    return `If StackDesk is already running, this is expected. Otherwise stop the process using this port before relying on ${usage}.`;
+  }
+
+  return `If ${usage} fails, free this port or choose a fallback URL.`;
+}
+
+function checkDnsName(hostname) {
+  const script = `
+const dns = require('node:dns');
+const hostname = process.argv[1];
+const timeout = setTimeout(() => {
+  console.error(\`\${hostname} lookup timed out\`);
+  process.exit(2);
+}, 2500);
+dns.lookup(hostname, (error, address) => {
+  clearTimeout(timeout);
+  if (error) {
+    console.error(\`\${error.code || 'ERROR'} \${error.message}\`);
+    process.exit(1);
+  }
+  console.log(address);
+});
+`;
+  const result = runCommand(process.execPath, ['-e', script, hostname], REPO_DIR, { allowFailure: true });
+  return {
+    ok: result.status === 0,
+    command: `node -e <dns-check> ${hostname}`,
+    hostname,
+    status: result.status,
+    output: compactText(result.stdout || result.stderr, MAX_OUTPUT_LENGTH),
+  };
+}
+
+function dockerSocketStatus(cliHostOverride = null) {
+  const portalSocketPath = '/var/run/docker.sock';
+  const cliHost = process.env.DOCKER_HOST ?? cliHostOverride;
+  const contextSocketPath = cliHost?.startsWith('unix://') ? cliHost.slice('unix://'.length) : null;
+  const portalSocketExists = fs.existsSync(portalSocketPath);
+  const contextSocketExists = contextSocketPath ? fs.existsSync(contextSocketPath) : null;
+
+  return {
+    ok: portalSocketExists,
+    portalSocketPath,
+    portalSocketExists,
+    cliHost,
+    contextSocketPath,
+    contextSocketExists,
+    message: `Portal Docker socket mount: ${portalSocketPath}`,
+  };
+}
+
+function dockerContextStatus() {
+  const dockerHost = process.env.DOCKER_HOST ?? null;
+  if (dockerHost) {
+    return {
+      ok: true,
+      command: null,
+      dockerHost,
+      host: dockerHost,
+      source: 'DOCKER_HOST',
+    };
+  }
+
+  const result = runCommand('docker', ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'], REPO_DIR, {
+    allowFailure: true,
+  });
+  const raw = String(result.stdout || result.stderr).trim();
+  let host = null;
+  if (result.status === 0 && raw) {
+    try {
+      host = JSON.parse(raw);
+    } catch {
+      host = raw;
+    }
+  }
+
+  return {
+    ok: result.status === 0,
+    command: 'docker context inspect --format {{json .Endpoints.docker.Host}}',
+    dockerHost,
+    host,
+    source: 'docker-context',
+    output: compactText(raw, MAX_OUTPUT_LENGTH),
+  };
+}
+
+function doctorNextActions(checks) {
+  return checks
+    .filter((check) => !check.ok)
+    .map((check) => ({
+      id: check.id,
+      severity: check.severity,
+      message: check.message,
+      hint: check.hint ?? null,
+    }))
+    .slice(0, 20);
+}
+
 function readYamlFile(filePath, fallback) {
   if (!fs.existsSync(filePath)) {
     return fallback;
@@ -585,7 +846,7 @@ function readYamlFile(filePath, fallback) {
   }
 
   try {
-    return YAML.parse(raw);
+    return getYamlModule().parse(raw);
   } catch (error) {
     throw new Error(`Invalid YAML in ${filePath}: ${error.message}`);
   }
@@ -597,7 +858,7 @@ function writeYamlFile(filePath, value) {
 }
 
 function serializeYaml(value) {
-  return YAML.stringify(value, { lineWidth: 120 });
+  return getYamlModule().stringify(value, { lineWidth: 120 });
 }
 
 function writeFileAtomic(filePath, content) {
@@ -905,6 +1166,7 @@ export function listRecipes() {
 
 export function doctorWorkspace() {
   const checks = [];
+  const packageJson = readPackageJson(REPO_DIR);
   const add = (id, ok, message, details = {}, severity = 'error', hint = null) => {
     checks.push({
       id,
@@ -915,6 +1177,39 @@ export function doctorWorkspace() {
       hint,
     });
   };
+
+  const nodeVersionOk = compareSemver(process.versions.node, MINIMUM_NODE_VERSION) >= 0;
+  add('node-version', nodeVersionOk, nodeVersionOk
+    ? `Node.js ${process.versions.node} satisfies >=${MINIMUM_NODE_VERSION}`
+    : `Node.js ${process.versions.node} is below >=${MINIMUM_NODE_VERSION}`, {
+    current: process.versions.node,
+    minimum: MINIMUM_NODE_VERSION,
+  }, 'error', `Install Node.js >=${MINIMUM_NODE_VERSION}.`);
+
+  add('package-json', Boolean(packageJson), packageJson
+    ? 'Root package.json is readable'
+    : 'Root package.json is missing or invalid', {
+    path: path.join(REPO_DIR, 'package.json'),
+  }, 'error', 'Run doctor from a complete StackDesk checkout.');
+
+  const packageManager = packageJson?.packageManager ?? null;
+  const packageManagerSpec = parsePackageManagerSpec(packageManager);
+  const packageManagerOk = packageManagerSpec.name === 'pnpm' && Boolean(packageManagerSpec.version);
+  add('package-manager', packageManagerOk, packageManagerOk
+    ? `Package manager is pinned: ${packageManager}`
+    : 'Package manager is not pinned to pnpm', {
+    packageManager,
+    expected: 'pnpm@<version>',
+  }, 'error', 'Keep package.json packageManager pinned to pnpm so installs are reproducible.');
+
+  add('lockfile', fs.existsSync(path.join(REPO_DIR, 'pnpm-lock.yaml')), 'pnpm lockfile is present', {
+    path: path.join(REPO_DIR, 'pnpm-lock.yaml'),
+  }, 'error', 'Restore pnpm-lock.yaml before installing dependencies.');
+
+  const dependencyCheck = checkRuntimeDependencies(packageJson);
+  add('runtime-dependencies', dependencyCheck.ok, dependencyCheck.ok
+    ? 'Runtime dependencies are installed'
+    : 'Runtime dependencies are missing', dependencyCheck, 'error', 'Run pnpm install --frozen-lockfile from the StackDesk repository.');
 
   add('workspace-root', fs.existsSync(ROOT_DIR) && fs.statSync(ROOT_DIR).isDirectory(), `Workspace root: ${ROOT_DIR}`, {
     root: ROOT_DIR,
@@ -934,32 +1229,76 @@ export function doctorWorkspace() {
   }
 
   let registry = null;
-  try {
-    registry = readRegistry();
-    add('registry', true, fs.existsSync(REGISTRY_PATH) ? 'Registry is readable' : 'Registry is not initialized yet', {
+  if (!dependencyCheck.ok) {
+    add('registry', false, 'Registry check skipped because runtime dependencies are missing', {
       registryPath: REGISTRY_PATH,
-      projectCount: registry.projects.length,
-    }, fs.existsSync(REGISTRY_PATH) ? 'error' : 'warning', fs.existsSync(REGISTRY_PATH) ? null : 'Run ./devctl init to create the local workspace registry.');
-  } catch (error) {
-    add('registry', false, error.message, { registryPath: REGISTRY_PATH });
+    }, 'warning', 'Run pnpm install --frozen-lockfile, then rerun ./devctl doctor.');
+  } else {
+    try {
+      registry = readRegistry();
+      add('registry', true, fs.existsSync(REGISTRY_PATH) ? 'Registry is readable' : 'Registry is not initialized yet', {
+        registryPath: REGISTRY_PATH,
+        projectCount: registry.projects.length,
+      }, fs.existsSync(REGISTRY_PATH) ? 'error' : 'warning', fs.existsSync(REGISTRY_PATH) ? null : 'Run ./devctl init to create the local workspace registry.');
+    } catch (error) {
+      add('registry', false, error.message, { registryPath: REGISTRY_PATH });
+    }
   }
 
+  addCommandCheck(checks, 'corepack', 'Corepack is available', 'corepack', ['--version'], 'Install Node.js with Corepack enabled, then run corepack enable.', 'warning');
+  const pnpmVersion = checkPnpmVersion(packageManager);
+  add('pnpm-version', pnpmVersion.ok, pnpmVersion.ok
+    ? `pnpm ${pnpmVersion.actual} matches packageManager`
+    : 'pnpm is missing or does not match packageManager', pnpmVersion, 'warning', packageManagerSpec.version
+      ? `Run corepack prepare pnpm@${packageManagerSpec.version} --activate.`
+      : 'Install pnpm through Corepack.');
+  addCommandCheck(checks, 'make', 'make is available', 'make', ['--version'], 'Install make, or run the equivalent Docker Compose commands manually.', 'warning');
   addCommandCheck(checks, 'docker-cli', 'Docker CLI is available', 'docker', ['--version'], 'Install Docker Desktop or Docker Engine and make sure docker is on PATH.');
   addCommandCheck(checks, 'docker-compose', 'Docker Compose plugin is available', 'docker', ['compose', 'version'], 'Install a Docker version with the compose plugin.');
-  const composeReset = checkDockerComposeResetSupport();
-  add('docker-compose-reset', composeReset.ok, composeReset.ok ? 'Docker Compose supports merge reset tags' : 'Docker Compose merge reset support failed', {
-    command: composeReset.command,
-    output: composeReset.output,
-    error: composeReset.error,
-  }, 'error', 'Upgrade Docker Compose or Docker Desktop until ./devctl doctor passes this check.');
+  addCommandCheck(checks, 'docker-daemon', 'Docker daemon is responding', 'docker', ['info', '--format', '{{json .ServerVersion}}'], 'Open Docker Desktop or start the Docker daemon.');
+  if (dependencyCheck.ok) {
+    const composeReset = checkDockerComposeResetSupport();
+    add('docker-compose-reset', composeReset.ok, composeReset.ok ? 'Docker Compose supports merge reset tags' : 'Docker Compose merge reset support failed', {
+      command: composeReset.command,
+      output: composeReset.output,
+      error: composeReset.error,
+    }, 'error', 'Upgrade Docker Compose or Docker Desktop until ./devctl doctor passes this check.');
+  } else {
+    add('docker-compose-reset', false, 'Docker Compose merge reset check skipped because runtime dependencies are missing', {
+      command: 'docker compose -f compose.yaml -f compose.reset.yaml config',
+      missing: dependencyCheck.missing,
+    }, 'warning', 'Run pnpm install --frozen-lockfile, then rerun ./devctl doctor.');
+  }
   addCommandCheck(checks, 'curl', 'curl is available', 'curl', ['--version'], 'Install curl or make sure it is on PATH.');
+
+  const dockerContext = dockerContextStatus();
+  add('docker-context', dockerContext.ok, dockerContext.ok ? 'Docker context is readable' : 'Docker context could not be inspected', dockerContext, 'warning', 'Run docker context ls and make sure the active Docker context is valid.');
+  const dockerSocket = dockerSocketStatus(dockerContext.host);
+  add('docker-socket', dockerSocket.ok, dockerSocket.message, dockerSocket, 'warning', 'The containerized portal bind-mounts /var/run/docker.sock. Make that socket available, or adapt dev-portal/compose.yaml for your Docker host.');
 
   add('traefik-compose', fs.existsSync(TRAEFIK_COMPOSE_FILE), `Traefik compose file: ${TRAEFIK_COMPOSE_FILE}`, {
     composeFile: TRAEFIK_COMPOSE_FILE,
   });
+  add('portal-compose', fs.existsSync(DEV_PORTAL_COMPOSE_FILE), `Portal compose file: ${DEV_PORTAL_COMPOSE_FILE}`, {
+    composeFile: DEV_PORTAL_COMPOSE_FILE,
+  });
+  addCommandCheck(checks, 'traefik-compose-config', 'Traefik compose config is valid', 'docker', ['compose', '-f', TRAEFIK_COMPOSE_FILE, 'config', '--quiet'], 'Fix _infra/traefik/compose.yaml or run pnpm run compose:check.');
+  addCommandCheck(checks, 'portal-compose-config', 'Portal compose config is valid', 'docker', ['compose', '-f', DEV_PORTAL_COMPOSE_FILE, 'config', '--quiet'], 'Fix dev-portal/compose.yaml or run pnpm run compose:check.');
+
+  const traefikPort = checkHostPort(80);
+  add('host-port-80', traefikPort.ok, hostPortMessage('Host port 80', traefikPort), traefikPort, 'warning', hostPortHint(traefikPort, 'Traefik .test URLs'));
+  const portalPort = checkHostPort(DEV_PORTAL_PORT);
+  add(`host-port-${DEV_PORTAL_PORT}`, portalPort.ok, hostPortMessage(`Host port ${DEV_PORTAL_PORT}`, portalPort), portalPort, 'warning', hostPortHint(portalPort, DEV_PORTAL_FALLBACK_URL));
+
+  const stackdeskDns = checkDnsName('stackdesk.test');
+  add('dns-stackdesk-test', stackdeskDns.ok, stackdeskDns.ok ? 'stackdesk.test resolves' : 'stackdesk.test does not resolve yet', stackdeskDns, 'warning', 'Add local DNS/hosts support for .test names, or use http://127.0.0.1:7777.');
+  const traefikDns = checkDnsName('traefik.test');
+  add('dns-traefik-test', traefikDns.ok, traefikDns.ok ? 'traefik.test resolves' : 'traefik.test does not resolve yet', traefikDns, 'warning', 'Add local DNS/hosts support for .test names before relying on Traefik dashboard URLs.');
 
   const network = runRawCommand('docker', ['network', 'inspect', 'web'], REPO_DIR);
-  add('docker-network-web', network.status === 0, 'Docker network web exists', {
+  add('docker-network-web', network.status === 0, network.status === 0
+    ? 'Docker network web exists'
+    : 'Docker network web is missing or Docker is unavailable', {
     network: 'web',
     error: network.status === 0 ? null : compactText(network.stderr || network.error?.message, MAX_OUTPUT_LENGTH),
   }, 'warning', 'Run ./devctl infra-up or docker network create web.');
@@ -993,6 +1332,28 @@ export function doctorWorkspace() {
       failedErrors,
       failedWarnings,
     },
+    environment: {
+      repoDir: REPO_DIR,
+      workspaceRoot: ROOT_DIR,
+      stateDir: STATE_DIR,
+      registryPath: REGISTRY_PATH,
+      platform: process.platform,
+      arch: process.arch,
+      nodeVersion: process.versions.node,
+      packageManager,
+      traefik: {
+        project: TRAEFIK_PROJECT,
+        composeFile: TRAEFIK_COMPOSE_FILE,
+        dashboardUrl: TRAEFIK_DASHBOARD_URL,
+      },
+      portal: {
+        port: DEV_PORTAL_PORT,
+        composeFile: DEV_PORTAL_COMPOSE_FILE,
+        traefikUrl: DEV_PORTAL_TRAEFIK_URL,
+        fallbackUrl: DEV_PORTAL_FALLBACK_URL,
+      },
+    },
+    nextActions: doctorNextActions(checks),
     checks,
   };
 }
@@ -2088,7 +2449,7 @@ function readComposeService(projectPath, composeFile, serviceName) {
   const composePath = path.join(projectPath, composeFile);
   let compose;
   try {
-    compose = YAML.parse(fs.readFileSync(composePath, 'utf8'));
+    compose = getYamlModule().parse(fs.readFileSync(composePath, 'utf8'));
   } catch {
     return null;
   }
