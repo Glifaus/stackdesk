@@ -48,7 +48,7 @@ Errors block a reliable install: Node is too old, runtime dependencies are missi
 
 Run it before and after `make up`. A fresh machine may warn that `web` is missing before Traefik is started. A running StackDesk may warn that ports `80` and `7777` are busy because StackDesk itself is already using them.
 
-The portal has a Workspace health panel that calls the same diagnostic core without host port or DNS probes. That keeps the containerized portal honest about what it can observe. For port `80`, port `7777` and `.test` DNS, keep using `./devctl doctor` on the host.
+The portal has a Workspace health panel that calls the same diagnostic core without host port, DNS or host-tool probes. That keeps the containerized portal honest about what it can observe. For port `80`, port `7777`, `.test` DNS and host tools such as pnpm, keep using `./devctl doctor` on the host.
 
 If an older private StackDesk workspace appears empty after upgrading, check whether it still has `_dev/projects.yaml` instead of `.dev-workspace/projects.yaml`:
 

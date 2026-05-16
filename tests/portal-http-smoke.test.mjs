@@ -146,11 +146,14 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
     const report = JSON.parse(doctor.body);
     assert.equal(typeof report.ok, 'boolean');
     assert.equal(report.environment.diagnostics.hostProbes, false);
+    assert.equal(report.environment.diagnostics.hostToolProbes, false);
     assert.equal(Array.isArray(report.checks), true);
     assert.equal(Array.isArray(report.nextActions), true);
     assert.equal(report.checks.some((check) => check.id.startsWith('host-port-')), false);
     assert.equal(report.checks.some((check) => check.id.startsWith('dns-')), false);
+    assert.equal(report.checks.some((check) => check.id === 'pnpm-version'), false);
     assert.equal(runner.calls.some((call) => call.command === process.execPath), false);
+    assert.equal(runner.calls.some((call) => ['corepack', 'pnpm', 'make'].includes(call.command)), false);
   } finally {
     resetCommandRunnerForTests();
   }

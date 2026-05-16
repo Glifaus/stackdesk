@@ -127,6 +127,8 @@ Do not include machine-specific absolute paths in the manifest. The central regi
 
 `localhost` mode keeps a direct local workflow available. For generic Compose projects it is conservative and may be a no-op because the base project may already publish ports.
 
+Some migrated or hand-maintained projects may still publish direct host ports while their active mode is recorded as `traefik`. StackDesk does not rewrite those working stacks automatically. `status`, `doctor` and the portal surface this as a warning so you can decide whether the localhost fallback is intentional or whether the Compose override should be cleaned up.
+
 ## Mode Strategies
 
 `legacy-override` copies the selected mode into `docker-compose.override.yml`. This is compatible with tools such as Laravel Sail that automatically load the override file.

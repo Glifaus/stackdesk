@@ -72,7 +72,7 @@ for (const selector of ['.empty-workspace', '.attention-panel', '.doctor-panel',
 }
 
 const app = readText('dev-portal/public/app.js');
-for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderBackupHistory', 'renderSwitchPreview', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
+for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'renderBackupHistory', 'renderSwitchPreview', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
   check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
 }
 check('ui doctor warnings require attention', app.includes('function doctorNeedsAttention') && app.includes('failedWarnings ?? 0'), {
