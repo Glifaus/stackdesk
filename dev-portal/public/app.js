@@ -27,6 +27,9 @@ const state = {
   lastPreview: null,
   visibleUsers: new Set(),
   verificationEvidence: new Map(),
+  doctor: null,
+  doctorLoading: false,
+  doctorError: null,
 };
 
 let refreshTimer = null;
@@ -214,11 +217,86 @@ function renderSystem() {
       <span class="status-badge running">Portal activo</span>
     </div>
     ${renderAttentionList()}
+    ${renderWorkspaceHealth()}
     ${events.length ? `
       <div class="event-list">
         ${events.slice(0, 3).map((event) => `<span class="project-meta">${escapeHtml(event.type)} · ${escapeHtml(event.at)}</span>`).join('')}
       </div>
     ` : ''}
+  `;
+}
+
+function doctorTone(report) {
+  if (!report) {
+    return state.doctorError ? 'misconfigured' : 'stopped';
+  }
+  if ((report.summary?.failedErrors ?? 0) > 0) {
+    return 'misconfigured';
+  }
+  if ((report.summary?.failedWarnings ?? 0) > 0) {
+    return 'partial';
+  }
+  return report.ok ? 'running' : 'partial';
+}
+
+function doctorNeedsAttention(report) {
+  return !report?.ok || (report.summary?.failedWarnings ?? 0) > 0;
+}
+
+function renderWorkspaceHealth() {
+  const report = state.doctor;
+  const tone = doctorTone(report);
+  const summary = report?.summary ?? {};
+  const nextActions = (report?.nextActions ?? []).slice(0, 4);
+  const hostProbes = report?.environment?.diagnostics?.hostProbes;
+  const status = state.doctorLoading
+    ? 'Comprobando'
+    : report
+      ? (doctorNeedsAttention(report) ? 'Revisar' : 'Listo')
+      : 'Sin ejecutar';
+
+  return `
+    <div class="doctor-panel" data-state="${escapeHtml(tone)}">
+      <div class="attention-head">
+        <strong>Workspace health</strong>
+        <span class="status-badge ${escapeHtml(state.doctorLoading ? 'partial' : tone)}">${escapeHtml(status)}</span>
+      </div>
+      ${report ? `
+        <div class="doctor-metrics">
+          ${doctorMetric('Checks', summary.total ?? 0, 'total')}
+          ${doctorMetric('Errores', summary.failedErrors ?? 0, 'error')}
+          ${doctorMetric('Warnings', summary.failedWarnings ?? 0, 'warning')}
+        </div>
+        <p>${hostProbes === false ? 'Diagnostico del portal sin probes de puerto/DNS del host.' : 'Diagnostico completo del host.'}</p>
+        ${nextActions.length ? `
+          <div class="attention-list">
+            ${nextActions.map((item) => `
+              <div class="attention-item" data-tone="${escapeHtml(item.severity === 'error' ? 'misconfigured' : 'partial')}">
+                <strong>${escapeHtml(item.id)}</strong>
+                <span>${escapeHtml(item.hint ?? item.message)}</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : '<p>Sin acciones pendientes en este diagnostico.</p>'}
+      ` : `
+        <p>${state.doctorError ? escapeHtml(state.doctorError) : 'Ejecuta un diagnostico operativo cuando algo no cuadre.'}</p>
+      `}
+      <div class="doctor-actions">
+        <button class="button secondary" data-system-action="doctor" type="button" ${state.doctorLoading ? 'disabled aria-disabled="true"' : ''}>
+          ${state.doctorLoading ? 'Comprobando...' : 'Comprobar'}
+        </button>
+        ${report ? '<button class="button ghost" data-system-action="doctor-detail" type="button">Ver reporte</button>' : ''}
+      </div>
+    </div>
+  `;
+}
+
+function doctorMetric(label, value, tone) {
+  return `
+    <div class="doctor-metric" data-tone="${escapeHtml(tone)}">
+      <span>${escapeHtml(label)}</span>
+      <strong>${escapeHtml(value)}</strong>
+    </div>
   `;
 }
 
@@ -751,6 +829,66 @@ function renderChecks(checks) {
   `;
 }
 
+function renderDoctorChecks(report) {
+  return `
+    <div class="result-table">
+      ${(report?.checks ?? []).map((check) => `
+        <div class="result-row">
+          <strong>${escapeHtml(check.id)}</strong>
+          <span>${escapeHtml(check.message)}${check.hint ? ` · ${escapeHtml(check.hint)}` : ''}</span>
+          <span class="${check.ok ? 'result-ok' : 'result-fail'}">${escapeHtml(check.ok ? 'ok' : check.severity)}</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function showDoctorDetail() {
+  const report = state.doctor;
+  if (!report) {
+    return;
+  }
+
+  detailKicker.textContent = 'Sistema';
+  detailTitle.textContent = 'Workspace health';
+  detailSubtitle.textContent = `${report.summary.failedErrors} errores · ${report.summary.failedWarnings} warnings`;
+  detailBody.innerHTML = `
+    <section class="detail-section">
+      <h3>Resumen</h3>
+      <div class="detail-grid">
+        ${field('Estado', doctorNeedsAttention(report) ? 'Revisar' : 'Listo')}
+        ${field('Checks', report.summary.total)}
+        ${field('Errores', report.summary.failedErrors)}
+        ${field('Warnings', report.summary.failedWarnings)}
+        ${field('Host probes', report.environment?.diagnostics?.hostProbes ? 'Activos' : 'Omitidos')}
+        ${field('Workspace', report.environment?.workspaceRoot)}
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Next actions</h3>
+      ${report.nextActions?.length ? renderDoctorNextActions(report.nextActions) : '<span class="project-meta">Sin acciones pendientes</span>'}
+    </section>
+    <section class="detail-section">
+      <h3>Checks</h3>
+      ${renderDoctorChecks(report)}
+    </section>
+  `;
+  detailDialog.showModal();
+}
+
+function renderDoctorNextActions(actions) {
+  return `
+    <div class="attention-list">
+      ${actions.map((item) => `
+        <div class="attention-item" data-tone="${escapeHtml(item.severity === 'error' ? 'misconfigured' : 'partial')}">
+          <strong>${escapeHtml(item.id)}</strong>
+          <span>${escapeHtml(item.hint ?? item.message)}</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
 function renderScan(result, preview = null) {
   state.lastScan = result;
   state.lastPreview = preview;
@@ -1172,6 +1310,38 @@ scanActions.addEventListener('click', async (event) => {
 });
 
 $('#refresh').addEventListener('click', () => refresh({ silent: true }));
+
+systemPanel.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-system-action]');
+  if (!button) {
+    return;
+  }
+
+  if (button.dataset.systemAction === 'doctor-detail') {
+    showDoctorDetail();
+    return;
+  }
+
+  if (button.dataset.systemAction !== 'doctor') {
+    return;
+  }
+
+  state.doctorLoading = true;
+  state.doctorError = null;
+  renderSystem();
+  try {
+    state.doctor = await api('/api/doctor');
+    const needsAttention = doctorNeedsAttention(state.doctor);
+    showToast('Diagnostico completado', needsAttention ? 'Hay acciones pendientes' : 'Workspace listo', needsAttention ? 'warning' : 'success');
+  } catch (error) {
+    state.doctor = null;
+    state.doctorError = error.message;
+    showToast('Diagnostico fallido', error.message, 'error');
+  } finally {
+    state.doctorLoading = false;
+    renderSystem();
+  }
+});
 
 $('#pause-refresh').addEventListener('click', (event) => {
   state.paused = !state.paused;

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   addProject,
   compactProjectStatus,
+  doctorWorkspace,
   getGlobalSummary,
   getTraefikStatus,
   infraUp,
@@ -408,6 +409,21 @@ async function handleApi(request, response, url) {
       recipes: listRecipes(),
       events: listEvents(10),
     });
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/doctor') {
+    const payload = doctorWorkspace({
+      hostProbes: false,
+      source: 'portal',
+    });
+    recordEvent('doctor.run', {
+      ok: payload.ok,
+      failedErrors: payload.summary.failedErrors,
+      failedWarnings: payload.summary.failedWarnings,
+      hostProbes: payload.environment.diagnostics.hostProbes,
+    });
+    sendJson(response, 200, payload);
     return;
   }
 

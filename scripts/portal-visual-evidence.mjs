@@ -67,14 +67,17 @@ for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 
 }
 
 const styles = readText('dev-portal/public/styles.css');
-for (const selector of ['.empty-workspace', '.attention-panel', '.verify-evidence', '.credential-state', '.project-card', '.detail-dialog', '@media (max-width: 760px)']) {
+for (const selector of ['.empty-workspace', '.attention-panel', '.doctor-panel', '.verify-evidence', '.credential-state', '.project-card', '.detail-dialog', '@media (max-width: 760px)']) {
   check(`css contract ${selector}`, styles.includes(selector), { selector });
 }
 
 const app = readText('dev-portal/public/app.js');
-for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderVerificationEvidence', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
+for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
   check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
 }
+check('ui doctor warnings require attention', app.includes('function doctorNeedsAttention') && app.includes('failedWarnings ?? 0'), {
+  renderer: 'renderWorkspaceHealth',
+});
 
 for (const filePath of textFiles) {
   const relativePath = path.relative(repoRoot, filePath);
