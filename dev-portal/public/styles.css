@@ -1123,6 +1123,52 @@ input {
   overflow-wrap: anywhere;
 }
 
+.project-insights {
+  display: grid;
+  gap: 7px;
+}
+
+.project-insights[data-density="detail"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.insight-item {
+  background: #f8faf8;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--stopped);
+  border-radius: 7px;
+  display: grid;
+  gap: 3px;
+  min-height: 52px;
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.insight-item[data-tone="ok"] {
+  border-left-color: var(--running);
+}
+
+.insight-item[data-tone="warning"] {
+  border-left-color: var(--partial);
+}
+
+.insight-item[data-tone="critical"] {
+  border-left-color: var(--misconfigured);
+}
+
+.insight-item strong {
+  font-size: 13px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.insight-item span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .project-footer {
   align-self: end;
   display: grid;
@@ -1559,6 +1605,7 @@ pre {
   .summary-grid,
   .projects,
   .service-list,
+  .project-insights[data-density="detail"],
   .detail-grid,
   .scan-grid,
   .plan-metrics,
