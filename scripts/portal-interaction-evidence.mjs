@@ -8,6 +8,7 @@ const repoRoot = path.resolve(import.meta.dirname, '..');
 const appPath = path.join(repoRoot, 'dev-portal', 'public', 'app.js');
 const checks = [];
 const fetchCalls = [];
+const fetchRequests = [];
 
 function check(name, ok, details = {}) {
   checks.push({ name, ok: Boolean(ok), ...details });
@@ -45,9 +46,10 @@ class FakeClassList {
 }
 
 class FakeElement {
-  constructor(name) {
+  constructor(name, registry = null) {
     this.name = name;
-    this.innerHTML = '';
+    this.registry = registry;
+    this._innerHTML = '';
     this.textContent = '';
     this.value = '';
     this.disabled = false;
@@ -55,10 +57,52 @@ class FakeElement {
     this.dataset = {};
     this.attributes = {};
     this.children = [];
+    this.declaredElementIds = new Set();
+    this.declaredBy = null;
     this.listeners = new Map();
     this.classList = new FakeClassList(this);
     this.open = false;
     this.showModalCalls = 0;
+  }
+
+  get innerHTML() {
+    return this._innerHTML;
+  }
+
+  set innerHTML(value) {
+    this._innerHTML = String(value ?? '');
+    this.syncDeclaredElements();
+  }
+
+  syncDeclaredElements() {
+    if (!this.registry) {
+      return;
+    }
+
+    for (const id of this.declaredElementIds) {
+      const element = this.registry.get(id);
+      if (element?.declaredBy === this) {
+        this.registry.delete(id);
+      }
+    }
+    this.declaredElementIds.clear();
+
+    const elementPattern = /<([a-z][a-z0-9-]*)\b([^>]*)>/giu;
+    for (const [, tagName, attrs] of this._innerHTML.matchAll(elementPattern)) {
+      const id = attributeValue(attrs, 'id');
+      if (!id) {
+        continue;
+      }
+      let element = this.registry.get(id);
+      if (!element) {
+        element = new FakeElement(id, this.registry);
+        element.declaredBy = this;
+      }
+      element.tagName = tagName.toLowerCase();
+      element.dataset = datasetFromAttributes(attrs);
+      this.registry.set(id, element);
+      this.declaredElementIds.add(id);
+    }
   }
 
   addEventListener(type, listener) {
@@ -101,9 +145,30 @@ class FakeElement {
   }
 
   showModal() {
+    if (this.open) {
+      throw new Error(`${this.name} showModal called while already open`);
+    }
     this.open = true;
     this.showModalCalls += 1;
   }
+
+  close() {
+    this.open = false;
+  }
+}
+
+function attributeValue(attrs, name) {
+  const pattern = new RegExp(`\\b${name}="([^"]*)"`, 'u');
+  return attrs.match(pattern)?.[1] ?? null;
+}
+
+function datasetFromAttributes(attrs) {
+  const dataset = {};
+  const dataPattern = /\bdata-([a-z0-9-]+)="([^"]*)"/giu;
+  for (const [, rawKey, value] of attrs.matchAll(dataPattern)) {
+    dataset[rawKey.replace(/-([a-z0-9])/gu, (_, letter) => letter.toUpperCase())] = value;
+  }
+  return dataset;
 }
 
 function createFakeButton(systemAction, renderedHtml = '') {
@@ -114,6 +179,21 @@ function createFakeButton(systemAction, renderedHtml = '') {
     renderedHtml,
     closest(selector) {
       return selector === 'button[data-system-action]' ? this : null;
+    },
+  };
+}
+
+function createFakeActionButton(action, id, renderedHtml = '') {
+  return {
+    dataset: { action, id },
+    disabled: false,
+    classList: new FakeClassList({ className: '' }),
+    renderedHtml,
+    closest(selector) {
+      if (selector === 'button[data-empty-action]') {
+        return null;
+      }
+      return selector === 'button[data-action]' ? this : null;
     },
   };
 }
@@ -133,6 +213,31 @@ function renderedSystemButton(container, systemAction, expectedText) {
   ));
 
   return match ? createFakeButton(systemAction, match[0]) : null;
+}
+
+function renderedProjectButton(container, action, projectId, expectedText) {
+  const buttons = [...String(container.innerHTML).matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gu)];
+  const match = buttons.find(([, attrs, html]) => (
+    attrs.includes(`data-action="${action}"`)
+    && attrs.includes(`data-id="${projectId}"`)
+    && textFromHtml(html).includes(expectedText)
+  ));
+
+  return match ? createFakeActionButton(action, projectId, match[0]) : null;
+}
+
+function hasHeader(headers, expectedName) {
+  const expected = expectedName.toLowerCase();
+  if (!headers) {
+    return false;
+  }
+  if (typeof headers.has === 'function') {
+    return headers.has(expectedName);
+  }
+  if (Array.isArray(headers)) {
+    return headers.some(([name]) => String(name).toLowerCase() === expected);
+  }
+  return Object.keys(headers).some((name) => name.toLowerCase() === expected);
 }
 
 function createDocument() {
@@ -160,13 +265,13 @@ function createDocument() {
   ];
 
   for (const id of idNames) {
-    elements.set(id, new FakeElement(id));
+    elements.set(id, new FakeElement(id, elements));
   }
 
   return {
     elements,
     createElement(tagName) {
-      return new FakeElement(tagName);
+      return new FakeElement(tagName, elements);
     },
     querySelector(selector) {
       if (!selector.startsWith('#')) {
@@ -183,16 +288,47 @@ function createDocument() {
 
 const overviewPayload = {
   summary: {
-    totalProjects: 0,
+    totalProjects: 1,
     root: '/workspace',
     generatedAt: '2026-05-16T10:00:00.000Z',
-    state: 'empty',
-    projectsByState: {},
+    state: 'stopped',
+    projectsByState: { stopped: 1 },
     services: { total: 0, running: 0, unhealthy: 0 },
   },
-  projects: [],
+  projects: [{
+    id: 'demo-api',
+    name: 'Demo API',
+    type: 'node-api',
+    recipe: 'node-api',
+    path: '/workspace/demo-api',
+    activeMode: 'traefik',
+    modeStrategy: 'compose-file-chain',
+    composeFile: 'compose.yaml',
+    composeProject: 'demo-api',
+    appService: 'api',
+    state: 'stopped',
+    urls: {
+      traefik: 'http://demo-api.test',
+      localhost: 'http://localhost:3000',
+    },
+    modeStatus: { matches: true },
+    backupSummary: {
+      count: 1,
+      latestAt: '2026-05-16T10:05:00.000Z',
+      latestLabel: 'onboard',
+    },
+    serviceSummary: {
+      total: 0,
+      running: 0,
+      stopped: 0,
+      unhealthy: 0,
+    },
+    services: [],
+    demoUsers: [],
+    updatedAt: '2026-05-16T10:00:00.000Z',
+  }],
   system: {
-    registry: { root: '/workspace', projectCount: 0 },
+    registry: { root: '/workspace', projectCount: 1 },
     traefik: {
       state: 'running',
       urls: { dashboard: 'http://traefik.test/dashboard/' },
@@ -208,6 +344,42 @@ const overviewPayload = {
     recipes: [{ id: 'generic-compose', name: 'Generic Docker Compose' }],
   },
   events: [],
+};
+
+const backupPayload = {
+  projectId: 'demo-api',
+  backupDir: '.dev-workspace/backups',
+  summary: {
+    count: 2,
+    latestAt: '2026-05-16T10:10:00.000Z',
+    latestLabel: 'manual',
+  },
+  backups: [{
+    id: 'demo-api-onboard-20260516100500',
+    projectId: 'demo-api',
+    label: 'onboard',
+    createdAt: '2026-05-16T10:05:00.000Z',
+    relativePath: '.dev-workspace/backups/demo-api-onboard-20260516100500',
+    contentPreview: 'STACKDESK_SECRET_SENTINEL=super-secret',
+    fileCount: 2,
+    totalBytes: 612,
+    files: [
+      { name: '.env', source: '.env', bytes: 312 },
+      { name: 'dev.project.yaml', source: 'dev.project.yaml', bytes: 300 },
+    ],
+  }, {
+    id: 'demo-api-manual-20260516101000',
+    projectId: 'demo-api',
+    label: 'manual',
+    createdAt: '2026-05-16T10:10:00.000Z',
+    relativePath: '/Users/glifaus/Code/Testing/.dev-workspace/backups/demo-api-manual-20260516101000',
+    fileCount: 1,
+    totalBytes: 128,
+    files: [
+      { name: 'C:\\Users\\glifaus\\private\\password.env', source: '/Users/glifaus/private/token.env', bytes: 128 },
+    ],
+  }],
+  truncated: 0,
 };
 
 const doctorPayload = {
@@ -247,14 +419,18 @@ function createResponse(body, status = 200) {
   };
 }
 
-async function fakeFetch(rawPath) {
+async function fakeFetch(rawPath, options = {}) {
   const requestPath = String(rawPath);
   fetchCalls.push(requestPath);
+  fetchRequests.push({ path: requestPath, options });
   if (requestPath === '/api/overview') {
     return createResponse(overviewPayload);
   }
   if (requestPath === '/api/doctor') {
     return createResponse(doctorPayload);
+  }
+  if (requestPath === '/api/projects/demo-api/backups?limit=8') {
+    return createResponse(backupPayload);
   }
   return createResponse({ error: `Unexpected request: ${requestPath}` }, 404);
 }
@@ -302,6 +478,7 @@ vm.runInContext(fs.readFileSync(appPath, 'utf8'), context, {
 await settle();
 
 const systemPanel = document.elements.get('system-panel');
+const projectsEl = document.elements.get('projects');
 const detailDialog = document.elements.get('detail-dialog');
 const detailTitle = document.elements.get('detail-title');
 const detailSubtitle = document.elements.get('detail-subtitle');
@@ -310,6 +487,7 @@ const detailBody = document.elements.get('detail-body');
 check('portal boot loads overview', fetchCalls.includes('/api/overview'), { calls: [...fetchCalls] });
 check('workspace health is lazy on boot', !fetchCalls.includes('/api/doctor'), { calls: [...fetchCalls] });
 check('workspace health starts idle', systemPanel.innerHTML.includes('Workspace health') && systemPanel.innerHTML.includes('Sin ejecutar'));
+check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 backups'));
 
 const doctorButton = renderedSystemButton(systemPanel, 'doctor', 'Comprobar');
 check('workspace health renders check button', Boolean(doctorButton), {
@@ -344,6 +522,33 @@ check('doctor detail has workspace health title', detailTitle.textContent === 'W
 check('doctor detail summarizes warning state', detailSubtitle.textContent.includes('0 errores') && detailSubtitle.textContent.includes('1 warnings'));
 check('doctor detail shows host probe scope', detailBody.innerHTML.includes('Host probes') && detailBody.innerHTML.includes('Omitidos'));
 check('doctor detail shows checks and next actions', detailBody.innerHTML.includes('Next actions') && detailBody.innerHTML.includes('Checks') && detailBody.innerHTML.includes('docker-network-web'));
+
+const detailButton = renderedProjectButton(projectsEl, 'detail', 'demo-api', 'Detalle');
+check('project detail button is rendered before backup fetch', Boolean(detailButton), {
+  action: 'detail',
+  projectId: 'demo-api',
+});
+check('backup history is lazy before detail opens', !fetchCalls.includes('/api/projects/demo-api/backups?limit=8') && !document.elements.has('backup-history'), {
+  calls: [...fetchCalls],
+});
+
+if (detailButton) {
+  await projectsEl.dispatch('click', {
+    target: detailButton,
+  });
+  await settle();
+}
+
+const backupHistoryEl = document.elements.get('backup-history');
+const backupRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/backups?limit=8');
+check('project detail creates backup history container', Boolean(backupHistoryEl) && backupHistoryEl.dataset.projectId === 'demo-api');
+check('backup history endpoint is called on detail open', Boolean(backupRequest), { calls: [...fetchCalls] });
+check('backup history fetch is read-only', Boolean(backupRequest) && backupRequest.options?.method === 'GET' && !hasHeader(backupRequest.options?.headers, 'X-StackDesk-Write-Token') && !hasHeader(backupRequest.options?.headers, 'Authorization'), {
+  request: backupRequest,
+});
+check('backup history renders read-only metadata', backupHistoryEl?.innerHTML.includes('onboard') && backupHistoryEl.innerHTML.includes('.env') && backupHistoryEl.innerHTML.includes('.dev-workspace/backups/demo-api-onboard-20260516100500'));
+check('backup history uses relative backup paths', backupPayload.backups[0].relativePath.startsWith('.dev-workspace/backups/') && !backupPayload.backups[0].relativePath.includes('..'));
+check('backup history does not expose file contents or absolute paths', !backupHistoryEl?.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !backupHistoryEl?.innerHTML.includes('super-secret') && !backupHistoryEl?.innerHTML.includes('/workspace/') && !backupHistoryEl?.innerHTML.includes('/Users/') && !backupHistoryEl?.innerHTML.includes('/private/tmp/') && !backupHistoryEl?.innerHTML.includes('C:\\') && !backupHistoryEl?.innerHTML.toLowerCase().includes('password') && !backupHistoryEl?.innerHTML.toLowerCase().includes('token'));
 
 const failures = checks.filter((item) => !item.ok);
 const report = {

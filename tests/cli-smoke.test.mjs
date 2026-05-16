@@ -1031,9 +1031,33 @@ test('backup history lists metadata without exposing file contents', async () =>
   const core = await importCoreForWorkspace(workspace, stateDir);
 
   const project = core.addProject(projectPath);
+  const registry = core.readRegistry();
+  core.writeRegistry({
+    ...registry,
+    projects: [
+      ...registry.projects,
+      { ...registry.projects[0], id: `${project.id}-api`, name: 'Foreign API' },
+    ],
+  });
   fs.mkdirSync(core.BACKUP_DIR, { recursive: true });
   fs.mkdirSync(path.join(core.BACKUP_DIR, `${project.id}-invalid`));
   fs.mkdirSync(path.join(core.BACKUP_DIR, `other-${project.id}-prepare-20260516120000`));
+  const overlappingProjectBackup = path.join(core.BACKUP_DIR, `${project.id}-api-prepare-20260516123000`);
+  fs.mkdirSync(overlappingProjectBackup);
+  fs.writeFileSync(path.join(overlappingProjectBackup, '.stackdesk-backup.json'), JSON.stringify({
+    projectId: `${project.id}-api`,
+    label: 'foreign',
+    createdAt: '2026-05-16T12:30:00.000Z',
+    files: [{ source: '.env', bytes: 20 }],
+  }));
+  const overlappingLegacyBackup = path.join(core.BACKUP_DIR, `${project.id}-api-legacy-20260516123100`);
+  fs.mkdirSync(overlappingLegacyBackup);
+  fs.writeFileSync(path.join(overlappingLegacyBackup, '.env'), 'legacy');
+  const fallbackBackup = path.join(core.BACKUP_DIR, `${project.id}-manual-20260516124500`);
+  fs.mkdirSync(fallbackBackup);
+  fs.writeFileSync(path.join(fallbackBackup, '..__outside.env'), 'outside');
+  fs.writeFileSync(path.join(fallbackBackup, 'C:\\Users\\glifaus\\private\\password.env'), 'outside');
+  fs.writeFileSync(path.join(fallbackBackup, 'token.env'), 'outside');
 
   core.prepareProject(project.id);
   const prepareBackup = fs.readdirSync(core.BACKUP_DIR).find((entry) => entry.startsWith(`${project.id}-prepare-`));
@@ -1042,6 +1066,8 @@ test('backup history lists metadata without exposing file contents', async () =>
     createdAt: false,
     files: [
       { name: '.env', bytes: -20 },
+      { source: '/Users/glifaus/private/token.env', name: 'C:\\Users\\glifaus\\private\\password.env', bytes: 20 },
+      { source: '../outside/.env', name: '../outside/.env', bytes: 20 },
       null,
       'invalid',
     ],
@@ -1052,13 +1078,22 @@ test('backup history lists metadata without exposing file contents', async () =>
   const labels = history.backups.map((backup) => backup.label);
 
   assert.equal(history.backupDir, path.relative(workspace, core.BACKUP_DIR));
-  assert.equal(history.summary.count, 2);
+  assert.equal(history.summary.count, 3);
   assert.ok(labels.includes('prepare'));
   assert.ok(labels.includes('switch-localhost'));
+  assert.equal(labels.includes('foreign'), false);
+  assert.equal(labels.includes('api-legacy'), false);
+  assert.ok(labels.includes('manual'));
   assert.ok(history.backups.every((backup) => /^\d{4}-\d{2}-\d{2}T/u.test(backup.createdAt)));
   assert.ok(history.backups.some((backup) => backup.files.some((file) => file.source === '.env')));
+  assert.ok(history.backups.some((backup) => backup.files.some((file) => file.source === 'unknown')));
   assert.equal(JSON.stringify(history).includes(core.BACKUP_DIR), false);
   assert.equal(JSON.stringify(history).includes('super-secret-value'), false);
+  assert.equal(JSON.stringify(history).includes('/Users/glifaus'), false);
+  assert.equal(JSON.stringify(history).includes('C:\\Users'), false);
+  assert.equal(JSON.stringify(history).includes('../outside'), false);
+  assert.equal(JSON.stringify(history).toLowerCase().includes('password'), false);
+  assert.equal(JSON.stringify(history).toLowerCase().includes('token'), false);
 });
 
 test('registry rejects unsupported schemaVersion', () => {
