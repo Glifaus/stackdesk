@@ -22,6 +22,36 @@ Use the same commands with `DEV_WORKSPACE_ROOT=/path/to/workspace` when the proj
 
 `onboard` applies that same path in one operation. StackDesk takes a backup, holds the workspace lock once, and rolls back already-applied file writes if a later file write fails.
 
+## Migrating An Older StackDesk Workspace
+
+Older private builds stored the central registry in `_dev/projects.yaml`. Current StackDesk uses `.dev-workspace/projects.yaml` so local state is separated from tool source code.
+
+If `DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl status` returns `[]` even though projects and containers exist, preview the metadata migration:
+
+```sh
+DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl migrate-legacy
+```
+
+The command is dry-run by default. It reads `_dev/projects.yaml`, normalizes legacy `modes.*.compose` keys to `modes.*.composeFile`, plans the new `.dev-workspace/projects.yaml`, and rewrites project `dev.project.yaml` files into the portable YAML format. It does not run Docker, does not call `prepare`, does not change Compose mode files and does not remove the old `_dev/projects.yaml`.
+
+Legacy demo users are migrated as local onboarding metadata. If your old manifests include demo passwords, they remain in local registry and manifest files after `--apply`; the dry-run redacts them so they are not exposed in terminal output. Before committing an application repository publicly, replace demo passwords with non-secret placeholders or remove them.
+
+Apply only after reviewing the plan:
+
+```sh
+DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl migrate-legacy --apply
+```
+
+Useful options:
+
+```sh
+./devctl migrate-legacy --legacy-registry _dev/projects.yaml
+./devctl migrate-legacy --project my-app
+./devctl migrate-legacy --apply --project my-app
+```
+
+If a new registry already contains the same project id for a different path, the same project path under another id, or a mode defines both `compose` and `composeFile` with different values, StackDesk blocks the migration before writing. Use `--force` only after checking the dry-run carefully.
+
 ## What Scan Needs
 
 The first generic recipe expects:
@@ -89,7 +119,7 @@ Project IDs are unique inside a workspace. Adding a different folder with an exi
 
 ## Safety
 
-`add`, `prepare`, `switch` and `onboard` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement, rollback-on-write-failure and a workspace lock. Dry-runs include rollback metadata and redact `.env` secret-like values from diffs.
+`add`, `prepare`, `switch`, `onboard` and `migrate-legacy` support `--dry-run`. Real writes are guarded by path checks, backups, atomic file replacement, rollback-on-write-failure and a workspace lock. Dry-runs include rollback metadata and redact secret-like values from diffs.
 
 In the portal, Traefik/localhost mode buttons open the same switch plan first. Applying the plan is a separate write action protected by the local write token, and StackDesk rejects stale apply requests if files or registry state changed after the preview.
 

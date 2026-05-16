@@ -90,6 +90,46 @@ function createMisconfiguredFixture(workspace) {
   return target;
 }
 
+function createLegacyRegistry(workspace, projects) {
+  const legacyDir = path.join(workspace, '_dev');
+  fs.mkdirSync(legacyDir, { recursive: true });
+  fs.writeFileSync(path.join(legacyDir, 'projects.yaml'), JSON.stringify({
+    root: workspace,
+    projects,
+  }, null, 2));
+}
+
+function legacyGenericProject(workspace, overrides = {}) {
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(path.join(projectPath, 'compose.modes'), { recursive: true });
+  fs.writeFileSync(path.join(projectPath, 'compose.modes', 'compose.traefik.yaml'), 'services:\n  web:\n    expose:\n      - "80"\n');
+  return {
+    id: 'legacy-app',
+    name: 'Legacy App',
+    type: 'docker-compose',
+    path: projectPath,
+    composeProject: 'legacy-app',
+    appService: 'web',
+    activeMode: 'traefik',
+    webPort: 80,
+    urls: {
+      traefik: 'http://legacy-app.test',
+      localhost: 'http://localhost:8080',
+    },
+    modes: {
+      traefik: {
+        compose: 'compose.modes/compose.traefik.yaml',
+      },
+    },
+    demoUsers: [{
+      email: 'demo@example.com',
+      password: 'super-secret-password',
+      role: 'Demo',
+    }],
+    ...overrides,
+  };
+}
+
 function runDevctlResult(args, options = {}) {
   const workspaceRoot = options.workspaceRoot ?? repoRoot;
   return spawnSync(devctl, args, {
@@ -581,6 +621,141 @@ test('add writes YAML registry and portable project manifest', () => {
   assert.equal(manifest.modeStrategy, 'compose-file-chain');
   assert.deepEqual(manifest.localhostPorts, { app: 8080 });
   assert.equal(Object.hasOwn(manifest, 'path'), false);
+});
+
+test('migrate-legacy dry-run imports old registry metadata without writing', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const legacyProject = legacyGenericProject(workspace);
+  createLegacyRegistry(workspace, [legacyProject]);
+
+  const plan = JSON.parse(runDevctl(['migrate-legacy'], { workspaceRoot: workspace, stateDir }));
+
+  assert.equal(plan.command, 'migrate-legacy');
+  assert.equal(plan.ready, true);
+  assert.equal(plan.legacySource, '_dev/projects.yaml');
+  assert.equal(plan.migratedProjects.length, 1);
+  assert.equal(plan.migratedProjects[0].id, 'legacy-app');
+  assert.equal(plan.writes.length, 2);
+  assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
+  assert.equal(fs.existsSync(path.join(legacyProject.path, 'dev.project.yaml')), false);
+  assert.doesNotMatch(JSON.stringify(plan), /super-secret-password/);
+  assert.match(JSON.stringify(plan), /\[redacted\]/);
+});
+
+test('migrate-legacy dry-run redacts multiline demo passwords', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const legacyProject = legacyGenericProject(workspace, {
+    demoUsers: [{
+      email: 'demo@example.com',
+      password: ' first-line-secret\n second-line-secret',
+      role: 'Demo',
+    }],
+  });
+  createLegacyRegistry(workspace, [legacyProject]);
+
+  const plan = JSON.parse(runDevctl(['migrate-legacy'], { workspaceRoot: workspace, stateDir }));
+  const serialized = JSON.stringify(plan);
+
+  assert.doesNotMatch(serialized, /first-line-secret/);
+  assert.doesNotMatch(serialized, /second-line-secret/);
+  assert.match(serialized, /\[redacted\]/);
+  assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
+});
+
+test('migrate-legacy apply writes current registry and portable manifests', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const legacyProject = legacyGenericProject(workspace);
+  createLegacyRegistry(workspace, [legacyProject]);
+
+  const result = JSON.parse(runDevctl(['migrate-legacy', '--apply'], { workspaceRoot: workspace, stateDir }));
+  const registry = YAML.parse(fs.readFileSync(path.join(stateDir, 'projects.yaml'), 'utf8'));
+  const manifest = YAML.parse(fs.readFileSync(path.join(legacyProject.path, 'dev.project.yaml'), 'utf8'));
+
+  assert.equal(result.status, 'migrated');
+  assert.equal(result.appliedWrites, 2);
+  assert.equal(registry.schemaVersion, 1);
+  assert.equal(registry.projects[0].id, 'legacy-app');
+  assert.equal(registry.projects[0].path, legacyProject.path);
+  assert.equal(registry.projects[0].modes.traefik.composeFile, 'compose.modes/compose.traefik.yaml');
+  assert.equal(Object.hasOwn(registry.projects[0].modes.traefik, 'compose'), false);
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.id, 'legacy-app');
+  assert.equal(manifest.modeStrategy, 'legacy-override');
+  assert.equal(manifest.modes.traefik.composeFile, 'compose.modes/compose.traefik.yaml');
+  assert.equal(Object.hasOwn(manifest.modes.traefik, 'compose'), false);
+  assert.equal(Object.hasOwn(manifest, 'path'), false);
+});
+
+test('migrate-legacy blocks conflicting mode aliases before writing', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const legacyProject = legacyGenericProject(workspace, {
+    modes: {
+      traefik: {
+        compose: 'compose.modes/compose.traefik.yaml',
+        composeFile: 'compose.modes/other-traefik.yaml',
+      },
+    },
+  });
+  createLegacyRegistry(workspace, [legacyProject]);
+
+  const plan = JSON.parse(runDevctl(['migrate-legacy', '--dry-run'], { workspaceRoot: workspace, stateDir }));
+  const apply = runDevctlResult(['migrate-legacy', '--apply'], { workspaceRoot: workspace, stateDir });
+
+  assert.equal(plan.ready, false);
+  assert.equal(plan.writes.length, 0);
+  assert.equal(plan.conflicts[0].type, 'mode-alias');
+  assert.notEqual(apply.status, 0);
+  assert.match(apply.stderr, /Legacy migration has conflicts/);
+  assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
+});
+
+test('migrate-legacy blocks same path registered with a different id', () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const legacyProject = legacyGenericProject(workspace);
+  createLegacyRegistry(workspace, [legacyProject]);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'renamed-app',
+      name: 'Renamed App',
+      type: 'docker-compose',
+      path: legacyProject.path,
+      composeFile: 'compose.yaml',
+      composeProject: 'renamed-app',
+      appService: 'web',
+    }],
+  }));
+
+  const plan = JSON.parse(runDevctl(['migrate-legacy'], { workspaceRoot: workspace, stateDir }));
+  const apply = runDevctlResult(['migrate-legacy', '--apply'], { workspaceRoot: workspace, stateDir });
+  const registry = YAML.parse(fs.readFileSync(path.join(stateDir, 'projects.yaml'), 'utf8'));
+
+  assert.equal(plan.ready, false);
+  assert.equal(plan.writes.length, 0);
+  assert.equal(plan.conflicts[0].type, 'existing-path');
+  assert.notEqual(apply.status, 0);
+  assert.match(apply.stderr, /Legacy migration has conflicts/);
+  assert.equal(registry.projects.length, 1);
+  assert.equal(registry.projects[0].id, 'renamed-app');
+});
+
+test('migrate-legacy rolls back partial writes on failure', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const legacyProject = legacyGenericProject(workspace);
+  createLegacyRegistry(workspace, [legacyProject]);
+  const core = await importCoreForWorkspace(workspace, stateDir);
+
+  assert.throws(() => core.migrateLegacyWorkspace({ apply: true, failAfterWrites: 1 }), /Injected write failure/);
+  assert.equal(fs.existsSync(path.join(stateDir, 'projects.yaml')), false);
+  assert.equal(fs.existsSync(path.join(legacyProject.path, 'dev.project.yaml')), false);
 });
 
 test('workspace root rejects outside project paths', () => {

@@ -8,6 +8,7 @@ import {
   listRecipes,
   listProjectsWithStatus,
   logsProject,
+  migrateLegacyWorkspace,
   onboardProject,
   prepareProject,
   previewProjectOnboarding,
@@ -29,6 +30,22 @@ const COMMAND_HELP = new Map([
     usage: ['./devctl init [--dry-run]'],
     options: ['--dry-run    Show planned registry writes without creating files.'],
     examples: ['./devctl init', './devctl init --dry-run'],
+  }],
+  ['migrate-legacy', {
+    summary: 'Import a legacy _dev/projects.yaml registry into the current StackDesk workspace state.',
+    usage: ['./devctl migrate-legacy [--dry-run] [--apply]'],
+    options: [
+      '--dry-run                  Preview migration writes. This is the default.',
+      '--apply                    Write .dev-workspace/projects.yaml and normalized project manifests.',
+      '--legacy-registry <path>   Legacy registry path. Defaults to _dev/projects.yaml.',
+      '--project <id|path>        Import only one legacy project.',
+      '--force                    Allow explicit conflict overrides.',
+    ],
+    examples: [
+      './devctl migrate-legacy',
+      './devctl migrate-legacy --apply',
+      './devctl migrate-legacy --legacy-registry _dev/projects.yaml --project my-app',
+    ],
   }],
   ['doctor', {
     summary: 'Check the workspace, Docker and Compose capabilities.',
@@ -306,6 +323,9 @@ async function main() {
   switch (command) {
     case 'init':
       print(initWorkspace(options));
+      break;
+    case 'migrate-legacy':
+      print(migrateLegacyWorkspace(options));
       break;
     case 'doctor': {
       const result = doctorWorkspace(options);

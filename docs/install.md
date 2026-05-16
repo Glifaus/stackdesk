@@ -50,6 +50,15 @@ Run it before and after `make up`. A fresh machine may warn that `web` is missin
 
 The portal has a Workspace health panel that calls the same diagnostic core without host port or DNS probes. That keeps the containerized portal honest about what it can observe. For port `80`, port `7777` and `.test` DNS, keep using `./devctl doctor` on the host.
 
+If an older private StackDesk workspace appears empty after upgrading, check whether it still has `_dev/projects.yaml` instead of `.dev-workspace/projects.yaml`:
+
+```sh
+DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl migrate-legacy
+DEV_WORKSPACE_ROOT=/path/to/workspace ./devctl migrate-legacy --apply
+```
+
+The migration is preview-first and metadata-only. It does not start containers or rewrite Compose mode files.
+
 ## Try The Sample Workspace
 
 Before connecting real projects, run the built-in demo workspace:
