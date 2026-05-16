@@ -8,7 +8,7 @@ Last reviewed: 2026-05-16.
 
 StackDesk is a strong private alpha and close to an OSS beta candidate.
 
-It is not yet a stable public release. The core is useful, tested and dogfooded, and the clean-install rehearsal now has repeatable local evidence. The remaining public adoption path still needs the Docker image/release flow, broader accessibility QA and cross-platform proof.
+It is not yet a stable public release. The core is useful, tested and dogfooded, and the clean-install rehearsal now has repeatable local evidence. The remaining public adoption path still needs the Docker publish workflow, broader accessibility QA and cross-platform proof.
 
 ## Validated Foundation
 
@@ -28,6 +28,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 - Local dogfooding works against a private three-project workspace running through Traefik.
 - Traefik-mode direct host-port exposure is reported as a warning instead of silently hiding legacy publishes.
 - Clean install rehearsal is now automated with `make install-rehearsal`; the runtime lane passed locally on 2026-05-16 with a temporary portal, sample workspace and two Traefik-verified demo projects.
+- Docker image smoke is defined with a self-contained root `Dockerfile`, `.dockerignore`, `make image-smoke` and a non-publishing GitHub Actions image workflow.
 
 ## Phase Status
 
@@ -36,7 +37,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 | Phase 1: Foundation | Validated | Workspace state, YAML registry, `doctor`, dry-run, fixtures and safety tests are in place. |
 | Phase 2: Recipe Engine | Mostly validated | Core recipes and semantic Compose tests exist. Remaining gap is public recipe authoring/extensibility guidance. |
 | Phase 3: Product Dashboard | Functional, not final | Add project, details, logs, verify, backups and environment visibility work. Remaining gaps are broader screenshot coverage and deeper accessibility QA. |
-| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper and clean-install rehearsal evidence exist. Missing published image/release flow and cross-platform install proof. |
+| Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates, local install helper, clean-install rehearsal and image-smoke evidence exist. Missing GHCR publish workflow and cross-platform install proof. |
 | Phase 5: Community | Planned | Strategy docs exist, but recipe registry/community examples are not ready. |
 
 ## Beta Acceptance Checklist
@@ -62,10 +63,10 @@ These should be complete before calling the project an OSS beta:
   - Traefik URL
   - write-token status without token value
 - Decide public Docker image strategy:
-  - image name
-  - registry
-  - tag policy
-  - build provenance expectations
+  - image name: `ghcr.io/glifaus/stackdesk`
+  - registry: GHCR
+  - tag policy: immutable `sha-<short-sha>` and release tags; no `latest` before stable
+  - build provenance expectations: image smoke before publish, future tag/manual publish workflow only
 - Rehearse install from a fresh clone or isolated checkout in a temporary directory.
 - Rehearse uninstall and confirm it leaves project data intact.
 - Add a first public release note draft.
@@ -78,7 +79,7 @@ Do not call StackDesk stable until these are resolved:
 
 - Public install path is proven locally through an isolated checkout in under one minute, but not yet repeated on a fresh VM or Linux host.
 - Portal still relies on Docker socket access for the containerized mode.
-- Published Docker image and release workflow are not defined.
+- Published Docker image workflow is not enabled yet.
 - Accessibility has had only a lightweight pass; full keyboard and screen-reader QA is still pending.
 - Cross-platform evidence is still macOS-heavy.
 - Recipe extension is not yet contributor-friendly enough.
@@ -86,9 +87,9 @@ Do not call StackDesk stable until these are resolved:
 
 ## Next Execution Order
 
-1. Define and test the Docker image/release flow.
-2. Write the recipe authoring guide.
-3. Repeat runtime install rehearsal on a fresh VM or Linux host.
+1. Write the recipe authoring guide.
+2. Repeat runtime install rehearsal and image smoke on a fresh VM or Linux host.
+3. Add a tag/manual GHCR publish workflow after fresh-machine evidence.
 4. Prepare the first OSS beta release notes.
 
 ## Latest Install Rehearsal Evidence
@@ -98,6 +99,14 @@ On 2026-05-16, `STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal` passed in 
 The run validated install from an isolated working-tree copy, `./devctl init`, `doctor`, local CLI install/uninstall, `make release-check`, a temporary portal on `http://127.0.0.1:17777`, sample workspace dogfooding and cleanup of the rehearsal portal/image.
 
 Known limits: this was not a blank VM clone, the runtime lane reused an existing local `web` network/Traefik because port `80` was already occupied, and Corepack activation was recorded but not mutated.
+
+## Latest Image Evidence
+
+On 2026-05-16, `make image-smoke` passed locally on macOS with Docker 29.4.3 and Docker Compose v5.1.3.
+
+The run built a temporary `stackdesk:smoke-*` image from the root `Dockerfile`, started it without mounting the StackDesk source checkout, verified `/api/system`, `/api/overview`, `/api/doctor` and `/favicon.svg`, confirmed portal package `stackdesk` version `0.1.4`, mounted the local Docker socket, onboards/starts a tiny Compose project through host-compatible workspace paths, then removes the temporary project, container and image.
+
+Known limits: the image is not published yet, GHCR credentials/provenance are not exercised, and cross-platform image smoke still needs Linux/fresh-VM evidence.
 
 ## Current Private Workspace Note
 

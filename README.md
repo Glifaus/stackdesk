@@ -202,10 +202,17 @@ Maintainers can also rehearse the install path from an isolated clean copy:
 make install-rehearsal
 ```
 
+The self-contained Docker image lane can be checked without publishing:
+
+```sh
+make image-smoke
+```
+
 ## Project Docs
 
 - [Install](docs/install.md)
 - [Clean Install Rehearsal](docs/install-rehearsal.md)
+- [Docker Image And Release Flow](docs/docker-image-release.md)
 - [Uninstall](docs/uninstall.md)
 - [Sample Workspace](docs/sample-workspace.md)
 - [Supply Chain Security](docs/supply-chain-security.md)
