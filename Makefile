@@ -22,7 +22,7 @@ TRAEFIK_COMPOSE := _infra/traefik/compose.yaml
 PORTAL_PROJECT ?= stackdesk
 PORTAL_COMPOSE := dev-portal/compose.yaml
 
-.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence portal-smoke runtime-smoke verify verify-urls release-check install-local-smoke install-local uninstall-local
+.PHONY: help up down restart infra-up infra-down infra-restart infra-status portal portal-token portal-up portal-down portal-restart portal-status status projects-status demo-init demo-scan demo-preview demo-status dogfood-sample portal-evidence portal-smoke runtime-smoke verify verify-urls release-check install-rehearsal install-local-smoke install-local uninstall-local
 
 help:
 	@echo "StackDesk"
@@ -36,6 +36,7 @@ help:
 	@echo "make portal-smoke    Start StackDesk and smoke-test the portal HTTP shell"
 	@echo "make runtime-smoke   Run the sample workspace runtime dogfood lane"
 	@echo "make release-check Run the private release quality gate"
+	@echo "make install-rehearsal Rehearse install/checks from an isolated clean copy"
 	@echo "make install-local Install the stackdesk-devctl symlink"
 	@echo "make uninstall-local Remove the stackdesk-devctl symlink"
 	@echo "make infra-up      Start Traefik"
@@ -130,6 +131,9 @@ release-check:
 	./devctl preview examples/fixtures/python-api
 	./devctl preview examples/fixtures/go-api
 	$(MAKE) demo-preview
+
+install-rehearsal:
+	pnpm run clean-install:rehearse
 
 install-local-smoke:
 	pnpm run install-local:smoke

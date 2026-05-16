@@ -3,8 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: stackdesk:local
-    container_name: stackdesk
+    image: ${DEV_PORTAL_IMAGE:-stackdesk:local}
+    container_name: ${DEV_PORTAL_CONTAINER_NAME:-stackdesk}
     user: "${DEV_UID:-501}:${DEV_GID:-20}"
     group_add:
       - "0"

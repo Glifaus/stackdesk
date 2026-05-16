@@ -60,6 +60,20 @@ curl -fsSI http://127.0.0.1:7777/favicon.svg
 
 The automated harness also covers the portal HTTP shell, static asset serving, traversal rejection, API `scan -> preview -> onboard -> overview` contract, read-only mode-switch previews, stale switch-plan rejection, localhost port-conflict evidence, Traefik-mode direct host-port warnings, event redaction, demo credential redaction, portal verification evidence contracts and the Workspace health interaction from `Comprobar` to `Ver reporte`.
 
+Clean install rehearsal:
+
+```sh
+make install-rehearsal
+```
+
+The rehearsal copies the working tree into an isolated checkout, installs with `pnpm install --frozen-lockfile`, runs `./devctl init`, records `doctor` before/after init, exercises install/uninstall of the local CLI symlink and runs `make release-check` without inherited workspace environment variables. Raw logs stay under `.stackdesk-rehearsal/`.
+
+For pre-release runtime evidence:
+
+```sh
+STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal
+```
+
 Safety checks:
 
 ```sh
