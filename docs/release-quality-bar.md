@@ -111,6 +111,7 @@ Before a public release, run at least one real local walkthrough:
 ```sh
 make demo-init
 make demo-preview
+make dogfood-sample
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl onboard hello-web --mode traefik --start
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl onboard node-health-api --mode traefik --start
 DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl status
