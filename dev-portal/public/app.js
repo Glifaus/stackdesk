@@ -123,13 +123,76 @@ function recipeDefinition(recipeId) {
   return (state.system?.recipes ?? []).find((recipe) => recipe.id === recipeId) ?? null;
 }
 
+function normalizeRootPath(value) {
+  const text = String(value ?? '').trim();
+  if (!text || text === '/' || /^[A-Za-z]:[\\/]?$/u.test(text)) {
+    return text;
+  }
+  return text.replace(/[\\/]+$/u, '');
+}
+
+function isPathWithinRoot(value, root) {
+  const text = String(value ?? '').trim();
+  const normalizedRoot = normalizeRootPath(root);
+  if (!text || !normalizedRoot) {
+    return false;
+  }
+  if (normalizedRoot === '/') {
+    return text.startsWith('/');
+  }
+  if (text === normalizedRoot) {
+    return true;
+  }
+  return text.startsWith(`${normalizedRoot}/`) || text.startsWith(`${normalizedRoot}\\`);
+}
+
 function compactPath(value) {
   const text = String(value ?? '');
   const root = state.summary?.root;
-  if (root && text.startsWith(root)) {
-    return `.${text.slice(root.length) || '/'}`;
+  if (isPathWithinRoot(text, root)) {
+    const normalizedRoot = normalizeRootPath(root);
+    return `.${text.slice(normalizedRoot.length) || '/'}`;
   }
   return text;
+}
+
+function compactOptionalPath(value) {
+  const text = String(value ?? '').trim();
+  return text ? compactPath(text) : 'No configurado';
+}
+
+function looksAbsolutePath(value) {
+  const text = String(value ?? '').trim();
+  return text.startsWith('/') || text.startsWith('\\\\') || /^[A-Za-z]:[\\/]/u.test(text);
+}
+
+function compactSensitivePath(value) {
+  const text = String(value ?? '').trim();
+  if (!text) {
+    return 'No configurado';
+  }
+
+  const compacted = compactPath(text);
+  if (compacted !== text) {
+    return compacted;
+  }
+
+  return looksAbsolutePath(text) ? 'Ruta externa oculta' : text;
+}
+
+function domId(...parts) {
+  return parts
+    .filter((part) => part !== undefined && part !== null)
+    .join('-')
+    .replace(/[^A-Za-z0-9_-]+/gu, '-');
+}
+
+function diagnosticProbeLabel(value) {
+  if (value === undefined || value === null) {
+    return 'Sin ejecutar';
+  }
+
+  return value === false ? 'Omitidos en portal' : 'CLI completo';
 }
 
 function confidenceTone(value) {
@@ -212,6 +275,9 @@ function renderSystem() {
       ${systemLink('Traefik', traefik.urls?.dashboard ?? 'http://traefik.test/dashboard/')}
       ${systemLink('Portal', portal.urls?.traefik ?? 'http://stackdesk.test')}
       ${systemLink('Fallback', portal.urls?.fallback ?? portal.urls?.localhost ?? 'http://127.0.0.1:7777')}
+    </div>
+    <div class="system-actions">
+      <button class="button secondary" data-system-action="environment-detail" type="button">Entorno</button>
     </div>
     <div class="metric-foot">
       <span class="status-badge ${escapeHtml(traefik.state ?? 'stopped')}">Traefik ${escapeHtml(stateLabel(traefik.state))}</span>
@@ -567,12 +633,13 @@ function renderProjectCard(project) {
   const summary = project.serviceSummary ?? {};
   const activeUrl = primaryUrl(project);
   const evidence = verificationEvidenceFor(project);
+  const titleId = domId('project-title', project.id);
 
   return `
-    <article class="project-card" data-state="${escapeHtml(project.state)}">
+    <article class="project-card" data-state="${escapeHtml(project.state)}" aria-labelledby="${escapeHtml(titleId)}">
       <div class="project-head">
         <div class="project-title">
-          <h3>${escapeHtml(project.name)}</h3>
+          <h3 id="${escapeHtml(titleId)}">${escapeHtml(project.name)}</h3>
           <div class="project-meta">
             <span>${escapeHtml(project.id)}</span>
             <span>${escapeHtml(project.recipe ?? project.type)}</span>
@@ -611,7 +678,7 @@ function renderProjectCard(project) {
         <div class="users-block">
           <div class="users-head">
             <span>${escapeHtml(users.length)} usuarios demo</span>
-            <button class="button ghost tiny" data-action="toggle-users" data-id="${escapeHtml(project.id)}" type="button">
+            <button class="button ghost tiny" data-action="toggle-users" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`${usersVisible ? 'Ocultar' : 'Mostrar'} usuarios demo de ${project.name ?? project.id}`)}">
               ${usersVisible ? 'Ocultar' : 'Mostrar'}
             </button>
           </div>
@@ -624,9 +691,9 @@ function renderProjectCard(project) {
           ${primaryProjectAction(project, activeUrl)}
           ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
           ${actionButton(project, 'stop', 'Parar', 'danger')}
-          <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verificar</button>
-          <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button">Logs</button>
-          <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Detalle</button>
+          <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Verificar URLs de ${project.name ?? project.id}`)}">Verificar</button>
+          <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Logs de ${project.name ?? project.id}`)}">Logs</button>
+          <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle de ${project.name ?? project.id}`)}">Detalle</button>
         </div>
         ${activeUrl ? `<span class="project-meta">Principal: ${escapeHtml(activeUrl)}</span>` : ''}
       </div>
@@ -690,7 +757,7 @@ function renderDemoUsers(users = []) {
 function primaryProjectAction(project, activeUrl) {
   if (project.state === 'running' && activeUrl) {
     return `
-      <a class="button primary" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer">
+      <a class="button primary" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer" aria-label="${escapeHtml(`Abrir ${project.name ?? project.id}`)}">
         Abrir
       </a>
     `;
@@ -708,6 +775,7 @@ function actionButton(project, action, label, tone = 'secondary') {
       data-id="${escapeHtml(project.id)}"
       type="button"
       ${disabled ? 'disabled aria-disabled="true"' : ''}
+      aria-label="${escapeHtml(`${label} ${project.name ?? project.id}`)}"
       title="${escapeHtml(actionHint(project, action))}"
     >${escapeHtml(label)}</button>
   `;
@@ -907,7 +975,7 @@ function showProjectDetail(project, extra = null) {
   }
 
   detailKicker.textContent = project.activeMode ?? 'Proyecto';
-  detailTitle.textContent = project.name ?? project.id;
+  detailTitle.textContent = extra?.title ? `${extra.title}: ${project.name ?? project.id}` : project.name ?? project.id;
   detailSubtitle.textContent = `${project.path} · ${stateLabel(project.state)}`;
 
   detailBody.innerHTML = `
@@ -1168,6 +1236,80 @@ function showDoctorDetail() {
     <section class="detail-section">
       <h3>Checks</h3>
       ${renderDoctorChecks(report)}
+    </section>
+  `;
+  if (!detailDialog.open) {
+    detailDialog.showModal();
+  }
+}
+
+function showEnvironmentDetail() {
+  const system = state.system ?? {};
+  const registry = system.registry ?? {};
+  const portal = system.portal ?? {};
+  const traefik = system.traefik ?? {};
+  const diagnostics = state.doctor?.environment?.diagnostics ?? {};
+  const security = portal.security ?? {};
+  const processInfo = portal.process ?? {};
+  const recipes = system.recipes ?? [];
+
+  detailKicker.textContent = 'Sistema';
+  detailTitle.textContent = 'Entorno local';
+  detailSubtitle.textContent = `${compactOptionalPath(state.summary?.root ?? registry.root)} · ${stateLabel(portal.state)}`;
+  detailBody.innerHTML = `
+    <section class="detail-section">
+      <h3>Workspace</h3>
+      <div class="environment-grid">
+        ${field('Root', compactOptionalPath(state.summary?.root ?? registry.root))}
+        ${field('Registry', `${registry.projectCount ?? state.projects.length} proyectos`)}
+        ${field('Estado', stateLabel(state.summary?.state))}
+        ${field('Servicios', `${state.summary?.services?.running ?? 0}/${state.summary?.services?.total ?? 0} running`)}
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Portal</h3>
+      <div class="environment-grid">
+        ${field('Nombre', portal.name ?? 'StackDesk')}
+        ${field('Versión', portal.version ?? 'local')}
+        ${field('Fallback', portal.urls?.fallback ?? 'http://127.0.0.1:7777')}
+        ${field('Traefik URL', portal.urls?.traefik ?? 'No configurado')}
+        ${field('Proceso', processInfo.pid ? `pid ${processInfo.pid} · ${processInfo.host}:${processInfo.port}` : 'No disponible')}
+        ${field('Uptime', portal.uptimeSeconds !== undefined ? `${Math.round(Number(portal.uptimeSeconds))}s` : 'No disponible')}
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Traefik</h3>
+      <div class="environment-grid">
+        ${field('Estado', stateLabel(traefik.state))}
+        ${field('Proyecto Compose', traefik.composeProject ?? 'No configurado')}
+        ${field('Compose file', compactOptionalPath(traefik.composeFile))}
+        ${field('Dashboard', traefik.urls?.dashboard ?? 'No configurado')}
+        ${field('Red web', traefik.network?.exists ? 'Disponible' : 'No detectada')}
+        ${field('Servicios', `${traefik.serviceSummary?.running ?? 0}/${traefik.serviceSummary?.total ?? 0} running`)}
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Seguridad</h3>
+      <div class="environment-grid">
+        ${field('Token escritura', security.writeTokenRequired ? 'Requerido' : 'No requerido')}
+        ${field('Origen token', security.writeTokenSource ?? 'No configurado')}
+        ${field('Token file', compactSensitivePath(security.writeTokenFile))}
+        ${field('Header', security.writeTokenHeader ?? 'X-StackDesk-Write-Token')}
+        ${field('Host probes', diagnosticProbeLabel(diagnostics.hostProbes))}
+        ${field('Host tools', diagnosticProbeLabel(diagnostics.hostToolProbes))}
+      </div>
+      <div class="notice-list">
+        <div class="notice">
+          <strong>Token protegido</strong>
+          <span>El valor del token no se muestra en la API ni en esta vista; las rutas externas se ocultan.</span>
+        </div>
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Recetas activas</h3>
+      <div class="capability-list">
+        ${recipes.map((recipe) => `<span class="capability-chip">${escapeHtml(recipe.name ?? recipe.id)}</span>`).join('') || '<span class="project-meta">Sin recetas cargadas</span>'}
+      </div>
     </section>
   `;
   if (!detailDialog.open) {
@@ -1687,6 +1829,11 @@ systemPanel.addEventListener('click', async (event) => {
 
   if (button.dataset.systemAction === 'doctor-detail') {
     showDoctorDetail();
+    return;
+  }
+
+  if (button.dataset.systemAction === 'environment-detail') {
+    showEnvironmentDetail();
     return;
   }
 

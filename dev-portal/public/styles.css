@@ -14,9 +14,9 @@
   --accent-soft: #e8eef7;
   --running: #1c7c54;
   --running-bg: #e4f5ea;
-  --stopped: #637083;
+  --stopped: #4f5b68;
   --stopped-bg: #edf1f3;
-  --partial: #a96912;
+  --partial: #87530c;
   --partial-bg: #fff1d6;
   --misconfigured: #b43d3d;
   --misconfigured-bg: #ffe8e4;
@@ -54,8 +54,9 @@ a {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible {
-  outline: 3px solid rgba(20, 95, 86, 0.24);
-  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #ffffff;
+  outline: 3px solid var(--primary);
+  outline-offset: 3px;
 }
 
 h1,
@@ -180,7 +181,7 @@ main {
 .icon-button:disabled {
   background: #e8edf0;
   border-color: #d3dbe0;
-  color: #7b8792;
+  color: #556170;
   cursor: not-allowed;
   opacity: 1;
   transform: none;
@@ -874,7 +875,8 @@ input {
   gap: 8px;
 }
 
-.system-links {
+.system-links,
+.system-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -1556,7 +1558,8 @@ dialog {
   font-size: 15px;
 }
 
-.detail-grid {
+.detail-grid,
+.environment-grid {
   display: grid;
   gap: 9px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1669,6 +1672,7 @@ pre {
   .service-list,
   .project-insights[data-density="detail"],
   .detail-grid,
+  .environment-grid,
   .scan-grid,
   .plan-metrics,
   .doctor-metrics,

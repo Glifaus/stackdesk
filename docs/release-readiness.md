@@ -19,6 +19,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 - Supply-chain policy is documented and enforced.
 - CLI supports init, doctor, scan, preview, onboard, add, prepare, switch, start, stop, restart, status, logs, verify, backups and recipes.
 - Portal supports overview, add-project flow, project cards, project detail, logs, verify, backup history, mode-switch preview and workspace health.
+- Portal includes an environment view for workspace root, portal URLs, Traefik status, recipes and write-token metadata without exposing the token value or off-workspace token-file paths.
 - Recipes cover generic Compose, Laravel Sail, Node/Vite, Node API, Python API and Go API.
 - Fixture tests cover registry safety, dry-runs, rollback-on-write-failure, path boundaries, recipe generation and Compose mode semantics.
 - Portal write APIs require a local token.
@@ -32,7 +33,7 @@ It is not yet a stable public release. The core is useful, tested and dogfooded,
 | --- | --- | --- |
 | Phase 1: Foundation | Validated | Workspace state, YAML registry, `doctor`, dry-run, fixtures and safety tests are in place. |
 | Phase 2: Recipe Engine | Mostly validated | Core recipes and semantic Compose tests exist. Remaining gap is public recipe authoring/extensibility guidance. |
-| Phase 3: Product Dashboard | Functional, not final | Add project, details, logs, verify and backups work. Missing settings, accessibility pass and broader screenshot coverage. |
+| Phase 3: Product Dashboard | Functional, not final | Add project, details, logs, verify, backups and environment visibility work. Remaining gaps are broader screenshot coverage and deeper accessibility QA. |
 | Phase 4: Packaging | Partially done | CI, docs, sample workspace, templates and local install helper exist. Missing published image/release flow and clean-machine timing evidence. |
 | Phase 5: Community | Planned | Strategy docs exist, but recipe registry/community examples are not ready. |
 
@@ -52,12 +53,11 @@ These should be complete before calling the project an OSS beta:
   - focus states in dialogs
   - visible labels for icon/compact controls
   - color contrast for warning/ok badges
-- Add a settings or environment view for:
+- Capture environment view evidence for:
   - workspace root
-  - state directory
   - portal URL
   - Traefik URL
-  - write-token status
+  - write-token status without token value
 - Decide public Docker image strategy:
   - image name
   - registry
@@ -76,19 +76,18 @@ Do not call StackDesk stable until these are resolved:
 - Public install path is not yet proven under ten minutes on a clean machine.
 - Portal still relies on Docker socket access for the containerized mode.
 - Published Docker image and release workflow are not defined.
-- Accessibility has not had a focused pass.
+- Accessibility has had only a lightweight pass; full keyboard and screen-reader QA is still pending.
 - Cross-platform evidence is still macOS-heavy.
 - Recipe extension is not yet contributor-friendly enough.
 - Branch protection is still tracked separately in issue `#1`.
 
 ## Next Execution Order
 
-1. Add the missing visual/accessibility checks for the current portal.
-2. Build a settings/environment view that makes runtime configuration inspectable.
-3. Run clean-machine install rehearsal and record evidence.
-4. Define and test the Docker image/release flow.
-5. Write the recipe authoring guide.
-6. Prepare the first OSS beta release notes.
+1. Capture missing desktop/mobile screenshots for detail, logs and environment views.
+2. Run clean-machine install rehearsal and record evidence.
+3. Define and test the Docker image/release flow.
+4. Write the recipe authoring guide.
+5. Prepare the first OSS beta release notes.
 
 ## Current Private Workspace Note
 
