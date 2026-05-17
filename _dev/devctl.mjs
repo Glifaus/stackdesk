@@ -5,6 +5,7 @@ import {
   createProjectBackup,
   doctorWorkspace,
   initTraefikTls,
+  infraDown,
   infraUp,
   initWorkspace,
   listProjectBackups,
@@ -13,6 +14,8 @@ import {
   logsProject,
   migrateLegacyWorkspace,
   onboardProject,
+  portalDown,
+  portalUp,
   prepareProject,
   previewProjectOnboarding,
   readRegistry,
@@ -22,6 +25,8 @@ import {
   scanProject,
   sanitizeProjectOutput,
   startProject,
+  stackdeskDown,
+  stackdeskUp,
   statusProject,
   stopProject,
   switchProject,
@@ -181,6 +186,24 @@ const COMMAND_HELP = new Map([
     options: ['--json    Print command status, stdout and stderr as JSON.'],
     examples: ['./devctl restart my-app'],
   }],
+  ['up', {
+    summary: 'Start StackDesk Traefik infrastructure and the containerized portal.',
+    usage: ['./devctl up [--dry-run] [--json]'],
+    options: [
+      '--dry-run    Show Docker commands without running them.',
+      '--json       Print command status, stdout and stderr as JSON.',
+    ],
+    examples: ['./devctl up --dry-run', './devctl up'],
+  }],
+  ['down', {
+    summary: 'Stop the containerized portal and StackDesk Traefik infrastructure.',
+    usage: ['./devctl down [--dry-run] [--json]'],
+    options: [
+      '--dry-run    Show Docker commands without running them.',
+      '--json       Print command status, stdout and stderr as JSON.',
+    ],
+    examples: ['./devctl down --dry-run', './devctl down'],
+  }],
   ['status', {
     summary: 'Show one project status or all registered project statuses.',
     usage: ['./devctl status [id]'],
@@ -234,6 +257,33 @@ const COMMAND_HELP = new Map([
       '--json       Print command status, stdout and stderr as JSON.',
     ],
     examples: ['./devctl infra-up --dry-run', './devctl infra-up'],
+  }],
+  ['infra-down', {
+    summary: 'Stop StackDesk Traefik infrastructure without deleting volumes.',
+    usage: ['./devctl infra-down [--dry-run] [--json]'],
+    options: [
+      '--dry-run    Show the Docker command without running it.',
+      '--json       Print command status, stdout and stderr as JSON.',
+    ],
+    examples: ['./devctl infra-down --dry-run', './devctl infra-down'],
+  }],
+  ['portal-up', {
+    summary: 'Start the containerized StackDesk portal.',
+    usage: ['./devctl portal-up [--dry-run] [--json]'],
+    options: [
+      '--dry-run    Show the Docker command without running it.',
+      '--json       Print command status, stdout and stderr as JSON.',
+    ],
+    examples: ['./devctl portal-up --dry-run', './devctl portal-up'],
+  }],
+  ['portal-down', {
+    summary: 'Stop the containerized StackDesk portal without deleting volumes.',
+    usage: ['./devctl portal-down [--dry-run] [--json]'],
+    options: [
+      '--dry-run    Show the Docker command without running it.',
+      '--json       Print command status, stdout and stderr as JSON.',
+    ],
+    examples: ['./devctl portal-down --dry-run', './devctl portal-down'],
   }],
   ['tls', {
     summary: 'Inspect or initialize local Traefik HTTPS support.',
@@ -473,6 +523,12 @@ async function main() {
     case 'restart':
       printCommandResult(restartProject(positional[0]), options.json);
       break;
+    case 'up':
+      printCommandResult(stackdeskUp(options), options.json);
+      break;
+    case 'down':
+      printCommandResult(stackdeskDown(options), options.json);
+      break;
     case 'status':
       print(positional[0] ? statusProject(positional[0]) : listProjectsWithStatus());
       break;
@@ -496,6 +552,15 @@ async function main() {
       break;
     case 'infra-up':
       printCommandResult(infraUp(options), options.json);
+      break;
+    case 'infra-down':
+      printCommandResult(infraDown(options), options.json);
+      break;
+    case 'portal-up':
+      printCommandResult(portalUp(options), options.json);
+      break;
+    case 'portal-down':
+      printCommandResult(portalDown(options), options.json);
       break;
     case 'tls':
       if ((positional[0] ?? 'status') === 'status') {

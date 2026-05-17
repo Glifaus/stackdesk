@@ -129,6 +129,7 @@ test('portal event sanitization removes secret-bearing keys', () => {
     token: 'secret',
     authorization: 'Bearer secret',
     password: 'secret',
+    message: 'Command failed with API_TOKEN=secret-value and Authorization: Bearer abc123',
     nested: {
       writeToken: 'secret',
       visible: 'safe',
@@ -137,6 +138,7 @@ test('portal event sanitization removes secret-bearing keys', () => {
 
   assert.deepEqual(sanitized, {
     ok: 'true',
+    message: 'Command failed with API_TOKEN=[redacted] and Authorization: [redacted]',
     nested: {
       visible: 'safe',
     },

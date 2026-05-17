@@ -22,6 +22,9 @@ Common commands:
   stackdesk status      Show infra, portal and project status
   stackdesk doctor      Check the local environment
   stackdesk token       Print the local emergency token path
+  stackdesk mcp         Run the StackDesk MCP stdio server
+  stackdesk mcp-opencode-config user@host --remote-path /opt/stackdesk --workspace /srv/projects
+                       Print an opencode config that runs MCP over SSH stdio
   stackdesk install     Run the guided installer
   stackdesk uninstall   Run the guided uninstaller
   stackdesk devctl ...  Run the underlying devctl command
@@ -162,6 +165,101 @@ function openPortal() {
   return 0;
 }
 
+function parseOptions(items) {
+  const options = {};
+  const positional = [];
+
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (!item.startsWith('--')) {
+      positional.push(item);
+      continue;
+    }
+
+    const [rawKey, inlineValue] = item.slice(2).split('=');
+    const key = rawKey.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+    const next = items[index + 1];
+
+    if (inlineValue !== undefined) {
+      options[key] = inlineValue;
+    } else if (next && !next.startsWith('--')) {
+      options[key] = next;
+      index += 1;
+    } else {
+      options[key] = true;
+    }
+  }
+
+  return { options, positional };
+}
+
+function shellQuote(value) {
+  const text = String(value ?? '');
+  if (/^[A-Za-z0-9_/:=.,@%+-]+$/u.test(text)) {
+    return text;
+  }
+  return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+function printOpencodeSshMcpConfig(args) {
+  const { options, positional } = parseOptions(args);
+  const sshTarget = options.ssh ?? positional[0];
+  const remotePath = options.remotePath ?? positional[1];
+
+  if (!sshTarget || !remotePath) {
+    console.error([
+      'Usage:',
+      '  stackdesk mcp-opencode-config user@host --remote-path /opt/stackdesk --workspace /srv/projects',
+      '',
+      'Options:',
+      '  --name <name>             MCP server name. Defaults to stackdesk-vps.',
+      '  --ssh <user@host>         SSH target. Can also be the first positional argument.',
+      '  --remote-path <path>      StackDesk checkout path on the remote host.',
+      '  --workspace <path>        Remote DEV_WORKSPACE_ROOT. Recommended for VPS usage.',
+      '  --state-dir <path>        Remote DEV_WORKSPACE_STATE_DIR override.',
+      '  --port <port>             SSH port.',
+      '  --identity-file <path>    SSH private key path.',
+      '  --timeout <ms>            OpenCode MCP timeout. Defaults to 15000.',
+    ].join('\n'));
+    return 2;
+  }
+
+  const remoteEnv = [
+    options.workspace ? `DEV_WORKSPACE_ROOT=${shellQuote(options.workspace)}` : null,
+    options.stateDir ? `DEV_WORKSPACE_STATE_DIR=${shellQuote(options.stateDir)}` : null,
+  ].filter(Boolean);
+  const remoteCommand = [
+    'cd',
+    shellQuote(remotePath),
+    '&&',
+    ...remoteEnv,
+    './stackdesk',
+    'mcp',
+  ].join(' ');
+  const command = [
+    'ssh',
+    ...(options.port ? ['-p', String(options.port)] : []),
+    ...(options.identityFile ? ['-i', String(options.identityFile)] : []),
+    String(sshTarget),
+    remoteCommand,
+  ];
+  const timeout = Number.parseInt(options.timeout ?? '15000', 10);
+  const name = String(options.name ?? 'stackdesk-vps');
+
+  console.log(JSON.stringify({
+    $schema: 'https://opencode.ai/config.json',
+    mcp: {
+      [name]: {
+        type: 'local',
+        command,
+        enabled: true,
+        timeout: Number.isInteger(timeout) && timeout > 0 ? timeout : 15000,
+      },
+    },
+  }, null, 2));
+  return 0;
+}
+
 function main(argv) {
   const [command, ...args] = argv;
   if (!command || command === '--help' || command === '-h' || command === 'help') {
@@ -199,6 +297,11 @@ function main(argv) {
     case 'portal-token':
       console.log(path.join(ENV.DEV_WORKSPACE_STATE_DIR, 'portal-write-token'));
       return 0;
+    case 'mcp':
+      return runNode('scripts/stackdesk-mcp-server.mjs', args);
+    case 'mcp-opencode-config':
+    case 'mcp-ssh-config':
+      return printOpencodeSshMcpConfig(args);
     case 'workspace':
       console.log(ENV.DEV_WORKSPACE_ROOT);
       return 0;

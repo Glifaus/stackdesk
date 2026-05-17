@@ -63,6 +63,7 @@ if [ "${STACKDESK_COMMAND_NAME:-}" != "" ]; then
 else
   remove_link "stackdesk" "$REPO_DIR/stackdesk"
   remove_link "stackdesk-devctl" "$REPO_DIR/devctl"
+  remove_link "stackdesk-mcp" "$REPO_DIR/scripts/stackdesk-mcp-server.mjs"
 fi
 
 echo "Workspace state is not removed by uninstall-local. Use ./uninstall.sh --remove-state for guided cleanup."

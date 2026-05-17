@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 
-const DEFAULT_COMMAND_TIMEOUT_MS = 120000;
+const DEFAULT_COMMAND_TIMEOUT_MS = 60000;
 
 export function createProcessCommandRunner() {
   return {

@@ -99,6 +99,7 @@ if [ "${STACKDESK_COMMAND_NAME:-}" != "" ]; then
 else
   install_link "stackdesk" "$REPO_DIR/stackdesk"
   install_link "stackdesk-devctl" "$REPO_DIR/devctl"
+  install_link "stackdesk-mcp" "$REPO_DIR/scripts/stackdesk-mcp-server.mjs"
 fi
 
 echo "Make sure $BIN_DIR is in your PATH."

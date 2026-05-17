@@ -9,6 +9,7 @@ const repoRoot = path.resolve(import.meta.dirname, '..');
 const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stackdesk-install-smoke-'));
 const appCommand = path.join(binDir, 'stackdesk');
 const devctlCommand = path.join(binDir, 'stackdesk-devctl');
+const mcpCommand = path.join(binDir, 'stackdesk-mcp');
 const env = {
   ...process.env,
   STACKDESK_BIN_DIR: binDir,
@@ -46,10 +47,13 @@ try {
   const install = run('install-local.sh');
   assert.match(install.stdout, /Installed stackdesk/u);
   assert.match(install.stdout, /Installed stackdesk-devctl/u);
+  assert.match(install.stdout, /Installed stackdesk-mcp/u);
   assert.equal(fs.lstatSync(appCommand).isSymbolicLink(), true);
   assert.equal(fs.lstatSync(devctlCommand).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(mcpCommand).isSymbolicLink(), true);
   assert.equal(path.resolve(binDir, fs.readlinkSync(appCommand)), path.join(repoRoot, 'stackdesk'));
   assert.equal(path.resolve(binDir, fs.readlinkSync(devctlCommand)), path.join(repoRoot, 'devctl'));
+  assert.equal(path.resolve(binDir, fs.readlinkSync(mcpCommand)), path.join(repoRoot, 'scripts', 'stackdesk-mcp-server.mjs'));
 
   const installedHelp = spawnSync(appCommand, ['--help'], {
     cwd: repoRoot,
@@ -104,11 +108,44 @@ try {
   assert.equal(devctlHelp.status, 0);
   assert.match(devctlHelp.stdout, /StackDesk devctl/u);
 
+  const runnerMcpHelp = spawnSync(appCommand, ['mcp'], {
+    cwd: repoRoot,
+    env,
+    input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } })}\n`,
+    encoding: 'utf8',
+  });
+  assert.equal(runnerMcpHelp.status, 0, runnerMcpHelp.stderr);
+  assert.match(runnerMcpHelp.stdout, /"stackdesk-mcp"/u);
+
+  const sshConfig = spawnSync(appCommand, [
+    'mcp-opencode-config',
+    'deploy@example.test',
+    '--remote-path',
+    '/opt/stackdesk',
+    '--workspace',
+    '/srv/projects',
+    '--name',
+    'stackdesk-vps',
+  ], {
+    cwd: repoRoot,
+    env,
+    encoding: 'utf8',
+  });
+  assert.equal(sshConfig.status, 0, sshConfig.stderr);
+  const sshConfigJson = JSON.parse(sshConfig.stdout);
+  assert.deepEqual(sshConfigJson.mcp['stackdesk-vps'].command, [
+    'ssh',
+    'deploy@example.test',
+    'cd /opt/stackdesk && DEV_WORKSPACE_ROOT=/srv/projects ./stackdesk mcp',
+  ]);
+
   const uninstall = run('uninstall-local.sh');
   assert.match(uninstall.stdout, new RegExp(`Removed ${appCommand.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'));
   assert.match(uninstall.stdout, new RegExp(`Removed ${devctlCommand.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'));
+  assert.match(uninstall.stdout, new RegExp(`Removed ${mcpCommand.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'));
   assert.equal(fs.existsSync(appCommand), false);
   assert.equal(fs.existsSync(devctlCommand), false);
+  assert.equal(fs.existsSync(mcpCommand), false);
 
   const customName = 'stackdesk-devctl-smoke';
   const customTarget = path.join(binDir, customName);

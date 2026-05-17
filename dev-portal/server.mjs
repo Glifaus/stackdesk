@@ -185,8 +185,18 @@ export function sanitizeEventDetails(value) {
       .slice(0, 30)
       .map(([key, item]) => [key, sanitizeEventDetails(item)]));
   }
-  const text = String(value).replace(/\s+/gu, ' ').trim();
+  const text = redactEventText(String(value)).replace(/\s+/gu, ' ').trim();
   return text.length > 240 ? `${text.slice(0, 237)}...` : text;
+}
+
+function redactEventText(value) {
+  return String(value ?? '')
+    .replace(/\b(https?:\/\/)([^/\s:@]+):([^@\s/]+)@/giu, '$1[redacted]@')
+    .replace(/([A-Za-z0-9_]*(?:PASSWORD|TOKEN|SECRET|KEY)[A-Za-z0-9_]*\s*=\s*)(["']?)[^\s"']+/giu, '$1$2[redacted]')
+    .replace(/(--(?:api-?key|token|secret|password)\s+)(["']?)[^\s"']+/giu, '$1$2[redacted]')
+    .replace(/(Authorization\s*[:=]\s*)(["']?)(?:Bearer\s+)?[^\s"']+/giu, '$1$2[redacted]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]+/giu, '$1[redacted]')
+    .replace(/\b(?:sk|ghp|github_pat|xox[baprs])_[A-Za-z0-9._-]+/giu, '[redacted-token]');
 }
 
 function appendAuditEvent(event) {
@@ -1723,6 +1733,12 @@ export function createStackDeskServer() {
 
       serveStatic(response, decodeURIComponent(url.pathname));
     } catch (error) {
+      recordEvent('api.error', {
+        method: request.method,
+        path: request.url,
+        status: error.status ?? 500,
+        message: error.message,
+      });
       sendJson(response, error.status ?? 500, {
         error: error.message,
       });

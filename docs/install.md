@@ -54,7 +54,7 @@ After `make install-local` or the guided install action, the common daily comman
 stackdesk up
 ```
 
-That starts Traefik and the portal from any terminal. Use `stackdesk down`, `stackdesk restart`, `stackdesk doctor`, `stackdesk token` and `stackdesk uninstall` for the matching admin tasks.
+That starts Traefik and the portal from any terminal. Use `stackdesk down`, `stackdesk restart`, `stackdesk doctor`, `stackdesk token`, `stackdesk mcp` and `stackdesk uninstall` for the matching admin tasks.
 
 Useful modes:
 
@@ -66,7 +66,7 @@ Useful modes:
 ./install.sh --no-start
 ```
 
-`--workspace` is the important option when your projects already exist outside the StackDesk checkout. It should point to the parent folder that contains the projects you want to manage. The installer saves that choice in `.stackdesk.env` inside the StackDesk checkout, so future `stackdesk up`, `stackdesk status`, `stackdesk token` and `stackdesk scan ...` commands keep using the same workspace without hardcoded paths in the repository.
+`--workspace` is the important option when your projects already exist outside the StackDesk checkout. It should point to the parent folder that contains the projects you want to manage. The installer saves that choice in `.stackdesk.env` inside the StackDesk checkout, so future `stackdesk up`, `stackdesk status`, `stackdesk token`, `stackdesk mcp` and `stackdesk scan ...` commands keep using the same workspace without hardcoded paths in the repository.
 
 ## Manual Bootstrap
 
@@ -167,12 +167,14 @@ make install-local
 stackdesk up
 stackdesk doctor
 stackdesk-devctl doctor
+stackdesk-mcp
 ```
 
 The installer creates:
 
 - `stackdesk`, the friendly command for starting, stopping, checking and uninstalling StackDesk.
 - `stackdesk-devctl`, a direct alias to this repository's `devctl`.
+- `stackdesk-mcp`, a stdio MCP server for AI clients and TUIs.
 
 It refuses to overwrite an existing command unless that command is already the same StackDesk symlink.
 
@@ -316,6 +318,7 @@ make release-check
 - `./devctl doctor` reports pnpm mismatch: run `corepack prepare pnpm@11.0.8 --activate`.
 - `pnpm install` rejects a new dependency: StackDesk delays newly published packages and blocks unapproved install scripts by design.
 - Docker is not responding: run `./install.sh --dry-run` to see whether Docker Desktop, OrbStack, Colima or DDEV is detected. On macOS, rerun `./install.sh` and confirm the prompt to open Docker Desktop/OrbStack, or open it manually and run `docker compose version`.
+- A project start reports an error while Docker continues creating containers: inspect `.dev-workspace/portal-audit.jsonl` and retry after Docker settles. If a project legitimately needs more time, raise `STACKDESK_START_TIMEOUT_MS`, `STACKDESK_STOP_TIMEOUT_MS` or `STACKDESK_RESTART_TIMEOUT_MS` before starting the portal.
 - Port `80` is busy: stop the other local reverse proxy, or use `http://127.0.0.1:7777`.
 - Port `7777` is busy: stop the existing portal, or set a different `DEV_PORTAL_PORT` before `make up`. The portal fallback URL follows `DEV_PORTAL_PORT` unless you also set `PUBLIC_FALLBACK_URL`.
 - A portal action asks for access: create/login with the local admin user, or read the emergency token path with `make portal-token`. For an external workspace, use the same root: `DEV_WORKSPACE_ROOT=/Users/you/Code/workspace make portal-token`.

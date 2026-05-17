@@ -33,21 +33,31 @@ It is built for local machines or private admin servers that keep several projec
 
 Additional committed evidence: [empty workspace](docs/assets/screenshots/empty-workspace.png), [onboarding preview](docs/assets/screenshots/onboarding-preview.png), [logs](docs/assets/screenshots/logs-desktop.png) and [mobile dashboard](docs/assets/screenshots/mobile-dashboard.png).
 
+## Why StackDesk
+
+StackDesk is for developers and small teams who run many Docker Compose projects on one laptop, workstation or private admin server and want the boring operational questions answered quickly:
+
+- Which stacks are running, stopped or unhealthy?
+- Which URLs should I open?
+- Which ports or Traefik labels are conflicting?
+- What will be written if I onboard this project?
+- Can I start, stop, switch, verify or inspect logs without remembering every Compose command?
+- Can an AI/TUI client operate the same workflow without shelling into the server by hand?
+
 ## What StackDesk Does
 
-- One dashboard for many local Compose-backed projects.
-- Published Docker ports outside the StackDesk registry are visible, so localhost collisions are explainable.
-- Traefik `.test` URLs without hand-editing every project.
-- Project onboarding previews before StackDesk writes files.
-- Read-only mode-switch previews before Traefik/localhost changes are applied.
-- Rollback for already-applied file writes if onboarding fails halfway.
-- Backup history and actionable project insights in the dashboard.
-- Manual backup and restore for StackDesk-managed config files.
-- Local HTTPS with a stable local root CA workflow.
-- Optional local AI analysis for risky setup scripts and onboarding hints.
-- English and Spanish UI with a small in-app language switch.
-- Recipes for common stack shapes instead of Laravel-only assumptions.
-- CLI and portal share the same safety model.
+- Gives one dashboard for many local or private Compose-backed projects.
+- Scans existing projects and suggests a small StackDesk manifest.
+- Previews onboarding, mode switches, writes, diffs and rollback metadata before touching files.
+- Prepares Traefik `.test` URLs and optional local HTTPS without hand-editing every project.
+- Switches projects between Traefik routing and direct localhost ports.
+- Shows published Docker ports outside the StackDesk registry so collisions are explainable.
+- Starts, stops, restarts, verifies and tails logs for registered projects.
+- Provides backup history and manual restore for StackDesk-managed config files.
+- Flags risky setup scripts with a local AI analysis pass before an admin runs them.
+- Exposes the same safe core through CLI, portal and MCP tools for AI clients/TUIs.
+- Keeps the product generic through recipes for common stack shapes, not Laravel-only assumptions.
+- Includes English and Spanish UI with a small in-app language switch.
 
 ## Scope
 
@@ -77,6 +87,18 @@ StackDesk `v1.0.0` supports:
 
 Native Windows PowerShell/CMD is not a supported Docker runtime in `v1.0.0` because Traefik and the StackDesk Docker socket proxy expect the Linux Docker socket at `/var/run/docker.sock`. The CLI core is Node-based, but for Windows machines the recommended and tested path is to clone and run StackDesk inside WSL2, keep managed projects under a WSL-visible workspace, and browse through `http://127.0.0.1:7777` or the configured `.test` hosts.
 
+## Choose Your Setup
+
+| Scenario | Recommended path |
+| --- | --- |
+| First local install | `./install.sh`, then `stackdesk up` or `make up`. |
+| Existing projects outside this checkout | `./install.sh --workspace /path/to/workspace`. |
+| Manual/audited bootstrap | Corepack, `pnpm install --frozen-lockfile`, `./devctl init`, `make up`. |
+| Private VPS/admin server | Install on the VPS with `--workspace`, then use SSH for portal/admin access and MCP stdio. |
+| AI or TUI client on the same machine | `stackdesk mcp` or `stackdesk-mcp`. |
+| AI or TUI client controlling a VPS | Generate an opencode SSH stdio config with `stackdesk mcp-opencode-config`. |
+| Clean removal | `stackdesk uninstall`, `./uninstall.sh --dry-run`, then `./uninstall.sh`. |
+
 ## Quickstart
 
 Guided install/preflight:
@@ -89,16 +111,29 @@ cd stackdesk
 
 The wizard checks Node, Corepack/pnpm, Docker CLI, Docker Compose, Docker daemon state, workspace state and local Docker providers such as Docker Desktop or OrbStack. It asks before running setup actions, can open Docker Desktop/OrbStack on macOS when the CLI exists but the daemon is stopped, and keeps `http://127.0.0.1:7777` as the fallback when `.test` DNS is not ready.
 
+Useful installer options:
+
+| Option | Use it when |
+| --- | --- |
+| `--dry-run` | You want the environment report and planned actions only. |
+| `--dry-run --json` | You want a machine-readable support/preflight report. |
+| `--workspace /path/to/workspace` | Your projects live outside the StackDesk checkout. |
+| `--no-start` | You want setup without starting Traefik or the portal yet. |
+| `--trust-local-cert` | You want the installer to offer local HTTPS trust after review. |
+| `--non-interactive` | You want CI/support diagnostics without prompts. |
+| `--strict` | You want required-check failures to exit non-zero. |
+
 The installer can also add local commands:
 
 ```sh
 stackdesk up
 stackdesk doctor
+stackdesk mcp
 stackdesk scan /path/to/project
 stackdesk uninstall
 ```
 
-`stackdesk up` starts Traefik plus the portal from any terminal. `stackdesk-devctl` is also installed as a direct CLI alias for lower-level commands.
+`stackdesk up` starts Traefik plus the portal from any terminal. `stackdesk-devctl` is also installed as a direct CLI alias for lower-level commands, and `stackdesk-mcp` exposes the MCP server to AI clients.
 
 Clean removal is also guided:
 
@@ -122,6 +157,17 @@ pnpm install --frozen-lockfile
 make up
 ```
 
+Update an existing checkout:
+
+```sh
+git fetch --prune origin
+git pull --ff-only
+corepack prepare pnpm@11.0.8 --activate
+pnpm install --frozen-lockfile
+./devctl doctor
+stackdesk up
+```
+
 `./devctl doctor` returns structured JSON with install checks, environment metadata and `nextActions`. Errors mean StackDesk cannot reliably run yet; warnings cover things that may be expected before `make up`, such as the `web` Docker network not existing, `.test` names not resolving, direct host ports still published by a Traefik-mode legacy project, or ports already occupied by a running StackDesk instance. The portal also exposes a Diagnostico panel; it intentionally skips host port, DNS and host-tool probes when running from a container, so use the CLI doctor for complete host diagnostics.
 
 Open:
@@ -132,9 +178,25 @@ Open:
 - Traefik dashboard: `http://traefik.test/dashboard/`
 - Traefik dashboard through HTTPS: `https://traefik.test/dashboard/`
 
+Daily commands:
+
+| Command | Purpose |
+| --- | --- |
+| `stackdesk up` | Start Traefik and the containerized portal. |
+| `stackdesk down` | Stop the portal and Traefik without deleting volumes. |
+| `stackdesk restart` | Restart StackDesk services. |
+| `stackdesk status` | Show infra, portal and registered project status. |
+| `stackdesk doctor` | Check local runtime, Docker, Compose, registry and port readiness. |
+| `stackdesk open` | Open the configured portal URL when the host supports it. |
+| `stackdesk token` | Print the emergency local portal token path. |
+| `stackdesk workspace` | Print the active managed workspace root. |
+| `stackdesk devctl ...` | Run lower-level StackDesk CLI commands from the installed wrapper. |
+| `stackdesk mcp` | Run the MCP stdio server for AI clients and TUIs. |
+| `stackdesk uninstall` | Run guided cleanup. |
+
 For a clean browser padlock on local HTTPS, run `./devctl tls trust` after reviewing `./devctl tls trust --dry-run`. StackDesk installs a local root CA in the current OS/user trust store when supported and `./devctl tls untrust` removes it again. This is optional: HTTPS serves without it, but browsers warn because `.test` cannot use a public certificate authority. When new project hosts are added, `tls trust` refreshes the Traefik server certificate without rotating the trusted root CA.
 
-Useful read-only checks:
+Useful checks and safe snapshots:
 
 ```sh
 ./devctl --help
@@ -171,6 +233,35 @@ Set `OPENAI_API_KEY` in your shell or process environment before running those c
 
 Use `STACKDESK_AI_MODEL` or `--model` for model selection, and `STACKDESK_AI_MAX_OUTPUT_TOKENS` or `--max-output-tokens` if a provider response is cut short.
 
+## MCP Server
+
+StackDesk can run as a stdio MCP server for AI clients and TUIs such as opencode, VS Code MCP clients and similar tools:
+
+```sh
+./stackdesk mcp
+stackdesk-mcp
+```
+
+The MCP server exposes the same guarded flow as the CLI and portal:
+
+- workspace info, doctor and runtime summary
+- folder scan and onboarding preview
+- add/onboard/prepare/switch/remove with dry-run defaults for writes
+- start/stop/restart/logs/verify for registered projects
+- Traefik, portal and full StackDesk start/stop controls
+
+File-writing tools default to `dryRun: true`; container start/stop tools run immediately and never delete Docker volumes.
+
+For a VPS or private admin host, keep MCP on stdio over SSH instead of opening an HTTP endpoint:
+
+```sh
+stackdesk mcp-opencode-config deploy@example.com --remote-path /opt/stackdesk --workspace /srv/projects
+```
+
+That prints an opencode config where `ssh` is the local process and `./stackdesk mcp` runs on the VPS. This keeps Docker and filesystem access on the server without exposing a public MCP HTTP endpoint.
+
+See [MCP Server](docs/mcp.md) for local config examples, the SSH smoke test, opencode details and the full tool list.
+
 Try the built-in sample workspace when you want a real no-risk demo:
 
 ```sh
@@ -188,6 +279,7 @@ make install-local
 stackdesk up
 stackdesk doctor
 stackdesk-devctl doctor
+stackdesk-mcp
 ```
 
 ## Managing Another Workspace
@@ -223,6 +315,40 @@ DEV_WORKSPACE_ROOT=/path/to/workspace make up
 
 Do not commit machine-specific workspace paths. Use `./install.sh --workspace ...`, `DEV_WORKSPACE_ROOT=...`, or the generated local `.stackdesk.env`.
 
+## Private VPS Or Admin Server
+
+StackDesk can manage projects on a VPS or private admin host. Keep it private: do not expose the portal or MCP directly to the public internet.
+
+On the VPS:
+
+```sh
+git clone https://github.com/Glifaus/stackdesk.git /opt/stackdesk
+cd /opt/stackdesk
+./install.sh --workspace /srv/projects --no-start
+make install-local
+stackdesk doctor
+stackdesk up
+```
+
+Use a normal deploy/admin user with SSH key auth. That user needs access to `/srv/projects` and the Docker daemon, usually through the `docker` group on Linux. Avoid `root` unless your server is already managed that way.
+
+For portal access from your laptop, prefer an SSH tunnel:
+
+```sh
+ssh -L 7777:127.0.0.1:7777 deploy@example.com
+```
+
+Then open `http://127.0.0.1:7777` locally. If you place StackDesk behind a reverse proxy anyway, require HTTPS and strong authentication.
+
+For opencode or another local AI/TUI client, use SSH stdio MCP:
+
+```sh
+stackdesk mcp-opencode-config deploy@example.com \
+  --remote-path /opt/stackdesk \
+  --workspace /srv/projects \
+  --name stackdesk-vps
+```
+
 ## Adding A Project
 
 Start with a dry run:
@@ -245,6 +371,26 @@ Start with a dry run:
 ```
 
 See [Adding Projects](docs/adding-projects.md) and [Recipes](docs/recipes.md) for the project contract.
+
+## Operating Projects
+
+After a project is registered:
+
+```sh
+./devctl status
+./devctl status <project-id>
+./devctl start <project-id>
+./devctl stop <project-id>
+./devctl restart <project-id>
+./devctl logs <project-id> --tail 100
+./devctl logs <project-id> --service web --tail 100
+./devctl verify <project-id>
+./devctl backups <project-id>
+./devctl backup <project-id> --label before-change
+./devctl restore <project-id> <backup-id> --dry-run
+```
+
+Use `stackdesk devctl ...` for the same commands when you installed the friendly wrapper.
 
 ## Supported Project Types
 
@@ -306,6 +452,7 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 - `doctor` reports missing runtime dependencies: run `pnpm install --frozen-lockfile` from the repository.
 - `doctor` reports pnpm mismatch: run `corepack prepare pnpm@11.0.8 --activate`.
 - Docker does not respond: open Docker Desktop and run `docker compose version`.
+- A project start shows an error but containers keep appearing: check `.dev-workspace/portal-audit.jsonl` and the project logs. StackDesk waits longer for lifecycle commands now; for very slow pulls/builds you can raise `STACKDESK_START_TIMEOUT_MS`, `STACKDESK_STOP_TIMEOUT_MS` or `STACKDESK_RESTART_TIMEOUT_MS` before starting the portal.
 - Network `web` is missing: run `./devctl infra-up`.
 - `scan` rejects a path: set `DEV_WORKSPACE_ROOT` to the parent workspace folder.
 - `scan` returns `needsReview`: the project is missing a compose file, `.env`, or a detectable app service.
@@ -338,6 +485,7 @@ make image-smoke
 ## Project Docs
 
 - [Install](docs/install.md)
+- [MCP Server](docs/mcp.md)
 - [Clean Install Rehearsal](docs/install-rehearsal.md)
 - [Docker Image And Release Flow](docs/docker-image-release.md)
 - [Uninstall](docs/uninstall.md)

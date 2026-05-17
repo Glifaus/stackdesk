@@ -10,9 +10,14 @@ import {
   analyzeProjectWithAi,
   createRecordingCommandRunner,
   doctorWorkspace,
+  infraDown,
+  portalDown,
+  portalUp,
   resetCommandRunnerForTests,
   scanProject as scanProjectCore,
   setCommandRunnerForTests,
+  stackdeskDown,
+  stackdeskUp,
 } from '../_dev/lib/devctl-core.mjs';
 import { normalizeCommandResult } from '../_dev/lib/command-runner.mjs';
 
@@ -336,6 +341,54 @@ test('command runner treats spawn errors and timeouts as failed results', () => 
   assert.equal(result.status, 1);
   assert.equal(result.signal, 'SIGTERM');
   assert.equal(result.stderr, 'spawnSync ETIMEDOUT');
+});
+
+test('infra and portal controls expose non-destructive dry-run plans', () => {
+  const infraStop = infraDown({ dryRun: true });
+  const portalStart = portalUp({ dryRun: true });
+  const portalStop = portalDown({ dryRun: true });
+  const stackStop = stackdeskDown({ dryRun: true });
+
+  assert.deepEqual(infraStop.commands.at(-1).slice(-1), ['down']);
+  assert.equal(infraStop.commands.flat().includes('--volumes'), false);
+  assert.deepEqual(portalStart.commands.at(-1).slice(-3), ['up', '-d', '--build']);
+  assert.deepEqual(portalStop.commands.at(-1).slice(-1), ['down']);
+  assert.equal(portalStop.commands.flat().includes('--volumes'), false);
+  assert.equal(stackStop.commands[0].some((item) => item.endsWith('dev-portal/compose.yaml')), true);
+  assert.equal(stackStop.commands[1].some((item) => item.endsWith('_infra/traefik/compose.yaml')), true);
+});
+
+test('stackdesk up starts infra before the portal', () => {
+  const traefikCompose = path.join(repoRoot, '_infra', 'traefik', 'compose.yaml');
+  const portalCompose = path.join(repoRoot, 'dev-portal', 'compose.yaml');
+  const runner = createRecordingCommandRunner([
+    { command: 'docker', args: ['network', 'inspect', 'web'], status: 0 },
+    {
+      command: 'docker',
+      args: ['compose', '-p', 'stackdesk-traefik', '-f', traefikCompose, 'up', '-d'],
+      status: 0,
+      stdout: 'traefik started\n',
+    },
+    {
+      command: 'docker',
+      args: ['compose', '-p', 'stackdesk', '-f', portalCompose, 'up', '-d', '--build'],
+      status: 0,
+      stdout: 'portal started\n',
+    },
+  ]);
+
+  setCommandRunnerForTests(runner);
+  try {
+    const result = stackdeskUp();
+
+    assert.equal(result.status, 0);
+    assert.deepEqual(result.steps.map((step) => step.name), ['infra-up', 'portal-up']);
+    assert.match(result.stdout, /traefik started/);
+    assert.match(result.stdout, /portal started/);
+    assert.deepEqual(runner.calls.map((call) => call.args.at(-1)), ['web', '-d', '--build']);
+  } finally {
+    resetCommandRunnerForTests();
+  }
 });
 
 test('unknown command points users back to help', () => {
@@ -2234,6 +2287,51 @@ test('command runner adapter can simulate Docker compose service discovery', () 
 
   assert.equal(runner.calls.length, 1);
   assert.deepEqual(runner.calls[0].args, ['compose', '-f', 'compose.yaml', 'config', '--services']);
+});
+
+test('project lifecycle commands use operation-specific Docker compose timeouts', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'generic-compose',
+      name: 'Generic Compose',
+      type: 'docker-compose',
+      path: projectPath,
+      composeProject: 'generic-compose',
+      appService: 'web',
+      activeMode: 'traefik',
+      webPort: 80,
+      urls: { traefik: 'http://generic-compose.test' },
+    }],
+  }));
+
+  const previousStartTimeout = process.env.STACKDESK_START_TIMEOUT_MS;
+  process.env.STACKDESK_START_TIMEOUT_MS = '700000';
+  const core = await importCoreForWorkspace(workspace, stateDir);
+  const runner = core.createRecordingCommandRunner([
+    { command: 'docker', args: ['compose', 'up', '-d'], status: 0 },
+    { command: 'docker', args: ['compose', 'stop'], status: 0 },
+    { command: 'docker', args: ['compose', 'restart'], status: 0 },
+  ]);
+
+  core.setCommandRunnerForTests(runner);
+  try {
+    core.startProject('generic-compose');
+    core.stopProject('generic-compose');
+    core.restartProject('generic-compose');
+
+    assert.equal(runner.calls[0].timeout, 700000);
+    assert.equal(runner.calls[1].timeout, 300000);
+    assert.equal(runner.calls[2].timeout, 600000);
+  } finally {
+    core.resetCommandRunnerForTests();
+    restoreEnv('STACKDESK_START_TIMEOUT_MS', previousStartTimeout);
+  }
 });
 
 test('misconfigured fixture scans with review warnings and add does not write', () => {

@@ -36,6 +36,9 @@ const DEFAULT_PRESERVE_ENV = [
 ];
 
 const HTTP_CHECK_TIMEOUT_SECONDS = 5;
+const DEFAULT_COMPOSE_START_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_COMPOSE_STOP_TIMEOUT_MS = 5 * 60 * 1000;
+const DEFAULT_COMPOSE_RESTART_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_COMPACT_SERVICES = 12;
 const MAX_HTTP_CHECK_URLS = 20;
 const MAX_LOG_TAIL = 1000;
@@ -69,6 +72,7 @@ const TRAEFIK_LOCAL_CERT_EXT_FILE = path.join(TRAEFIK_CERTS_DIR, 'stackdesk-loca
 const TRAEFIK_TLS_DYNAMIC_FILE = path.resolve(process.env.STACKDESK_TRAEFIK_TLS_DYNAMIC_FILE ?? path.join(REPO_DIR, '_infra', 'traefik', 'dynamic', 'tls-local.yaml'));
 const DEV_PORTAL_COMPOSE_FILE = path.join(REPO_DIR, 'dev-portal', 'compose.yaml');
 const TRAEFIK_PROJECT = process.env.TRAEFIK_PROJECT ?? 'stackdesk-traefik';
+const PORTAL_PROJECT = process.env.PORTAL_PROJECT ?? 'stackdesk';
 const TRAEFIK_DASHBOARD_URL = process.env.TRAEFIK_DASHBOARD_URL ?? 'http://traefik.test/dashboard/';
 const DEV_PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'http://stackdesk.test';
 const DEV_PORTAL_PORT = parsePort(process.env.DEV_PORTAL_PORT, 7777);
@@ -3660,17 +3664,23 @@ function planSwitchWrites(project, mode, options = {}) {
 
 export function startProject(projectId) {
   const { project } = loadProject(projectId);
-  return runCompose(project, ['up', '-d']);
+  return runCompose(project, ['up', '-d'], {
+    timeout: composeActionTimeout('STACKDESK_START_TIMEOUT_MS', DEFAULT_COMPOSE_START_TIMEOUT_MS),
+  });
 }
 
 export function stopProject(projectId) {
   const { project } = loadProject(projectId);
-  return runCompose(project, ['stop']);
+  return runCompose(project, ['stop'], {
+    timeout: composeActionTimeout('STACKDESK_STOP_TIMEOUT_MS', DEFAULT_COMPOSE_STOP_TIMEOUT_MS),
+  });
 }
 
 export function restartProject(projectId) {
   const { project } = loadProject(projectId);
-  return runCompose(project, ['restart']);
+  return runCompose(project, ['restart'], {
+    timeout: composeActionTimeout('STACKDESK_RESTART_TIMEOUT_MS', DEFAULT_COMPOSE_RESTART_TIMEOUT_MS),
+  });
 }
 
 export function logsProject(projectId, service = null, tail = 200) {
@@ -4055,6 +4065,83 @@ export function infraUp(options = {}) {
   ], REPO_DIR);
 }
 
+export function infraDown(options = {}) {
+  const command = ['docker', 'compose', '-p', TRAEFIK_PROJECT, '-f', TRAEFIK_COMPOSE_FILE, 'down'];
+  if (isDryRun(options)) {
+    return createOperationPlan('infra-down', {
+      commands: [command],
+    });
+  }
+
+  return runCommand(command[0], command.slice(1), REPO_DIR);
+}
+
+export function portalUp(options = {}) {
+  const command = ['docker', 'compose', '-p', PORTAL_PROJECT, '-f', DEV_PORTAL_COMPOSE_FILE, 'up', '-d', '--build'];
+  if (isDryRun(options)) {
+    return createOperationPlan('portal-up', {
+      commands: [command],
+    });
+  }
+
+  return runCommand(command[0], command.slice(1), REPO_DIR);
+}
+
+export function portalDown(options = {}) {
+  const command = ['docker', 'compose', '-p', PORTAL_PROJECT, '-f', DEV_PORTAL_COMPOSE_FILE, 'down'];
+  if (isDryRun(options)) {
+    return createOperationPlan('portal-down', {
+      commands: [command],
+    });
+  }
+
+  return runCommand(command[0], command.slice(1), REPO_DIR);
+}
+
+export function stackdeskUp(options = {}) {
+  if (isDryRun(options)) {
+    const infraPlan = infraUp({ ...options, dryRun: true });
+    const portalPlan = portalUp({ ...options, dryRun: true });
+    return createOperationPlan('stackdesk-up', {
+      commands: [
+        ...(infraPlan.commands ?? []),
+        ...(portalPlan.commands ?? []),
+      ],
+      warnings: [
+        ...(infraPlan.warnings ?? []),
+        ...(portalPlan.warnings ?? []),
+      ],
+    });
+  }
+
+  return runSequentialCommands('stackdesk-up', [
+    ['infra-up', () => infraUp(options)],
+    ['portal-up', () => portalUp(options)],
+  ]);
+}
+
+export function stackdeskDown(options = {}) {
+  if (isDryRun(options)) {
+    const portalPlan = portalDown({ ...options, dryRun: true });
+    const infraPlan = infraDown({ ...options, dryRun: true });
+    return createOperationPlan('stackdesk-down', {
+      commands: [
+        ...(portalPlan.commands ?? []),
+        ...(infraPlan.commands ?? []),
+      ],
+      warnings: [
+        ...(portalPlan.warnings ?? []),
+        ...(infraPlan.warnings ?? []),
+      ],
+    });
+  }
+
+  return runSequentialCommands('stackdesk-down', [
+    ['portal-down', () => portalDown(options)],
+    ['infra-down', () => infraDown(options)],
+  ]);
+}
+
 function buildEnvForMode(project, mode, envTemplate, options = {}) {
   const envPath = path.join(project.path, '.env');
   const previous = fs.existsSync(envPath) ? readEnv(envPath) : {};
@@ -4362,6 +4449,39 @@ function runCommand(command, args, cwd, options = {}) {
     status: result.status,
     stdout: result.stdout ?? '',
     stderr: result.stderr ?? result.error?.message ?? '',
+  };
+}
+
+function composeActionTimeout(envName, fallback) {
+  const parsed = Number.parseInt(process.env[envName] ?? '', 10);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return fallback;
+  }
+  return Math.min(parsed, 30 * 60 * 1000);
+}
+
+function runSequentialCommands(command, steps) {
+  const results = [];
+  for (const [name, run] of steps) {
+    const result = run();
+    results.push({ name, result });
+    if (result.status !== 0) {
+      break;
+    }
+  }
+
+  const failed = results.find((step) => step.result.status !== 0);
+  return {
+    command,
+    status: failed?.result.status ?? 0,
+    stdout: results.map((step) => step.result.stdout).filter(Boolean).join('\n'),
+    stderr: results.map((step) => step.result.stderr).filter(Boolean).join('\n'),
+    steps: results.map((step) => ({
+      name: step.name,
+      status: step.result.status,
+      stdout: compactText(step.result.stdout, MAX_OUTPUT_LENGTH),
+      stderr: compactText(step.result.stderr, MAX_OUTPUT_LENGTH),
+    })),
   };
 }
 
