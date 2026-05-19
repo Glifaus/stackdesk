@@ -218,12 +218,6 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.equal(payload.system.portal.operations.autoRecovery.intervalMs, 60000);
   assert.equal(fs.existsSync(path.join(stateDir, 'portal-write-token')), true);
 
-  const recovery = await requestServer(server, 'GET', '/api/recovery');
-  assert.equal(recovery.status, 200);
-  const recoveryPayload = JSON.parse(recovery.body);
-  assert.equal(recoveryPayload.actions[0].kind, 'infra');
-  assert.equal(recoveryPayload.autoRecovery.enabled, false);
-
   const {
     createRecordingCommandRunner,
     resetCommandRunnerForTests,
@@ -232,6 +226,12 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   const runner = createPassingDoctorRunner(createRecordingCommandRunner);
   setCommandRunnerForTests(runner);
   try {
+    const recovery = await requestServer(server, 'GET', '/api/recovery');
+    assert.equal(recovery.status, 200);
+    const recoveryPayload = JSON.parse(recovery.body);
+    assert.equal(recoveryPayload.actions[0].kind, 'infra');
+    assert.equal(recoveryPayload.autoRecovery.enabled, false);
+
     const doctor = await requestServer(server, 'GET', '/api/doctor');
     assert.equal(doctor.status, 200);
     const report = JSON.parse(doctor.body);

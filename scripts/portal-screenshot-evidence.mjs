@@ -110,7 +110,7 @@ const overviewPayload = {
       id: 'dev-portal',
       name: 'StackDesk',
       packageName: 'stackdesk',
-      version: '1.0.0',
+      version: '1.1.0',
       state: 'running',
       uptimeSeconds: 42,
       urls: { traefik: 'http://stackdesk.test', fallback: 'http://127.0.0.1:7777' },
@@ -412,6 +412,45 @@ async function assertNoHorizontalOverflow(page, label) {
   }
 }
 
+async function assertActivePanelBelowStickyHeader(page, label) {
+  const result = await page.evaluate(() => {
+    if (document.querySelector('dialog[open]')) {
+      return { covered: false, skipped: 'dialog-open' };
+    }
+    const topbar = document.querySelector('.topbar');
+    const panel = document.querySelector('.view-panel.is-active');
+    if (!topbar || !panel) {
+      return { covered: false, topbarBottom: 0, panelTop: null };
+    }
+    const style = window.getComputedStyle(topbar);
+    const topbarBottom = style.position === 'sticky' ? topbar.getBoundingClientRect().bottom : 0;
+    const panelTop = panel.getBoundingClientRect().top;
+    return {
+      covered: topbarBottom > 0 && panelTop < topbarBottom - 2,
+      topbarBottom: Math.round(topbarBottom),
+      panelTop: Math.round(panelTop),
+    };
+  });
+
+  if (result.covered) {
+    throw new Error(`${label} active panel is hidden under the sticky header: ${JSON.stringify(result)}`);
+  }
+}
+
+async function openOperationsView(target) {
+  await target.locator('.app-nav button[data-view-target="actions"]').click();
+  await target.locator('#system-panel .recovery-panel').waitFor();
+  await target.locator('#system-panel .doctor-panel').waitFor();
+  const gap = await target.evaluate(() => {
+    const recovery = document.querySelector('#system-panel .recovery-panel')?.getBoundingClientRect();
+    const doctor = document.querySelector('#system-panel .doctor-panel')?.getBoundingClientRect();
+    return recovery && doctor ? Math.round(doctor.top - recovery.bottom) : null;
+  });
+  if (gap === null || gap > 18) {
+    throw new Error(`Operations layout leaves too much vertical gap between Recovery and Diagnostics: ${gap}`);
+  }
+}
+
 async function capture(page, baseUrl, name, viewport, action, options = {}) {
   await page.setViewportSize(viewport);
   const url = new URL(baseUrl);
@@ -431,6 +470,7 @@ async function capture(page, baseUrl, name, viewport, action, options = {}) {
   }
   await ensureSafe(page, name);
   await assertNoHorizontalOverflow(page, name);
+  await assertActivePanelBelowStickyHeader(page, name);
   const targetPath = path.join(outDir, options.subdir ?? '', name);
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
   await page.screenshot({ path: targetPath, fullPage: false });
@@ -464,24 +504,27 @@ try {
   const environmentDesktop = { width: 1280, height: 1100 };
   const mobile = { width: 390, height: 844 };
   const narrowMobile = { width: 320, height: 700 };
+  const tinyMobile = { width: 300, height: 700 };
   const tablet = { width: 768, height: 1024 };
   const readmeDesktop = { width: 1440, height: 900 };
 
   await capture(page, baseUrl, 'mobile-dashboard.png', mobile, null, { language: 'es' });
   await capture(page, baseUrl, 'mobile-narrow-dashboard.png', narrowMobile, null, { language: 'es' });
+  await capture(page, baseUrl, 'mobile-tiny-dashboard.png', tinyMobile, null, { language: 'es' });
   await capture(page, baseUrl, 'tablet-dashboard.png', tablet, null, { language: 'es' });
-  await capture(page, baseUrl, 'attention-infrastructure.png', desktop, async (target) => {
-    await target.locator('.app-nav button[data-view-target="actions"]').click();
-    await target.locator('#system-panel .recovery-panel').waitFor();
-    await target.locator('#system-panel .doctor-panel').waitFor();
-    const gap = await target.evaluate(() => {
-      const recovery = document.querySelector('#system-panel .recovery-panel')?.getBoundingClientRect();
-      const doctor = document.querySelector('#system-panel .doctor-panel')?.getBoundingClientRect();
-      return recovery && doctor ? Math.round(doctor.top - recovery.bottom) : null;
-    });
-    if (gap === null || gap > 18) {
-      throw new Error(`Operations layout leaves too much vertical gap between Recovery and Diagnostics: ${gap}`);
-    }
+  await capture(page, baseUrl, 'attention-infrastructure.png', desktop, openOperationsView, { language: 'es' });
+  await capture(page, baseUrl, 'attention-infrastructure-tablet.png', tablet, openOperationsView, { language: 'es' });
+  await capture(page, baseUrl, 'attention-infrastructure-mobile.png', mobile, openOperationsView, { language: 'es' });
+  await capture(page, baseUrl, 'action-center-mobile.png', mobile, async (target) => {
+    await openOperationsView(target);
+    await target.locator('#system-panel button[data-system-action="action-center"]').click();
+    await target.locator('#detail-title').waitFor();
+    await target.locator('#detail-body .action-center-list.detail').waitFor();
+  }, { language: 'es' });
+  await capture(page, baseUrl, 'session-mobile.png', mobile, async (target) => {
+    await target.locator('#session-lock').click();
+    await target.locator('#session-title').waitFor();
+    await target.locator('#session-meta').waitFor();
   }, { language: 'es' });
   await capture(page, baseUrl, 'environment-desktop.png', environmentDesktop, async (target) => {
     await target.locator('#attention-rail .rail-card button[data-system-action="environment-detail"]').click();

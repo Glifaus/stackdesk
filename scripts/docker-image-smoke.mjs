@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -35,6 +36,7 @@ const image = process.env.STACKDESK_IMAGE ?? `stackdesk:smoke-${slug(timestamp)}
 const containerName = `stackdesk-image-smoke-${slug(timestamp)}`;
 const proxyContainerName = `stackdesk-image-smoke-proxy-${slug(timestamp)}`;
 const networkName = `stackdesk-image-smoke-${slug(timestamp)}`;
+const smokeToken = crypto.randomBytes(32).toString('base64url');
 const keepImage = args.has('--keep-image')
   || process.env.STACKDESK_IMAGE_KEEP === '1'
   || (explicitImage && process.env.STACKDESK_IMAGE_DELETE !== '1');
@@ -138,6 +140,8 @@ try {
     `DEV_WORKSPACE_STATE_DIR=${path.join(workspaceRoot, '.dev-workspace')}`,
     '-e',
     `PUBLIC_FALLBACK_URL=http://127.0.0.1:${hostPort}`,
+    '-e',
+    `DEV_PORTAL_WRITE_TOKEN=${smokeToken}`,
     '--network',
     networkName,
     '-v',
@@ -152,8 +156,9 @@ try {
   run('docker', runArgs, { cwd: repoRoot });
   containerStarted = true;
 
-  const system = await retryJson(`http://127.0.0.1:${hostPort}/api/system`);
-  const overview = await retryJson(`http://127.0.0.1:${hostPort}/api/overview`);
+  const portalAuth = { Authorization: `Bearer ${smokeToken}` };
+  const system = await retryJson(`http://127.0.0.1:${hostPort}/api/system`, { headers: portalAuth });
+  const overview = await retryJson(`http://127.0.0.1:${hostPort}/api/overview`, { headers: portalAuth });
   const favicon = await fetch(`http://127.0.0.1:${hostPort}/favicon.svg`);
   if (!favicon.ok) {
     throw new Error(`favicon check failed: HTTP ${favicon.status}`);
@@ -164,7 +169,7 @@ try {
   assertEqual(overview.system?.registry?.projectCount, 0, 'empty registry project count');
   assertEqual(overview.system?.portal?.state, 'running', 'portal state');
 
-  const doctor = await retryJson(`http://127.0.0.1:${hostPort}/api/doctor`);
+  const doctor = await retryJson(`http://127.0.0.1:${hostPort}/api/doctor`, { headers: portalAuth });
   if (!doctor.ok) {
     throw new Error(`portal doctor failed: ${JSON.stringify(doctor.nextActions ?? doctor.summary)}`);
   }
@@ -238,11 +243,12 @@ if (!ok) {
   process.exit(1);
 }
 
-async function retryJson(url, attempts = 30) {
+async function retryJson(url, options = {}) {
+  const attempts = options.attempts ?? 30;
   let lastError = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { headers: options.headers ?? {} });
       if (response.ok) {
         return await response.json();
       }

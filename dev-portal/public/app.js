@@ -13,6 +13,8 @@ const projectSearchInput = $('#project-search');
 const projectStateFilter = $('#project-state-filter');
 const projectRecipeFilter = $('#project-recipe-filter');
 const projectAttentionFilter = $('#project-attention-filter');
+const projectFilterPanel = $('#project-filter-panel');
+const projectFilterSummary = $('#project-filter-summary');
 const projectViewToggle = $('#project-view-toggle');
 const statusLineEl = $('#status-line');
 const refreshMeter = $('#refresh-meter');
@@ -62,6 +64,7 @@ const COPY = {
     'Pausar': 'Pause',
     'Reanudar': 'Resume',
     'Actualizar': 'Refresh',
+    'Ajustes': 'Settings',
     'Registrar carpeta': 'Register folder',
     'Escanea un proyecto Compose y prepara su modo Traefik o localhost.': 'Scan a Compose project and prepare Traefik or localhost mode.',
     'Pega una ruta o elige carpeta': 'Paste a path or choose a folder',
@@ -450,6 +453,8 @@ const COPY = {
     'Añadir': 'Add',
     'Lista': 'List',
     'Tarjetas': 'Cards',
+    'Filtros': 'Filters',
+    'Sin filtros': 'No filters',
     'Buscar proyecto': 'Search project',
     'Filtrar por estado': 'Filter by state',
     'Filtrar por receta': 'Filter by recipe',
@@ -463,6 +468,7 @@ const COPY = {
     'Operación': 'Operations',
     'Revisa recovery, diagnóstico, puertos externos y estado del workspace.': 'Review recovery, diagnostics, external ports and workspace state.',
     'Entorno y administración': 'Environment and administration',
+    'Ajustes y administración': 'Settings and administration',
     'Administración': 'Administration',
     'Entorno y seguridad': 'Environment and security',
     'Acceso rápido a configuración local, seguridad, automatización y referencias.': 'Quick access to local configuration, security, automation and references.',
@@ -601,6 +607,8 @@ const COPY_PATTERNS = {
     [/^(\d+) items$/u, '$1 items'],
     [/^(\d+) avisos$/u, '$1 notices'],
     [/^(\d+) acciones$/u, '$1 actions'],
+    [/^(\d+) filtros activos$/u, '$1 active filters'],
+    [/^1 filtro activo$/u, '1 active filter'],
     [/^(\d+) recuperables$/u, '$1 recoverable'],
     [/^(\d+) puertos externos$/u, '$1 external ports'],
     [/^(\d+) puertos truncados$/u, '$1 ports truncated'],
@@ -694,6 +702,7 @@ const state = {
     attention: false,
     view: uiPreferences.projectView,
   },
+  projectFilterPanelTouched: false,
   paused: false,
   loading: false,
   lastScan: null,
@@ -1406,8 +1415,22 @@ function metricCard(label, value, note, tone) {
   `;
 }
 
+function scrollViewIntoPlace(panel) {
+  if (!panel) {
+    return;
+  }
+  const topbar = $('.topbar');
+  const topbarStyle = topbar ? window.getComputedStyle(topbar) : null;
+  const stickyOffset = topbarStyle?.position === 'sticky'
+    ? Math.ceil(topbar.getBoundingClientRect().height) + 12
+    : 0;
+  const top = Math.max(0, panel.getBoundingClientRect().top + window.scrollY - stickyOffset);
+  window.scrollTo({ top, behavior: 'auto' });
+}
+
 function setView(view, options = {}) {
   const nextView = viewPanels.some((panel) => panel.dataset.viewPanel === view) ? view : 'projects';
+  const wasCurrentView = state.currentView === nextView;
   state.currentView = nextView;
   safeStorageSet('stackdesk.currentView', nextView);
   for (const panel of viewPanels) {
@@ -1416,9 +1439,9 @@ function setView(view, options = {}) {
   for (const button of navButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.viewTarget === nextView));
   }
-  if (!options.silent) {
+  if (!options.silent && !wasCurrentView) {
     const panel = viewPanels.find((item) => item.dataset.viewPanel === nextView);
-    panel?.scrollIntoView({ block: 'start' });
+    scrollViewIntoPlace(panel);
   }
 }
 
@@ -1451,12 +1474,12 @@ function renderSystem() {
       <span class="status-badge ${escapeHtml(attentionCount ? 'partial' : 'running')}">${escapeHtml(attentionCount)} avisos</span>
     </div>
     <div class="infra-grid ${externalPortsCard ? 'has-ports' : 'no-ports'}">
-      <div class="infra-stack">
+      <div class="infra-stack infra-stack-main">
         ${renderRecoveryCenter()}
         ${renderWorkspaceHealth()}
       </div>
-      ${externalPortsCard ? `<div class="infra-stack">${externalPortsCard}</div>` : ''}
-      <div class="infra-stack">
+      ${externalPortsCard ? `<div class="infra-stack infra-stack-ports">${externalPortsCard}</div>` : ''}
+      <div class="infra-stack infra-stack-attention">
         ${renderAttentionList()}
       </div>
     </div>
@@ -1472,7 +1495,8 @@ function renderAttentionRail() {
   const recovery = state.recovery;
   const autoRecovery = recovery?.autoRecovery ?? state.system?.portal?.operations?.autoRecovery ?? null;
   const externalPorts = state.system?.docker?.externalPublishedPorts;
-  const visibleItems = items.slice(0, 5);
+  const groupedItems = groupedAttentionItems(items);
+  const visibleItems = groupedItems.slice(0, 5);
 
   attentionRail.innerHTML = `
     <div class="rail-card rail-head-card" data-tone="${escapeHtml(items.length ? 'partial' : 'running')}">
@@ -1516,6 +1540,65 @@ function renderAttentionRail() {
     </div>
   `;
   applyLanguage(attentionRail);
+}
+
+function groupedAttentionItems(items) {
+  const grouped = [];
+  const projectGroups = new Map();
+
+  for (const item of items) {
+    if (!item.projectId) {
+      grouped.push(item);
+      continue;
+    }
+
+    let group = projectGroups.get(item.projectId);
+    if (!group) {
+      group = {
+        ...item,
+        details: [],
+        hints: [],
+        count: 0,
+      };
+      projectGroups.set(item.projectId, group);
+      grouped.push(group);
+    }
+
+    group.count += 1;
+    group.details.push(item.detail);
+    if (item.hint) {
+      group.hints.push(item.hint);
+    }
+    if (item.tone === 'misconfigured') {
+      group.tone = 'misconfigured';
+    }
+    if (attentionActionPriority(item) < attentionActionPriority(group)) {
+      group.action = item.action;
+      group.systemAction = item.systemAction;
+      group.actionLabel = item.actionLabel;
+    }
+  }
+
+  return grouped.map((item) => {
+    if (!item.count || item.count <= 1) {
+      return item;
+    }
+    const details = [...new Set(item.details)].slice(0, 3);
+    const extra = item.count > details.length ? ` · +${item.count - details.length} mas` : '';
+    return {
+      ...item,
+      detail: `${details.join(' · ')}${extra}`,
+      hint: [...new Set(item.hints)].join(' · '),
+    };
+  });
+}
+
+function attentionActionPriority(item) {
+  return {
+    verify: 1,
+    recover: 2,
+    detail: 3,
+  }[item.action] ?? (item.systemAction ? 2 : 4);
 }
 
 function renderRecoveryCenter() {
@@ -2046,10 +2129,11 @@ function projectAttentionActionLabel(insight, project) {
 }
 
 function renderAttentionList() {
-  const items = attentionItems();
+  const rawItems = attentionItems();
+  const items = groupedAttentionItems(rawItems);
   const visibleItems = items.slice(0, 4);
 
-  if (!items.length) {
+  if (!rawItems.length) {
     return `
       <div class="ops-card attention-panel" data-state="clear">
         <div class="ops-card-head">
@@ -2065,7 +2149,7 @@ function renderAttentionList() {
     <div class="ops-card attention-panel" data-state="active">
       <div class="ops-card-head">
         <strong>Atencion</strong>
-        <span class="status-badge partial">${escapeHtml(items.length)} items</span>
+        <span class="status-badge partial">${escapeHtml(rawItems.length)} items</span>
       </div>
       <div class="action-center-list compact">
         ${visibleItems.map((item) => `
@@ -2104,10 +2188,11 @@ function renderActionCenterButtons(item) {
 }
 
 function showActionCenter() {
-  const items = attentionItems();
+  const rawItems = attentionItems();
+  const items = groupedAttentionItems(rawItems);
   detailKicker.textContent = 'Operaciones';
   detailTitle.textContent = 'Atencion';
-  detailSubtitle.textContent = items.length ? `${items.length} acciones o revisiones pendientes` : 'Workspace sin incidencias';
+  detailSubtitle.textContent = rawItems.length ? `${rawItems.length} acciones o revisiones pendientes` : 'Workspace sin incidencias';
   detailBody.innerHTML = `
     <section class="detail-section">
       <h3>Centro de acciones</h3>
@@ -2138,6 +2223,7 @@ function systemLink(label, url) {
 
 function renderProjects() {
   projectsEl.classList.toggle('is-list', state.projectFilters.view === 'list');
+  updateProjectFilterPanel();
   if (!state.projects.length) {
     projectsEl.innerHTML = renderEmptyState();
     projectCountEl.innerHTML = renderProjectCountLabel(state.allProjects.length
@@ -2150,6 +2236,31 @@ function renderProjects() {
   projectsEl.innerHTML = state.projectFilters.view === 'list'
     ? renderProjectList(state.projects)
     : state.projects.map(renderProjectCard).join('');
+}
+
+function hasActiveProjectFilters() {
+  return Boolean(
+    state.projectFilters.q.trim()
+    || state.projectFilters.state
+    || state.projectFilters.recipe
+    || state.projectFilters.attention,
+  );
+}
+
+function updateProjectFilterPanel() {
+  if (projectFilterSummary) {
+    const count = activeFilterLabels().length;
+    const label = count === 0 ? 'Sin filtros' : count === 1 ? '1 filtro activo' : `${count} filtros activos`;
+    projectFilterSummary.textContent = translateCopy(label);
+  }
+
+  if (!projectFilterPanel) {
+    return;
+  }
+
+  const isCompact = window.matchMedia ? window.matchMedia('(max-width: 760px)').matches : false;
+  const shouldOpen = !isCompact || hasActiveProjectFilters() || state.projectFilterPanelTouched;
+  projectFilterPanel.open = shouldOpen;
 }
 
 function renderProjectCountLabel(label) {
@@ -2235,6 +2346,9 @@ function applyProjectFiltersFromControls() {
   state.projectFilters.state = projectStateFilter?.value ?? '';
   state.projectFilters.recipe = projectRecipeFilter?.value ?? '';
   state.projectFilters.attention = Boolean(projectAttentionFilter?.checked);
+  if (hasActiveProjectFilters()) {
+    state.projectFilterPanelTouched = true;
+  }
   state.projects = filteredProjects(state.allProjects);
   renderProjects();
   applyLanguage(projectsEl);
@@ -4783,6 +4897,15 @@ mainEl.addEventListener('click', async (event) => {
 for (const button of navButtons) {
   button.addEventListener('click', () => setView(button.dataset.viewTarget));
 }
+
+projectFilterPanel?.addEventListener('toggle', () => {
+  const isCompact = window.matchMedia ? window.matchMedia('(max-width: 760px)').matches : false;
+  if (isCompact) {
+    state.projectFilterPanelTouched = projectFilterPanel.open;
+  }
+});
+
+window.addEventListener?.('resize', () => updateProjectFilterPanel());
 
 async function handleEmptyAction(action) {
   if (action === 'focus-scan') {

@@ -9,6 +9,10 @@ const screenshotFiles = [
   { filePath: path.join(screenshotDir, 'empty-workspace.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'onboarding-preview.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'attention-infrastructure.png'), minWidth: 1000, minHeight: 600, minSize: 45000 },
+  { filePath: path.join(screenshotDir, 'attention-infrastructure-tablet.png'), minWidth: 760, minHeight: 900, minSize: 40000 },
+  { filePath: path.join(screenshotDir, 'attention-infrastructure-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
+  { filePath: path.join(screenshotDir, 'action-center-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
+  { filePath: path.join(screenshotDir, 'session-mobile.png'), minWidth: 360, minHeight: 700, minSize: 25000 },
   { filePath: path.join(screenshotDir, 'environment-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'environment-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
   { filePath: path.join(screenshotDir, 'project-detail-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
@@ -17,6 +21,7 @@ const screenshotFiles = [
   { filePath: path.join(screenshotDir, 'logs-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
   { filePath: path.join(screenshotDir, 'mobile-dashboard.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
   { filePath: path.join(screenshotDir, 'mobile-narrow-dashboard.png'), minWidth: 320, minHeight: 700, minSize: 25000 },
+  { filePath: path.join(screenshotDir, 'mobile-tiny-dashboard.png'), minWidth: 300, minHeight: 700, minSize: 22000 },
   { filePath: path.join(screenshotDir, 'tablet-dashboard.png'), minWidth: 760, minHeight: 900, minSize: 40000 },
   { filePath: path.join(screenshotDir, 'en', 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'en', 'project-detail.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
@@ -102,11 +107,14 @@ check('project list actions column is bounded and can wrap', /\.project-list-row
 });
 
 const app = readText('dev-portal/public/app.js');
-check('operations view groups recovery and diagnostics in one column', app.includes('<div class="infra-stack">') && app.indexOf('${renderRecoveryCenter()}') < app.indexOf('${renderWorkspaceHealth()}'), {
+check('operations view groups recovery and diagnostics in one column', app.includes('infra-stack-main') && app.indexOf('${renderRecoveryCenter()}') < app.indexOf('${renderWorkspaceHealth()}'), {
   renderer: 'renderSystemPanel',
 });
 check('operations view collapses missing docker port column', app.includes("externalPortsCard ? 'has-ports' : 'no-ports'") && styles.includes('.infra-grid.no-ports'), {
   renderer: 'renderSystemPanel',
+});
+check('view navigation accounts for responsive headers', app.includes('function scrollViewIntoPlace') && app.includes('wasCurrentView') && styles.includes('@media (max-width: 860px)') && /@media \(max-width: 860px\)[\s\S]*?\.topbar\s*\{[\s\S]*?position:\s*static/su.test(styles), {
+  renderer: 'setView',
 });
 for (const renderer of ['renderEmptyState', 'renderAttentionList', 'showActionCenter', 'renderExternalDockerPorts', 'renderExternalDockerPortsDetail', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderFolderBrowser', 'showGlossary', 'renderBackupHistory', 'renderProjectActivity', 'renderLogsViewer', 'renderSwitchPreview', 'renderRemovePreview', 'renderAiAnalysis', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
   check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
@@ -118,6 +126,7 @@ const requiredEnglishCopy = [
   'Atención ahora',
   'Atención e infraestructura',
   'Entorno y administración',
+  'Ajustes y administración',
   'Vistas principales',
   'Filtros de proyectos',
   'Oculto hasta autenticar',

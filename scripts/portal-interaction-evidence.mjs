@@ -269,6 +269,8 @@ function createDocument() {
     'project-state-filter',
     'project-recipe-filter',
     'project-attention-filter',
+    'project-filter-panel',
+    'project-filter-summary',
     'project-view-toggle',
     'status-line',
     'refresh-meter',
@@ -434,7 +436,7 @@ const overviewPayload = {
     },
     portal: {
       name: 'StackDesk',
-      version: '1.0.0',
+      version: '1.1.0',
       state: 'running',
       uptimeSeconds: 42,
       urls: {

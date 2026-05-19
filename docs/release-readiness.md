@@ -2,13 +2,13 @@
 
 This document tracks the public release gate for StackDesk.
 
-Last reviewed: 2026-05-17.
+Last reviewed: 2026-05-20.
 
 ## Current Verdict
 
-StackDesk `v1.0.0` is public-ready for its intended scope: local machines and private admin hosts that manage multiple Docker Compose development stacks.
+StackDesk `v1.1.0` is public-ready for its intended scope: local machines and private admin hosts that manage multiple Docker Compose development stacks.
 
-It is useful, tested and dogfooded. The release is not positioned as a public-internet service or a replacement for Docker Desktop, Portainer or production deployment tooling. The remaining adoption work is about broader platform proof, published image evidence, accessibility depth and community workflow polish.
+It is useful, tested and dogfooded. The release is not positioned as a public-internet service or a replacement for Docker Desktop, Portainer or production deployment tooling. The remaining adoption work is about broader platform proof, published image proof, accessibility depth and community workflow polish.
 
 ## Validated Foundation
 
@@ -27,7 +27,7 @@ It is useful, tested and dogfooded. The release is not positioned as a public-in
 - Demo credentials and secret-like event fields are redacted from API output. Revealing demo passwords is an explicit admin-only action.
 - Portal events are persisted to `.dev-workspace/portal-audit.jsonl` as sanitized JSONL.
 - The containerized portal talks to Docker through the bundled `docker-socket-proxy` sidecar instead of mounting `/var/run/docker.sock` directly.
-- Committed visual evidence covers empty workspace, dashboard, onboarding preview, project detail, logs, environment view and mobile dashboard.
+- Committed visual evidence covers empty workspace, dashboard, onboarding preview, project detail, logs, environment view, attention/infrastructure, session/account, action center, tablet and 300px mobile dashboard states.
 - Recipes cover generic Compose, Laravel Sail, Node/Vite, Node API, Python API and Go API.
 - Recipe authoring is documented for core recipes, including detection rules, mode semantics, safety invariants, fixture expectations and future external pack shape.
 - Fixture tests cover registry safety, dry-runs, rollback-on-write-failure, path boundaries, recipe generation and Compose mode semantics.
@@ -64,6 +64,9 @@ Complete these before tagging or announcing a public release:
   - project detail
   - logs view
   - environment view
+  - attention/infrastructure
+  - action center
+  - session/account dialog
   - mobile dashboard
 - Perform a lightweight accessibility pass:
   - keyboard path for scan, project actions and dialogs
@@ -75,7 +78,7 @@ Complete these before tagging or announcing a public release:
 
 ## Non-Blocking Adoption Gaps
 
-These are not blockers for `v1.0.0`, but they matter before wider adoption:
+These are not blockers for `v1.1.0`, but they matter before wider adoption:
 
 - First GHCR image publish and pull/run proof are still pending.
 - Manual fresh-machine walkthrough should be repeated on at least one clean macOS host and one Linux host.
@@ -83,29 +86,29 @@ These are not blockers for `v1.0.0`, but they matter before wider adoption:
 - Cross-platform evidence is still macOS-heavy.
 - External recipe packs are not implemented yet.
 - Branch protection should be reviewed when repository visibility changes.
-- Search, filtering and compact list mode would help large workspaces.
-- Project metadata editing from the portal would reduce manual manifest edits.
+- Larger workspace usability should be validated with real 20+ project inventories, not only fixture data.
+- Portal metadata editing should keep receiving focused safety tests as more fields become editable.
 
 ## Next Execution Order
 
 1. Run the release verification lanes on the release commit.
 2. Push the release branch.
 3. Open a pull request or merge after CI is green.
-4. Tag `v1.0.0` with `docs/releases/v1.0.0.md`.
+4. Tag `v1.1.0` with `docs/releases/v1.1.0.md`.
 5. Optionally publish the GHCR image after image smoke and release checklist review.
 6. Change repository visibility only after the owner explicitly approves it.
 
 ## Latest Install Rehearsal Evidence
 
-On 2026-05-16, `STACKDESK_REHEARSAL_RUNTIME=1 make install-rehearsal` passed in about 32 seconds from a clean git working-tree copy on macOS Darwin arm64 with Node.js v26.0.0, pnpm 11.0.8, Docker 29.4.3 and Docker Compose v5.1.3.
+On 2026-05-20, `STACKDESK_REHEARSAL_ALLOW_DIRTY=1 make install-rehearsal` passed in 30.1 seconds from an isolated copy of the v1.1.0 release candidate on macOS Darwin arm64 with Node.js v24.13.1, pnpm 11.0.8, Docker 29.4.3 and Docker Compose v5.1.3.
 
-The run validated install from an isolated checkout, `./devctl init`, `doctor`, local CLI install/uninstall, `make release-check`, a temporary portal on `http://127.0.0.1:17777`, sample workspace dogfooding and cleanup of the rehearsal portal/image.
+The run validated install from an isolated checkout, `./devctl init`, `doctor`, local CLI smoke and `make release-check`, including regenerated portal screenshots and the full automated suite.
 
-Known limits: this was not a blank VM clone, the runtime lane reused an existing local `web` network/Traefik because port `80` was already occupied, and Corepack activation was recorded but not mutated. The GitHub Actions `Rehearsal` workflow provides a repeatable Ubuntu clean-runner signal, but a manual fresh-machine walkthrough remains valuable before a broad announcement.
+Known limits: this was not a blank VM clone and the default rehearsal lane did not start runtime services. The GitHub Actions `Rehearsal` workflow provides a repeatable Ubuntu clean-runner signal, but a manual fresh-machine walkthrough remains valuable before a broad announcement.
 
 ## Latest Image Evidence
 
-On 2026-05-16, `make image-smoke` passed locally on macOS with Docker 29.4.3 and Docker Compose v5.1.3. The same image smoke also passed in GitHub Actions on Ubuntu after temporary workspace cleanup was hardened for Linux file ownership.
+On 2026-05-20, `make image-smoke` passed locally on macOS with Docker 29.4.3 and Docker Compose v5.1.3 after the smoke was updated to authenticate protected read APIs with a temporary local token. The earlier Ubuntu image smoke lane remains defined in GitHub Actions.
 
 The run built a temporary `stackdesk:smoke-*` image from the root `Dockerfile`, started it without mounting the StackDesk source checkout, verified `/api/system`, `/api/overview`, `/api/doctor` and `/favicon.svg`, confirmed portal package metadata, onboarded and started a tiny Compose project through host-compatible workspace paths, then removed the temporary project, container and image.
 

@@ -5,6 +5,7 @@
 !examples/fixtures/**/.env
 !examples/sample-workspace/**/.env
 node_modules/
+.pnpm-store/
 .dev-workspace/
 .stackdesk.env
 .stackdesk-rehearsal/

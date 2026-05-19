@@ -16,15 +16,15 @@ On some Linux/rootless Docker setups, binding port `80` may require an extra hos
 
 ## Platform Support
 
-StackDesk `v1.0.0` supports macOS, Linux and Windows through WSL2:
+StackDesk `v1.1.0` supports macOS, Linux and Windows through WSL2:
 
 | Platform | Status | Notes |
 | --- | --- | --- |
 | macOS | Supported | Docker Desktop or OrbStack provide the Docker daemon. The installer can open them when installed but stopped. |
 | Linux | Supported | Docker Engine/Desktop with the Compose plugin. Rootless setups may need extra work for ports `80` and `443`. |
-| Windows | Supported through WSL2 | Run StackDesk inside WSL2 with Docker Desktop WSL integration enabled. Native Windows Docker named-pipe runtime is not part of v1.0. |
+| Windows | Supported through WSL2 | Run StackDesk inside WSL2 with Docker Desktop WSL integration enabled. Native Windows Docker named-pipe runtime is not part of v1.1. |
 
-The v1.0 container runtime expects a Linux Docker socket at `/var/run/docker.sock` because Traefik and the Docker socket proxy both watch Docker events from that socket. On Windows, clone the repository inside WSL2, install dependencies there, keep project paths under a WSL-visible workspace, and use Docker Desktop's WSL integration for the distro.
+The v1.1 container runtime expects a Linux Docker socket at `/var/run/docker.sock` because Traefik and the Docker socket proxy both watch Docker events from that socket. On Windows, clone the repository inside WSL2, install dependencies there, keep project paths under a WSL-visible workspace, and use Docker Desktop's WSL integration for the distro.
 
 ## Guided Install
 
@@ -304,7 +304,7 @@ For release tags:
 
 ```sh
 git fetch --tags
-git checkout v1.0.0
+git checkout v1.1.0
 corepack enable
 corepack prepare pnpm@11.0.8 --activate
 pnpm install --frozen-lockfile

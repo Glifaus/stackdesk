@@ -1,6 +1,6 @@
 # StackDesk
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-145f56)](docs/releases/v1.0.0.md)
+[![Release](https://img.shields.io/badge/release-v1.1.0-145f56)](docs/releases/v1.1.0.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Node.js >=22.13](https://img.shields.io/badge/node-%3E%3D22.13-43853d)](package.json)
 [![pnpm 11.0.8](https://img.shields.io/badge/pnpm-11.0.8-f69220)](package.json)
@@ -31,7 +31,7 @@ It is built for local machines or private admin servers that keep several projec
 
 ![Entorno local de StackDesk en español](docs/assets/screenshots/es/environment.png)
 
-Additional committed evidence: [empty workspace](docs/assets/screenshots/empty-workspace.png), [onboarding preview](docs/assets/screenshots/onboarding-preview.png), [logs](docs/assets/screenshots/logs-desktop.png), [mobile dashboard](docs/assets/screenshots/mobile-dashboard.png), [narrow mobile dashboard](docs/assets/screenshots/mobile-narrow-dashboard.png) and [tablet dashboard](docs/assets/screenshots/tablet-dashboard.png).
+Additional committed evidence: [empty workspace](docs/assets/screenshots/empty-workspace.png), [onboarding preview](docs/assets/screenshots/onboarding-preview.png), [logs](docs/assets/screenshots/logs-desktop.png), [mobile dashboard](docs/assets/screenshots/mobile-dashboard.png), [narrow mobile dashboard](docs/assets/screenshots/mobile-narrow-dashboard.png), [tiny mobile dashboard](docs/assets/screenshots/mobile-tiny-dashboard.png), [mobile attention center](docs/assets/screenshots/action-center-mobile.png) and [tablet dashboard](docs/assets/screenshots/tablet-dashboard.png).
 
 ## Why StackDesk
 
@@ -68,9 +68,7 @@ StackDesk is not a deployment platform, a SaaS control plane or a replacement fo
 
 ## Status
 
-StackDesk `v1.0.0` is the first stable public release. It is ready for local machines and private admin hosts that manage development stacks, with a tested CLI/portal harness, safe previews, rollback, local HTTPS, a Docker socket proxy, bilingual UI and a sanitized audit log. It is not meant to be exposed directly to the public internet.
-
-Current `main` also includes v1.1/v1.2 operational reliability improvements: Recovery Center with explicit preview before execution, persisted HTTP evidence, compact project filters, safer metadata editing, MCP recovery tools, an actionable attention center, project activity timelines, focused task views for logs/verification/recovery and a guided onboarding wizard.
+StackDesk `v1.1.0` is the current stable release for local machines and private admin hosts that manage development stacks. It includes the v1.0 safety foundation plus Recovery Center, persisted HTTP evidence, compact project filters, safer metadata editing, MCP recovery tools, an actionable attention center, project activity timelines, focused task views for logs/verification/recovery, a guided onboarding wizard and stronger responsive evidence down to 300px.
 
 ## Requirements
 
@@ -84,13 +82,13 @@ Current `main` also includes v1.1/v1.2 operational reliability improvements: Rec
 
 ## Platform Support
 
-StackDesk `v1.0.0` supports:
+StackDesk `v1.1.0` supports:
 
 - macOS with Docker Desktop or OrbStack.
 - Linux with Docker Engine, Docker Desktop or a compatible Docker daemon.
 - Windows through WSL2 with Docker Desktop WSL integration enabled.
 
-Native Windows PowerShell/CMD is not a supported Docker runtime in `v1.0.0` because Traefik and the StackDesk Docker socket proxy expect the Linux Docker socket at `/var/run/docker.sock`. The CLI core is Node-based, but for Windows machines the recommended and tested path is to clone and run StackDesk inside WSL2, keep managed projects under a WSL-visible workspace, and browse through `http://127.0.0.1:7777` or the configured `.test` hosts.
+Native Windows PowerShell/CMD is not a supported Docker runtime in `v1.1.0` because Traefik and the StackDesk Docker socket proxy expect the Linux Docker socket at `/var/run/docker.sock`. The CLI core is Node-based, but for Windows machines the recommended and tested path is to clone and run StackDesk inside WSL2, keep managed projects under a WSL-visible workspace, and browse through `http://127.0.0.1:7777` or the configured `.test` hosts.
 
 ## Choose Your Setup
 
@@ -576,6 +574,7 @@ make image-smoke
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
 - [Release Readiness](docs/release-readiness.md)
+- [Release Notes v1.1.0](docs/releases/v1.1.0.md)
 - [Release Notes v1.0.0](docs/releases/v1.0.0.md)
 - [GitHub Project Plan](docs/github-project-plan.md)
 - [Publish To GitHub](docs/publish-to-github.md)

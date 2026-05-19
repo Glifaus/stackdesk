@@ -25,7 +25,7 @@
             <button class="nav-button" data-view-target="projects" type="button" aria-pressed="true">Proyectos</button>
             <button class="nav-button" data-view-target="actions" type="button" aria-pressed="false">Atención</button>
             <button class="nav-button" data-view-target="add" type="button" aria-pressed="false">Añadir</button>
-            <button class="nav-button" data-view-target="settings" type="button" aria-pressed="false">Entorno</button>
+            <button class="nav-button" data-view-target="settings" type="button" aria-pressed="false">Ajustes</button>
           </nav>
         </div>
         <div class="topbar-actions">
@@ -50,25 +50,31 @@
                   <h2>Proyectos</h2>
                   <p id="project-count">Cargando inventario.</p>
                 </div>
-                <div class="project-toolbar" aria-label="Filtros de proyectos">
-                  <input id="project-search" class="project-search" type="search" placeholder="Buscar proyecto" aria-label="Buscar proyecto">
-                  <select id="project-state-filter" aria-label="Filtrar por estado">
-                    <option value="">Todos</option>
-                    <option value="running">Activos</option>
-                    <option value="partial">Parciales</option>
-                    <option value="stopped">Parados</option>
-                    <option value="misconfigured">Error</option>
-                  </select>
-                  <select id="project-recipe-filter" aria-label="Filtrar por receta">
-                    <option value="">Todas las recetas</option>
-                  </select>
-                  <label class="toolbar-check">
-                    <input id="project-attention-filter" type="checkbox">
-                    <span>Atención</span>
-                  </label>
-                  <button class="button secondary" id="project-view-toggle" type="button" aria-pressed="false">Lista</button>
-                  <div class="refresh-meter" id="refresh-meter">Auto-refresh activo</div>
-                </div>
+                <details class="project-filter-panel" id="project-filter-panel" open>
+                  <summary>
+                    <span>Filtros</span>
+                    <small id="project-filter-summary" data-i18n-skip>Sin filtros</small>
+                  </summary>
+                  <div class="project-toolbar" aria-label="Filtros de proyectos">
+                    <input id="project-search" class="project-search" type="search" placeholder="Buscar proyecto" aria-label="Buscar proyecto">
+                    <select id="project-state-filter" aria-label="Filtrar por estado">
+                      <option value="">Todos</option>
+                      <option value="running">Activos</option>
+                      <option value="partial">Parciales</option>
+                      <option value="stopped">Parados</option>
+                      <option value="misconfigured">Error</option>
+                    </select>
+                    <select id="project-recipe-filter" aria-label="Filtrar por receta">
+                      <option value="">Todas las recetas</option>
+                    </select>
+                    <label class="toolbar-check">
+                      <input id="project-attention-filter" type="checkbox">
+                      <span>Atención</span>
+                    </label>
+                    <button class="button secondary" id="project-view-toggle" type="button" aria-pressed="false">Lista</button>
+                    <div class="refresh-meter" id="refresh-meter">Auto-refresh activo</div>
+                  </div>
+                </details>
               </div>
               <div id="projects" class="projects" aria-live="polite"></div>
             </section>
@@ -107,7 +113,7 @@
           </div>
         </section>
 
-        <section class="view-panel" data-view-panel="settings" aria-label="Entorno y administración">
+        <section class="view-panel" data-view-panel="settings" aria-label="Ajustes y administración">
           <div class="settings-panel">
             <div class="view-head">
               <div>

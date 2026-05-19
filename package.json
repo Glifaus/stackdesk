@@ -1,6 +1,6 @@
 {
   "name": "stackdesk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": false,
   "description": "Run, route and manage local Docker Compose stacks from one dashboard.",
   "type": "module",
@@ -22,7 +22,7 @@
     "portal:screenshots": "node scripts/portal-screenshot-evidence.mjs",
     "compose:check": "docker compose -f _infra/traefik/compose.yaml config --quiet && docker compose -f dev-portal/compose.yaml config --quiet",
     "test": "node --test tests/*.test.mjs",
-    "verify": "pnpm run check && pnpm run supply-chain:check && pnpm run install-local:smoke && pnpm run portal:evidence && pnpm run portal:interaction && pnpm run compose:check && pnpm test"
+    "verify": "pnpm run check && pnpm run supply-chain:check && pnpm run install-local:smoke && pnpm run portal:screenshots && pnpm run portal:evidence && pnpm run portal:interaction && pnpm run compose:check && pnpm test"
   },
   "engines": {
     "node": ">=22.13"
