@@ -92,7 +92,7 @@ rg -n "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_A
 Visual checks:
 
 - `pnpm run portal:evidence`
-- `pnpm run portal:screenshots` when detail, logs, environment or mobile screenshots need to be regenerated; this intentionally uses an external Playwright/Chrome path instead of adding browser downloads to the default dependency tree
+- `pnpm run portal:screenshots` when detail, logs, environment or responsive screenshots need to be regenerated; install the local browser once with `pnpm exec playwright install chromium`
 - desktop dashboard screenshot
 - add-project wizard screenshot
 - project detail screenshot
@@ -100,6 +100,7 @@ Visual checks:
 - environment view screenshot
 - mobile dashboard screenshot
 - mobile detail/logs/environment screenshots
+- narrow mobile and tablet dashboard screenshots
 
 Committed visual evidence:
 
@@ -113,12 +114,13 @@ Committed visual evidence:
 - `docs/assets/screenshots/environment-desktop.png`
 - `docs/assets/screenshots/environment-mobile.png`
 - `docs/assets/screenshots/mobile-dashboard.png`
+- `docs/assets/screenshots/mobile-narrow-dashboard.png`
+- `docs/assets/screenshots/tablet-dashboard.png`
 
 Maintainer screenshot refresh example:
 
 ```sh
-STACKDESK_PLAYWRIGHT_PACKAGE=/path/to/node_modules/playwright \
-STACKDESK_PLAYWRIGHT_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+pnpm exec playwright install chromium
 pnpm run portal:screenshots
 ```
 

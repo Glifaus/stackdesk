@@ -17,9 +17,9 @@ const overviewPayload = {
   summary: {
     state: 'running',
     root: '/workspace',
-    totalProjects: 1,
-    projectsByState: { running: 1 },
-    services: { total: 3, running: 3, stopped: 0, unhealthy: 0 },
+    totalProjects: 2,
+    projectsByState: { running: 1, partial: 1 },
+    services: { total: 6, running: 5, stopped: 1, unhealthy: 0 },
   },
   projects: [
     {
@@ -51,6 +51,38 @@ const overviewPayload = {
         { role: 'Reviewer', email: 'reviewer@example.test', hasPassword: true, credentialRef: 'seed:reviewer-password', credentialSource: 'dev.project.yaml' },
       ],
     },
+    {
+      id: 'northwind-payments-edge-gateway-with-long-name',
+      name: 'Northwind Payments Edge Gateway With Long Name',
+      type: 'docker-compose',
+      recipe: 'generic-compose',
+      state: 'partial',
+      activeMode: 'localhost',
+      modeStrategy: 'compose-file-chain',
+      modeStatus: { matches: true, reason: 'Sincronizado' },
+      composeProject: 'northwind-payments-edge-gateway',
+      composeFile: 'compose.yaml',
+      appService: 'gateway',
+      path: '/workspace/northwind/payments/edge/gateway',
+      urls: {
+        localhost: 'http://localhost:18443/api/v1/very/long/health/check/path/for/overflow-testing',
+      },
+      services: [
+        { service: 'gateway', name: 'northwind-gateway-1', state: 'running', status: 'Up 3 minutes', health: '', ports: '0.0.0.0:18443->8080/tcp' },
+        { service: 'postgres', name: 'northwind-postgres-1', state: 'running', status: 'Up 3 minutes', health: 'healthy', ports: '' },
+        { service: 'worker-long-running-reconciliation-service', name: 'northwind-worker-1', state: 'exited', status: 'Exited (1) 20 seconds ago', health: '', ports: '' },
+      ],
+      serviceSummary: { total: 3, running: 2, stopped: 1, unhealthy: 0 },
+      backupSummary: { count: 0, latestReason: null, latestAt: null },
+      verificationSummary: { total: 1, ok: 0, skipped: 0, failed: 1, latestAt: '2026-05-16T10:20:00.000Z' },
+      localhostPortConflicts: {
+        ok: false,
+        state: 'external-conflicts',
+        count: 1,
+        conflicts: [{ port: 18443, message: 'localhost:18443 is currently published by another container.' }],
+      },
+      demoUsers: [],
+    },
   ],
   compactProjects: [
     {
@@ -65,7 +97,7 @@ const overviewPayload = {
     },
   ],
   system: {
-    registry: { root: '/workspace', projectCount: 1 },
+    registry: { root: '/workspace', projectCount: 2 },
     traefik: {
       state: 'running',
       composeProject: 'stackdesk-traefik',
@@ -88,6 +120,16 @@ const overviewPayload = {
         writeTokenSource: 'file',
         writeTokenFile: '/workspace/.dev-workspace/portal-write-token',
         writeTokenHeader: 'X-StackDesk-Write-Token',
+      },
+      operations: {
+        autoRecovery: {
+          enabled: false,
+          readOnlyBlocked: false,
+          intervalMs: 60000,
+          startDelayMs: 15000,
+          source: 'default',
+          started: false,
+        },
       },
     },
     recipes: [
@@ -153,6 +195,27 @@ const activityPayload = {
   truncated: 0,
 };
 
+const recoveryPayload = {
+  schemaVersion: 1,
+  dryRun: true,
+  command: 'recover',
+  summary: {
+    actionCount: 0,
+    recoverableCount: 0,
+    projectCount: 1,
+    commandCount: 0,
+    ready: true,
+  },
+  risk: 'low',
+  ready: true,
+  traefik: { state: 'running' },
+  projects: [],
+  actions: [],
+  commands: [],
+  warnings: [],
+  autoRecovery: overviewPayload.system.portal.operations.autoRecovery,
+};
+
 const mimeTypes = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
@@ -167,10 +230,10 @@ function loadPlaywright() {
   } catch (error) {
     throw new Error([
       `Unable to load ${playwrightPackage}.`,
-      'Install Playwright outside the default dependency tree or point STACKDESK_PLAYWRIGHT_PACKAGE at an existing package path.',
+      'Run pnpm install --frozen-lockfile, then install the screenshot browser with pnpm exec playwright install chromium.',
+      'You can still point STACKDESK_PLAYWRIGHT_PACKAGE at another installed Playwright package when maintaining screenshots from a shared toolchain.',
       'Example:',
-      '  STACKDESK_PLAYWRIGHT_PACKAGE=/path/to/node_modules/playwright \\',
-      '  STACKDESK_PLAYWRIGHT_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \\',
+      '  pnpm exec playwright install chromium',
       '  pnpm run portal:screenshots',
       '',
       error.message,
@@ -187,6 +250,10 @@ const server = http.createServer(async (request, response) => {
     }
     if (url.pathname === '/api/auth/status') {
       sendJson(response, overviewPayload.system.portal.auth ?? { enabled: true, hasUsers: true, session: null });
+      return;
+    }
+    if (url.pathname === '/api/recovery') {
+      sendJson(response, recoveryPayload);
       return;
     }
     if (url.pathname === '/api/projects/demo-api/backups') {
@@ -339,16 +406,20 @@ try {
   const desktop = { width: 1280, height: 720 };
   const environmentDesktop = { width: 1280, height: 1100 };
   const mobile = { width: 390, height: 844 };
+  const narrowMobile = { width: 320, height: 700 };
+  const tablet = { width: 768, height: 1024 };
   const readmeDesktop = { width: 1440, height: 900 };
 
   await capture(page, baseUrl, 'mobile-dashboard.png', mobile, null, { language: 'es' });
+  await capture(page, baseUrl, 'mobile-narrow-dashboard.png', narrowMobile, null, { language: 'es' });
+  await capture(page, baseUrl, 'tablet-dashboard.png', tablet, null, { language: 'es' });
   await capture(page, baseUrl, 'environment-desktop.png', environmentDesktop, async (target) => {
-    await target.locator('button[data-system-action="environment-detail"]').click();
+    await target.locator('#attention-rail button[data-system-action="environment-detail"]').click();
     await target.locator('#detail-title').waitFor();
     await target.locator('#detail-body').getByText('Token escritura').waitFor();
   }, { language: 'es' });
   await capture(page, baseUrl, 'environment-mobile.png', mobile, async (target) => {
-    await target.locator('button[data-system-action="environment-detail"]').click();
+    await target.locator('#attention-rail button[data-system-action="environment-detail"]').click();
     await target.locator('#detail-title').waitFor();
     await target.locator('#detail-body').getByText('Token escritura').waitFor();
     await target.locator('#detail-body').evaluate((node) => { node.scrollTop = node.scrollHeight; });
@@ -384,7 +455,7 @@ try {
       await target.locator('#detail-body').getByText(language === 'en' ? 'Backups available' : 'Backups disponibles').waitFor();
     }, { language, subdir: language });
     await capture(page, baseUrl, 'environment.png', readmeDesktop, async (target) => {
-      await target.locator('button[data-system-action="environment-detail"]').click();
+      await target.locator('#attention-rail button[data-system-action="environment-detail"]').click();
       await target.locator('#detail-title').waitFor();
       await target.locator('#detail-body').getByText(language === 'en' ? 'Write token' : 'Token escritura').waitFor();
     }, { language, subdir: language });

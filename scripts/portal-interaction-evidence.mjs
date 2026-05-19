@@ -263,6 +263,7 @@ function createDocument() {
     'projects',
     'summary',
     'system-panel',
+    'attention-rail',
     'project-count',
     'project-search',
     'project-state-filter',
@@ -301,11 +302,23 @@ function createDocument() {
     'pause-refresh',
     'infra-start',
     'scan-path',
+    'main',
   ];
 
   for (const id of idNames) {
     elements.set(id, new FakeElement(id, elements));
   }
+
+  const viewButtons = ['projects', 'actions', 'add', 'settings'].map((view) => {
+    const element = new FakeElement(`nav-${view}`, elements);
+    element.dataset = { viewTarget: view };
+    return element;
+  });
+  const viewPanels = ['projects', 'actions', 'add', 'settings'].map((view) => {
+    const element = new FakeElement(`panel-${view}`, elements);
+    element.dataset = { viewPanel: view };
+    return element;
+  });
 
   return {
     elements,
@@ -313,6 +326,9 @@ function createDocument() {
       return new FakeElement(tagName, elements);
     },
     querySelector(selector) {
+      if (selector === 'main') {
+        return elements.get('main');
+      }
       if (!selector.startsWith('#')) {
         throw new Error(`Unsupported selector in portal interaction harness: ${selector}`);
       }
@@ -321,6 +337,15 @@ function createDocument() {
         throw new Error(`Unknown element id in portal interaction harness: ${selector}`);
       }
       return elements.get(id);
+    },
+    querySelectorAll(selector) {
+      if (selector === '[data-view-target]') {
+        return viewButtons;
+      }
+      if (selector === '[data-view-panel]') {
+        return viewPanels;
+      }
+      throw new Error(`Unsupported selectorAll in portal interaction harness: ${selector}`);
     },
   };
 }
@@ -871,18 +896,15 @@ check('workspace health is lazy on boot', !fetchCalls.includes('/api/doctor'), {
 check('workspace health starts idle', systemPanel.innerHTML.includes('Diagnostico') && systemPanel.innerHTML.includes('Sin ejecutar'));
 check('recovery center shows manual auto-recovery default', systemPanel.innerHTML.includes('Auto manual') && systemPanel.innerHTML.includes('Autorecuperacion desactivada'));
 check('external Docker published ports are visible', systemPanel.innerHTML.includes('Puertos Docker externos') && systemPanel.innerHTML.includes(':8088') && systemPanel.innerHTML.includes('legacy-web/web'));
-check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 copias'));
-check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('copias'));
-check('project card actions expose contextual accessible names', projectsEl.innerHTML.includes('aria-label="Logs de Demo API"') && projectsEl.innerHTML.includes('aria-label="Detalle de Demo API"') && projectsEl.innerHTML.includes('aria-label="Verificar URLs de Demo API"') && projectsEl.innerHTML.includes('aria-labelledby="project-title-demo-api"'));
+check('project list is the default operational view', projectsEl.innerHTML.includes('role="table"') && projectsEl.innerHTML.includes('Lista operativa de proyectos') && projectsEl.innerHTML.includes('aria-label="Logs de Demo API"') && projectsEl.innerHTML.includes('aria-label="Detalle de Demo API"') && projectsEl.innerHTML.includes('cell-label'));
 document.elements.get('project-search').value = 'demo';
 await document.elements.get('project-search').dispatch('input');
 check('project filters render an active summary chip', document.elements.get('project-count').innerHTML.includes('filter-summary') && document.elements.get('project-count').innerHTML.includes('Busqueda: demo'));
 document.elements.get('project-search').value = '';
 await document.elements.get('project-search').dispatch('input');
 await document.elements.get('project-view-toggle').dispatch('click');
-check('compact project list keeps table semantics and inline insights', projectsEl.innerHTML.includes('role="table"') && projectsEl.innerHTML.includes('role="columnheader"') && projectsEl.innerHTML.includes('role="cell"') && projectsEl.innerHTML.includes('list-insight'));
-await document.elements.get('project-view-toggle').dispatch('click');
-check('project card groups separate operation from inspection actions', projectsEl.innerHTML.includes('project-action-group') && projectsEl.innerHTML.includes('Operar') && projectsEl.innerHTML.includes('Inspeccionar'));
+check('project cards stay available as secondary view', projectsEl.innerHTML.includes('project-card-summary') && projectsEl.innerHTML.includes('1 copias') && projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('aria-labelledby="project-title-demo-api"'));
+check('project card keeps destructive actions out of the primary surface', projectsEl.innerHTML.includes('aria-label="Logs de Demo API"') && projectsEl.innerHTML.includes('aria-label="Detalle y acciones de Demo API"') && !projectsEl.innerHTML.includes('>Parar</button>') && !projectsEl.innerHTML.includes('>Reiniciar</button>'));
 
 const autoRecoveryConfigButton = renderedSystemButton(systemPanel, 'recovery-config', 'Configurar auto');
 check('recovery center exposes UI auto-recovery configuration', Boolean(autoRecoveryConfigButton), {

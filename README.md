@@ -31,7 +31,7 @@ It is built for local machines or private admin servers that keep several projec
 
 ![Entorno local de StackDesk en español](docs/assets/screenshots/es/environment.png)
 
-Additional committed evidence: [empty workspace](docs/assets/screenshots/empty-workspace.png), [onboarding preview](docs/assets/screenshots/onboarding-preview.png), [logs](docs/assets/screenshots/logs-desktop.png) and [mobile dashboard](docs/assets/screenshots/mobile-dashboard.png).
+Additional committed evidence: [empty workspace](docs/assets/screenshots/empty-workspace.png), [onboarding preview](docs/assets/screenshots/onboarding-preview.png), [logs](docs/assets/screenshots/logs-desktop.png), [mobile dashboard](docs/assets/screenshots/mobile-dashboard.png), [narrow mobile dashboard](docs/assets/screenshots/mobile-narrow-dashboard.png) and [tablet dashboard](docs/assets/screenshots/tablet-dashboard.png).
 
 ## Why StackDesk
 

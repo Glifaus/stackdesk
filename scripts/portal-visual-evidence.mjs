@@ -15,6 +15,8 @@ const screenshotFiles = [
   { filePath: path.join(screenshotDir, 'logs-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'logs-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
   { filePath: path.join(screenshotDir, 'mobile-dashboard.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
+  { filePath: path.join(screenshotDir, 'mobile-narrow-dashboard.png'), minWidth: 320, minHeight: 700, minSize: 25000 },
+  { filePath: path.join(screenshotDir, 'tablet-dashboard.png'), minWidth: 760, minHeight: 900, minSize: 40000 },
   { filePath: path.join(screenshotDir, 'en', 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'en', 'project-detail.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'en', 'environment.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
@@ -85,7 +87,7 @@ for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 
 }
 
 const styles = readText('dev-portal/public/styles.css');
-for (const selector of ['.empty-workspace', '.attention-panel', '.action-center-list', '.doctor-panel', '.docker-port-panel', '.folder-browser', '.glossary-grid', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.activity-list', '.logs-viewer', '.switch-preview', '.switch-command-card', '.ai-panel', '.project-card', '.project-action-group', '.filter-summary', '.list-insight', '.detail-dialog', '.environment-grid', '@media (max-width: 980px)', '@media (max-width: 760px)']) {
+for (const selector of ['.app-nav', '.view-panel', '.workspace-grid', '.attention-rail', '.settings-grid', '.empty-workspace', '.attention-panel', '.action-center-list', '.doctor-panel', '.docker-port-panel', '.folder-browser', '.glossary-grid', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.activity-list', '.logs-viewer', '.switch-preview', '.switch-command-card', '.ai-panel', '.project-card', '.project-card-summary', '.filter-summary', '.list-insight', '.detail-nav', '.detail-dialog', '.environment-grid', '@media (max-width: 980px)', '@media (max-width: 760px)']) {
   check(`css contract ${selector}`, styles.includes(selector), { selector });
 }
 

@@ -1,8 +1,13 @@
 const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 
 const projectsEl = $('#projects');
 const summaryEl = $('#summary');
 const systemPanel = $('#system-panel');
+const attentionRail = $('#attention-rail');
+const mainEl = $('main');
+const navButtons = $$('[data-view-target]');
+const viewPanels = $$('[data-view-panel]');
 const projectCountEl = $('#project-count');
 const projectSearchInput = $('#project-search');
 const projectStateFilter = $('#project-state-filter');
@@ -474,6 +479,9 @@ const COPY_PATTERNS = {
   ],
 };
 
+const UI_STORAGE_VERSION = '2026-05-operations-ui';
+const uiPreferences = initializeUiPreferences();
+
 let currentLanguage = detectLanguage();
 
 const state = {
@@ -488,7 +496,7 @@ const state = {
     state: '',
     recipe: '',
     attention: false,
-    view: safeStorageGet('stackdesk.projectView') || 'cards',
+    view: uiPreferences.projectView,
   },
   paused: false,
   loading: false,
@@ -505,6 +513,7 @@ const state = {
   doctorError: null,
   auth: null,
   folderBrowser: null,
+  currentView: uiPreferences.currentView,
 };
 
 let refreshTimer = null;
@@ -546,6 +555,21 @@ function safeStorageSet(key, value) {
   } catch {
     // Local storage may be disabled; language still works for the current page.
   }
+}
+
+function initializeUiPreferences() {
+  const storedVersion = safeStorageGet('stackdesk.uiVersion');
+  if (storedVersion !== UI_STORAGE_VERSION) {
+    safeStorageSet('stackdesk.projectView', 'list');
+    safeStorageSet('stackdesk.currentView', 'projects');
+    safeStorageSet('stackdesk.uiVersion', UI_STORAGE_VERSION);
+    return { projectView: 'list', currentView: 'projects' };
+  }
+
+  return {
+    projectView: safeStorageGet('stackdesk.projectView') || 'list',
+    currentView: safeStorageGet('stackdesk.currentView') || 'projects',
+  };
 }
 
 function setLanguage(language, options = {}) {
@@ -950,7 +974,7 @@ function capabilityLabel(value) {
 
 function renderSummary() {
   const summary = state.summary;
-  const projects = state.projects;
+  const projects = state.allProjects.length ? state.allProjects : state.projects;
   const byState = summary?.projectsByState ?? {};
   const attention = attentionItems().length;
   const traefikState = state.system?.traefik?.state ?? 'unknown';
@@ -972,6 +996,22 @@ function metricCard(label, value, note, tone) {
       <span class="metric-note">${escapeHtml(note)}</span>
     </article>
   `;
+}
+
+function setView(view, options = {}) {
+  const nextView = viewPanels.some((panel) => panel.dataset.viewPanel === view) ? view : 'projects';
+  state.currentView = nextView;
+  safeStorageSet('stackdesk.currentView', nextView);
+  for (const panel of viewPanels) {
+    panel.classList.toggle('is-active', panel.dataset.viewPanel === nextView);
+  }
+  for (const button of navButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.viewTarget === nextView));
+  }
+  if (!options.silent) {
+    const panel = viewPanels.find((item) => item.dataset.viewPanel === nextView);
+    panel?.scrollIntoView({ block: 'start' });
+  }
 }
 
 function renderSystem() {
@@ -1008,6 +1048,61 @@ function renderSystem() {
       ${renderWorkspaceHealth()}
     </div>
   `;
+}
+
+function renderAttentionRail() {
+  if (!attentionRail) {
+    return;
+  }
+
+  const items = attentionItems();
+  const recovery = state.recovery;
+  const autoRecovery = recovery?.autoRecovery ?? state.system?.portal?.operations?.autoRecovery ?? null;
+  const externalPorts = state.system?.docker?.externalPublishedPorts;
+  const visibleItems = items.slice(0, 5);
+
+  attentionRail.innerHTML = `
+    <div class="rail-card rail-head-card" data-tone="${escapeHtml(items.length ? 'partial' : 'running')}">
+      <div>
+        <span class="eyebrow">Atención ahora</span>
+        <strong>${escapeHtml(items.length ? `${items.length} acciones` : 'Sin incidencias')}</strong>
+      </div>
+      <button class="button secondary tiny" data-view-target="actions" type="button">Ver todo</button>
+    </div>
+    ${visibleItems.length ? `
+      <div class="rail-list">
+        ${visibleItems.map((item) => `
+          <article class="rail-item" data-tone="${escapeHtml(item.tone)}">
+            <span>${escapeHtml(item.category ?? 'Aviso')}</span>
+            <strong>${escapeHtml(item.title)}</strong>
+            <small>${escapeHtml(item.detail)}</small>
+            ${renderActionCenterButtons(item)}
+          </article>
+        `).join('')}
+      </div>
+    ` : `
+      <div class="rail-empty">
+        <strong>Workspace limpio</strong>
+        <span>No hay acciones pendientes en el inventario actual.</span>
+      </div>
+    `}
+    <div class="rail-card">
+      <span class="eyebrow">Recovery</span>
+      <strong>${escapeHtml(recovery?.summary?.recoverableCount ?? 0)} recuperables</strong>
+      <small>${escapeHtml(autoRecovery?.enabled ? `Auto cada ${formatDurationMs(autoRecovery.intervalMs)}` : 'Manual por defecto')}</small>
+      <div class="rail-actions">
+        <button class="button secondary tiny" data-system-action="recovery-refresh" type="button">Analizar</button>
+        <button class="button secondary tiny" data-system-action="recovery-config" type="button">Configurar</button>
+      </div>
+    </div>
+    <div class="rail-card">
+      <span class="eyebrow">Docker</span>
+      <strong>${escapeHtml(externalPorts?.count ?? 0)} puertos externos</strong>
+      <small>${escapeHtml(externalPorts?.ok === false ? 'Docker sin lectura' : 'Fuera del registro StackDesk')}</small>
+      <button class="button secondary tiny" data-system-action="environment-detail" type="button">Entorno</button>
+    </div>
+  `;
+  applyLanguage(attentionRail);
 }
 
 function renderRecoveryCenter() {
@@ -1629,6 +1724,7 @@ function systemLink(label, url) {
 }
 
 function renderProjects() {
+  projectsEl.classList.toggle('is-list', state.projectFilters.view === 'list');
   if (!state.projects.length) {
     projectsEl.innerHTML = renderEmptyState();
     projectCountEl.innerHTML = renderProjectCountLabel(state.allProjects.length
@@ -1638,7 +1734,6 @@ function renderProjects() {
   }
 
   projectCountEl.innerHTML = renderProjectCountLabel(`${state.projects.length}/${state.allProjects.length || state.projects.length} proyectos visibles.`);
-  projectsEl.classList.toggle('is-list', state.projectFilters.view === 'list');
   projectsEl.innerHTML = state.projectFilters.view === 'list'
     ? renderProjectList(state.projects)
     : state.projects.map(renderProjectCard).join('');
@@ -1734,12 +1829,13 @@ function applyProjectFiltersFromControls() {
 
 function renderProjectList(projects) {
   return `
-    <div class="project-list-table" role="table" aria-label="Lista compacta de proyectos">
+    <div class="project-list-table" role="table" aria-label="Lista operativa de proyectos">
       <div class="project-list-row project-list-head" role="row">
         <span role="columnheader">Proyecto</span>
         <span role="columnheader">Estado</span>
-        <span role="columnheader">Servicios</span>
+        <span role="columnheader">URL</span>
         <span role="columnheader">HTTP</span>
+        <span role="columnheader">Backup</span>
         <span role="columnheader">Acciones</span>
       </div>
       ${projects.map(renderProjectListRow).join('')}
@@ -1751,25 +1847,54 @@ function renderProjectListRow(project) {
   const activeUrl = primaryUrl(project);
   const services = project.serviceSummary ?? {};
   const evidence = project.verificationSummary;
+  const backup = project.backupSummary;
   const leadingInsight = projectInsights(project).find((insight) => insight.attention || insight.tone === 'critical' || insight.tone === 'warning')
     ?? projectInsights(project)[0];
+  const projectName = project.name ?? project.id;
   return `
     <div class="project-list-row" role="row" data-state="${escapeHtml(project.state)}">
       <span role="cell">
-        <strong>${escapeHtml(project.name ?? project.id)}</strong>
-        <small>${escapeHtml(project.id)} · ${escapeHtml(project.recipe ?? project.type)} · ${escapeHtml(project.activeMode)}</small>
+        <span class="cell-label">Proyecto</span>
+        <strong>${escapeHtml(projectName)}</strong>
+        <small>${escapeHtml(project.id)} · ${escapeHtml(project.recipe ?? project.type)} · ${escapeHtml(project.activeMode)} · ${escapeHtml(services.running ?? 0)}/${escapeHtml(services.total ?? 0)} servicios</small>
         ${leadingInsight ? `<small class="list-insight" data-tone="${escapeHtml(leadingInsight.tone)}">${escapeHtml(leadingInsight.title)} · ${escapeHtml(leadingInsight.detail)}</small>` : ''}
       </span>
-      <span role="cell"><b class="status-badge ${escapeHtml(project.state)}">${escapeHtml(stateLabel(project.state))}</b></span>
-      <span role="cell">${escapeHtml(services.running ?? 0)}/${escapeHtml(services.total ?? 0)}</span>
-      <span role="cell">${evidence ? `${escapeHtml(evidence.ok)}/${escapeHtml(evidence.total)} ok` : 'Sin evidencia'}</span>
+      <span role="cell"><span class="cell-label">Estado</span><b class="status-badge ${escapeHtml(project.state)}">${escapeHtml(stateLabel(project.state))}</b></span>
+      <span role="cell" class="list-url"><span class="cell-label">URL</span>${activeUrl ? `<a href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer">${escapeHtml(activeUrl.replace(/^https?:\/\//, ''))}</a>` : '<span>Sin URL</span>'}</span>
+      <span role="cell"><span class="cell-label">HTTP</span>${evidence ? `${escapeHtml(evidence.ok)}/${escapeHtml(evidence.total)} ok` : 'Sin evidencia'}</span>
+      <span role="cell"><span class="cell-label">Backup</span>${backup?.count ? `${escapeHtml(backup.count)} · ${escapeHtml(formatRelativeTime(backup.latestAt))}` : 'Sin backup'}</span>
       <span role="cell" class="row-actions compact-actions">
-        ${activeUrl ? `<a class="button primary tiny" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer">Abrir</a>` : actionButton(project, 'start', 'Arrancar', 'primary tiny')}
-        <button class="button secondary tiny" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verificar</button>
-        <button class="button secondary tiny" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Detalle</button>
+        <span class="cell-label">Acciones</span>
+        ${activeUrl ? `<a class="button primary tiny" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer" aria-label="${escapeHtml(`Abrir ${projectName}`)}">Abrir</a>` : actionButton(project, 'start', 'Arrancar', 'primary tiny')}
+        <button class="button secondary tiny" data-action="verify" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Verificar URLs de ${projectName}`)}">Verificar</button>
+        <button class="button secondary tiny" data-action="logs" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Logs de ${projectName}`)}">Logs</button>
+        <button class="button secondary tiny" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle de ${projectName}`)}">Detalle</button>
       </span>
     </div>
   `;
+}
+
+function formatRelativeTime(value) {
+  if (!value) {
+    return 'nunca';
+  }
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) {
+    return 'fecha desconocida';
+  }
+  const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
+  if (seconds < 60) {
+    return 'ahora';
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes}m`;
+  }
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) {
+    return `${hours}h`;
+  }
+  return `${Math.round(hours / 24)}d`;
 }
 
 function renderEmptyState() {
@@ -1836,14 +1961,7 @@ function renderProjectCard(project) {
             <span>${escapeHtml(project.id)}</span>
             <span>${escapeHtml(project.recipe ?? project.type)}</span>
             <span>${escapeHtml(project.activeMode)}</span>
-            <span>${escapeHtml(project.https ? 'https' : 'http')}</span>
-            ${project.modeStatus && !project.modeStatus.matches ? `<span>override: ${escapeHtml(project.modeStatus.detectedMode ?? 'custom')}</span>` : ''}
             <span>${escapeHtml(summary.running ?? 0)}/${escapeHtml(summary.total ?? services.length)} servicios</span>
-          </div>
-          <div class="project-meta secondary">
-            <span>${escapeHtml(project.modeStrategy ?? 'legacy-override')}</span>
-            <span>${escapeHtml(project.backupSummary?.count ?? 0)} copias</span>
-            <span>${escapeHtml(users.length)} usuarios demo</span>
           </div>
         </div>
         <span class="status-badge ${escapeHtml(project.state)}">${escapeHtml(stateLabel(project.state))}</span>
@@ -1858,29 +1976,25 @@ function renderProjectCard(project) {
         `).join('')}
       </div>
 
-      ${renderCardServiceOverview(project)}
+      <div class="project-card-summary">
+        <span>${escapeHtml(summary.running ?? 0)}/${escapeHtml(summary.total ?? services.length)} servicios activos</span>
+        <span>${escapeHtml(project.backupSummary?.count ?? 0)} copias</span>
+        <span>${escapeHtml(users.length)} usuarios demo</span>
+        ${project.modeStatus && !project.modeStatus.matches ? `<span>modo desalineado</span>` : ''}
+      </div>
 
-      ${renderProjectInsights(project)}
+      ${renderProjectInsights(project, { limit: 2 })}
       ${renderVerificationEvidence(evidence)}
 
       <div class="project-footer">
-        <div class="project-action-group">
-          <span>Operar</span>
-          <div class="row-actions">
+        <div class="row-actions primary-actions">
           ${primaryProjectAction(project, activeUrl)}
           ${project.state === 'partial' || project.state === 'stopped' ? `<button class="button primary" data-action="recover" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Recuperar ${project.name ?? project.id}`)}">Recuperar</button>` : ''}
-          ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
-          ${actionButton(project, 'stop', 'Parar', 'danger')}
-          </div>
         </div>
-        <div class="project-action-group secondary">
-          <span>Inspeccionar</span>
-          <div class="row-actions">
+        <div class="row-actions secondary-actions">
           <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Verificar URLs de ${project.name ?? project.id}`)}">Verificar</button>
-          <button class="button secondary" data-action="create-backup" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Crear backup de ${project.name ?? project.id}`)}">Backup</button>
           <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Logs de ${project.name ?? project.id}`)}">Logs</button>
-          <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle de ${project.name ?? project.id}`)}">Detalle</button>
-          </div>
+          <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle y acciones de ${project.name ?? project.id}`)}">Detalle</button>
         </div>
         ${activeUrl ? `<span class="project-meta">Principal: ${escapeHtml(activeUrl)}</span>` : ''}
       </div>
@@ -2114,6 +2228,7 @@ function renderAll() {
   renderSummary();
   renderSystem();
   renderProjects();
+  renderAttentionRail();
   const generatedAt = state.summary?.generatedAt ? new Date(state.summary.generatedAt).toLocaleTimeString() : 'ahora';
   statusLineEl.textContent = `${stateLabel(state.summary?.state)} · actualizado ${generatedAt}`;
   refreshMeter.textContent = state.paused ? 'Auto-refresh pausado' : 'Auto-refresh activo';
@@ -2122,6 +2237,7 @@ function renderAll() {
     projectViewToggle.textContent = state.projectFilters.view === 'list' ? 'Tarjetas' : 'Lista';
     projectViewToggle.setAttribute('aria-pressed', String(state.projectFilters.view === 'list'));
   }
+  setView(state.currentView, { silent: true });
   applyLanguage();
 }
 
@@ -2425,9 +2541,18 @@ function showProjectDetail(project, extra = null) {
   detailKicker.textContent = project.activeMode ?? 'Proyecto';
   detailTitle.textContent = extra?.title ? `${extra.title}: ${project.name ?? project.id}` : project.name ?? project.id;
   detailSubtitle.textContent = `${compactOptionalPath(project.path)} · ${stateLabel(project.state)}`;
+  const projectDom = domId('project-detail', project.id);
 
   detailBody.innerHTML = `
-    <section class="detail-section">
+    <nav class="detail-nav" aria-label="Secciones del proyecto">
+      <a href="#${projectDom}-summary">Resumen</a>
+      <a href="#${projectDom}-health">Salud</a>
+      <a href="#${projectDom}-backups">Backups</a>
+      <a href="#${projectDom}-activity">Actividad</a>
+      <a href="#${projectDom}-config">Config</a>
+      <a href="#${projectDom}-danger">Registro</a>
+    </nav>
+    <section class="detail-section" id="${projectDom}-summary">
       <h3>Resumen</h3>
       <div class="detail-grid">
         ${field('Estado', stateLabel(project.state))}
@@ -2444,24 +2569,28 @@ function showProjectDetail(project, extra = null) {
       </div>
       <div class="dialog-action-row">
         ${primaryProjectAction(project, primaryUrl(project))}
+        <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verificar</button>
+        <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button">Logs</button>
         ${project.state === 'partial' || project.state === 'stopped' ? `<button class="button primary" data-action="recover" data-id="${escapeHtml(project.id)}" type="button">Recuperar</button>` : ''}
         ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
         ${actionButton(project, 'stop', 'Parar', 'danger')}
+      </div>
+    </section>
+    <section class="detail-section" id="${projectDom}-health">
+      <h3>Salud y modo</h3>
+      <p class="section-copy">La verificacion HTTP ejecuta comprobaciones seguras contra las URLs configuradas del proyecto. No modifica contenedores ni archivos; guarda evidencia persistente sanitizada en el workspace.</p>
+      <div class="dialog-action-row">
         <button class="button secondary" data-action="edit-metadata" data-id="${escapeHtml(project.id)}" type="button">Editar metadata</button>
         ${actionButton(project, 'switch-traefik', 'Preview Traefik', 'secondary')}
         ${project.https ? actionButton(project, 'switch-traefik-http', 'Preview HTTP', 'secondary') : actionButton(project, 'switch-traefik-https', 'Preview HTTPS', 'secondary')}
         ${actionButton(project, 'switch-localhost', 'Preview Localhost', 'secondary')}
       </div>
-    </section>
-    <section class="detail-section">
-      <h3>Evidencia</h3>
-      <p class="section-copy">La verificacion HTTP ejecuta comprobaciones seguras contra las URLs configuradas del proyecto. No modifica contenedores ni archivos; guarda evidencia persistente sanitizada en el workspace.</p>
       ${renderProjectInsights(project, { limit: 6, density: 'detail' })}
       ${renderVerificationEvidence(verificationEvidenceFor(project))}
       ${renderHostPortExposure(project)}
       ${renderLocalhostPortConflicts(project)}
     </section>
-    <section class="detail-section">
+    <section class="detail-section" id="${projectDom}-backups">
       <h3>Backups</h3>
       <p class="section-copy">Los backups son snapshots de archivos de configuracion que StackDesk puede tocar: .env, Compose, override, Vite config y dev.project.yaml. No incluyen bases de datos ni volumenes Docker.</p>
       <div class="dialog-action-row">
@@ -2471,14 +2600,14 @@ function showProjectDetail(project, extra = null) {
         ${renderBackupHistory(project, state.backupHistory.get(project.id))}
       </div>
     </section>
-    <section class="detail-section">
+    <section class="detail-section" id="${projectDom}-activity">
       <h3>Actividad</h3>
       <p class="section-copy">Linea de tiempo de acciones registradas por StackDesk para este proyecto, con actor, resultado y duracion cuando esta disponible.</p>
       <div id="project-activity" data-project-id="${escapeHtml(project.id)}">
         ${renderProjectActivity(project, state.projectActivity.get(project.id))}
       </div>
     </section>
-    <section class="detail-section">
+    <section class="detail-section" id="${projectDom}-config">
       <h3>URLs</h3>
       <div class="url-list">
         ${urlEntries(project).map(([label, url]) => `<a class="url-button" href="${escapeHtml(url)}" target="_blank" rel="noreferrer"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(url)}</span></a>`).join('')}
@@ -2505,7 +2634,7 @@ function showProjectDetail(project, extra = null) {
         ${renderDemoUsers(project.demoUsers ?? [], project.id)}
       </div>
     </section>
-    <section class="detail-section">
+    <section class="detail-section danger-zone" id="${projectDom}-danger">
       <h3>Registro</h3>
       <p class="users-note">Desregistrar solo quita este proyecto del inventario de StackDesk. No para contenedores, no borra archivos y no elimina volumenes Docker.</p>
       <div class="dialog-action-row">
@@ -3965,8 +4094,42 @@ projectsEl.addEventListener('click', async (event) => {
   }
 });
 
+mainEl.addEventListener('click', async (event) => {
+  const viewButton = event.target.closest('[data-view-target]');
+  if (viewButton) {
+    setView(viewButton.dataset.viewTarget);
+    return;
+  }
+
+  const systemButton = event.target.closest('button[data-system-action]');
+  if (systemButton && !systemButton.closest('#system-panel')) {
+    await handleSystemAction(systemButton.dataset.systemAction, systemButton);
+    return;
+  }
+
+  const projectButton = event.target.closest('button[data-action]');
+  if (!projectButton || projectButton.closest('#projects, #detail-body, #scan-actions')) {
+    return;
+  }
+
+  projectButton.disabled = true;
+  try {
+    await handleProjectAction(projectButton.dataset.action, projectButton.dataset.id, projectButton);
+  } catch (error) {
+    showToast('Accion fallida', error.message, 'error');
+  } finally {
+    projectButton.disabled = false;
+    projectButton.classList.remove('is-loading');
+  }
+});
+
+for (const button of navButtons) {
+  button.addEventListener('click', () => setView(button.dataset.viewTarget));
+}
+
 async function handleEmptyAction(action) {
   if (action === 'focus-scan') {
+    setView('add');
     $('#scan-path').focus();
     scanForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
@@ -4554,6 +4717,7 @@ async function boot() {
   await refresh();
   const initialScanPath = new URLSearchParams(window.location.search).get('scan');
   if (initialScanPath) {
+    setView('add');
     $('#scan-path').value = initialScanPath;
     await runScan(initialScanPath);
   }

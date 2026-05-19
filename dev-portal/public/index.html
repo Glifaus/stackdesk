@@ -12,13 +12,21 @@
   <body>
     <div class="app-shell">
       <header class="topbar">
-        <div class="brand">
-          <img class="brand-icon" src="/portal-icon.svg" alt="" aria-hidden="true">
-          <div class="brand-block">
-            <span class="eyebrow">Admin local de stacks</span>
-            <h1>StackDesk</h1>
-            <p id="status-line">Inventario local de Docker Compose y Traefik.</p>
+        <div class="topbar-primary">
+          <div class="brand">
+            <img class="brand-icon" src="/portal-icon.svg" alt="" aria-hidden="true">
+            <div class="brand-block">
+              <span class="eyebrow">Admin local de stacks</span>
+              <h1>StackDesk</h1>
+              <p id="status-line">Inventario local de Docker Compose y Traefik.</p>
+            </div>
           </div>
+          <nav class="app-nav" aria-label="Vistas principales">
+            <button class="nav-button" data-view-target="projects" type="button" aria-pressed="true">Proyectos</button>
+            <button class="nav-button" data-view-target="actions" type="button" aria-pressed="false">Atención</button>
+            <button class="nav-button" data-view-target="add" type="button" aria-pressed="false">Añadir</button>
+            <button class="nav-button" data-view-target="settings" type="button" aria-pressed="false">Entorno</button>
+          </nav>
         </div>
         <div class="topbar-actions">
           <div class="language-switch" id="language-switch" role="group" aria-label="Idioma">
@@ -26,8 +34,6 @@
             <button class="language-button" data-language="es" type="button" aria-pressed="true">ES</button>
           </div>
           <button class="button secondary session-button" id="session-lock" type="button" aria-pressed="false">Entrar</button>
-          <button class="button secondary" id="glossary" type="button">Glosario</button>
-          <button class="button secondary" id="infra-start" type="button">Traefik</button>
           <button class="button secondary" id="pause-refresh" type="button" aria-pressed="false">Pausar</button>
           <button class="button primary" id="refresh" type="button">Actualizar</button>
         </div>
@@ -36,11 +42,57 @@
       <main>
         <section class="summary-grid" id="summary" aria-label="Resumen del entorno"></section>
 
-        <section class="control-panel" aria-label="Controles del portal">
+        <section class="view-panel is-active" data-view-panel="projects" aria-label="Proyectos">
+          <div class="workspace-grid">
+            <section class="projects-section" aria-label="Proyectos">
+              <div class="section-head">
+                <div>
+                  <h2>Proyectos</h2>
+                  <p id="project-count">Cargando inventario.</p>
+                </div>
+                <div class="project-toolbar" aria-label="Filtros de proyectos">
+                  <input id="project-search" class="project-search" type="search" placeholder="Buscar proyecto" aria-label="Buscar proyecto">
+                  <select id="project-state-filter" aria-label="Filtrar por estado">
+                    <option value="">Todos</option>
+                    <option value="running">Activos</option>
+                    <option value="partial">Parciales</option>
+                    <option value="stopped">Parados</option>
+                    <option value="misconfigured">Error</option>
+                  </select>
+                  <select id="project-recipe-filter" aria-label="Filtrar por receta">
+                    <option value="">Todas las recetas</option>
+                  </select>
+                  <label class="toolbar-check">
+                    <input id="project-attention-filter" type="checkbox">
+                    <span>Atención</span>
+                  </label>
+                  <button class="button secondary" id="project-view-toggle" type="button" aria-pressed="false">Lista</button>
+                  <div class="refresh-meter" id="refresh-meter">Auto-refresh activo</div>
+                </div>
+              </div>
+              <div id="projects" class="projects" aria-live="polite"></div>
+            </section>
+            <aside class="attention-rail" id="attention-rail" aria-label="Atención ahora"></aside>
+          </div>
+        </section>
+
+        <section class="view-panel" data-view-panel="actions" aria-label="Atención e infraestructura">
+          <div class="view-head">
+            <div>
+              <span class="eyebrow">Operación</span>
+              <h2>Atención e infraestructura</h2>
+              <p>Revisa recovery, diagnóstico, puertos externos y estado del workspace.</p>
+            </div>
+          </div>
+          <div class="system-panel" id="system-panel"></div>
+        </section>
+
+        <section class="view-panel" data-view-panel="add" aria-label="Añadir proyecto">
           <div class="scan-panel">
             <div>
+              <span class="eyebrow">Añadir proyecto</span>
               <h2>Registrar carpeta</h2>
-              <p>Escanea un proyecto Compose y prepara su modo Traefik o localhost.</p>
+              <p>Escanea un proyecto Compose, revisa el plan y prepara su modo Traefik o localhost.</p>
             </div>
             <form id="scan-form" class="scan-form">
               <input id="scan-path" name="path" placeholder="Pega una ruta o elige carpeta" aria-label="Ruta del proyecto">
@@ -53,37 +105,40 @@
             <div id="scan-actions" class="scan-actions" aria-live="polite"></div>
             <pre id="scan-result" class="raw-result is-hidden"></pre>
           </div>
-
-          <div class="system-panel" id="system-panel"></div>
         </section>
 
-        <section class="projects-section" aria-label="Proyectos">
-          <div class="section-head">
-            <div>
-              <h2>Proyectos</h2>
-              <p id="project-count">Cargando inventario.</p>
+        <section class="view-panel" data-view-panel="settings" aria-label="Entorno y administración">
+          <div class="settings-panel">
+            <div class="view-head">
+              <div>
+                <span class="eyebrow">Administración</span>
+                <h2>Entorno y seguridad</h2>
+                <p>Acceso rápido a configuración local, seguridad, automatización y referencias.</p>
+              </div>
             </div>
-            <div class="project-toolbar" aria-label="Filtros de proyectos">
-              <input id="project-search" class="project-search" type="search" placeholder="Buscar proyecto" aria-label="Buscar proyecto">
-              <select id="project-state-filter" aria-label="Filtrar por estado">
-                <option value="">Todos</option>
-                <option value="running">Activos</option>
-                <option value="partial">Parciales</option>
-                <option value="stopped">Parados</option>
-                <option value="misconfigured">Error</option>
-              </select>
-              <select id="project-recipe-filter" aria-label="Filtrar por receta">
-                <option value="">Todas las recetas</option>
-              </select>
-              <label class="toolbar-check">
-                <input id="project-attention-filter" type="checkbox">
-                <span>Atención</span>
-              </label>
-              <button class="button secondary" id="project-view-toggle" type="button" aria-pressed="false">Lista</button>
-              <div class="refresh-meter" id="refresh-meter">Auto-refresh activo</div>
+            <div class="settings-grid">
+              <article class="settings-card">
+                <strong>Entorno local</strong>
+                <span>Portal, Traefik, TLS, tokens, roles y rutas saneadas.</span>
+                <button class="button primary" data-system-action="environment-detail" type="button">Abrir entorno</button>
+              </article>
+              <article class="settings-card">
+                <strong>Autorecuperación</strong>
+                <span>Configura recovery manual o automático sin exponer endpoints públicos.</span>
+                <button class="button secondary" data-system-action="recovery-config" type="button">Configurar auto</button>
+              </article>
+              <article class="settings-card">
+                <strong>Infraestructura</strong>
+                <span>Arranca Traefik y la red web compartida cuando Docker esté listo.</span>
+                <button class="button secondary" id="infra-start" type="button">Arrancar Traefik</button>
+              </article>
+              <article class="settings-card">
+                <strong>Referencia</strong>
+                <span>Glosario operativo para entender estados, modos y acciones.</span>
+                <button class="button secondary" id="glossary" type="button">Glosario</button>
+              </article>
             </div>
           </div>
-          <div id="projects" class="projects" aria-live="polite"></div>
         </section>
       </main>
     </div>
