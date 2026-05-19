@@ -93,6 +93,12 @@ for (const selector of ['.app-nav', '.view-panel', '.workspace-grid', '.attentio
 check('scan preview uses page scroll instead of clipping inside an inner panel', !/\.scan-actions\s*\{[^}]*max-height/su.test(styles) && !/\.scan-actions\s*\{[^}]*overflow:\s*auto/su.test(styles), {
   selector: '.scan-actions',
 });
+check('project list exposes horizontal overflow instead of clipping actions', /\.project-list-table\s*\{[^}]*overflow-x:\s*auto/su.test(styles) && !/\.project-list-table\s*\{[^}]*overflow:\s*hidden/su.test(styles), {
+  selector: '.project-list-table',
+});
+check('project list actions column is bounded and can wrap', /\.project-list-row\s*\{[^}]*grid-template-columns:[^}]*minmax\(178px,\s*0\.95fr\)/su.test(styles) && /\.project-list-row\s*>\s*span\s*\{[^}]*min-width:\s*0/su.test(styles), {
+  selector: '.project-list-row',
+});
 
 const app = readText('dev-portal/public/app.js');
 for (const renderer of ['renderEmptyState', 'renderAttentionList', 'showActionCenter', 'renderExternalDockerPorts', 'renderExternalDockerPortsDetail', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderFolderBrowser', 'showGlossary', 'renderBackupHistory', 'renderProjectActivity', 'renderLogsViewer', 'renderSwitchPreview', 'renderRemovePreview', 'renderAiAnalysis', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {

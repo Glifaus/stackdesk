@@ -250,7 +250,13 @@ const server = http.createServer(async (request, response) => {
       return;
     }
     if (url.pathname === '/api/auth/status') {
-      sendJson(response, overviewPayload.system.portal.auth ?? { enabled: true, hasUsers: true, session: null });
+      sendJson(response, overviewPayload.system.portal.auth ?? {
+        enabled: true,
+        hasUsers: true,
+        readAuthRequired: true,
+        bootstrapTokenRequired: true,
+        session: { username: 'admin', role: 'admin' },
+      });
       return;
     }
     if (url.pathname === '/api/recovery') {
