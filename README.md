@@ -493,6 +493,7 @@ Current safeguards:
 - multi-file writes roll back already-applied file changes if a later file write fails
 - dry-run plans include sanitized diffs and rollback metadata
 - portal read APIs require a local login session or local admin token by default; the first browser login can create the initial `admin` user only after presenting the local admin token
+- the portal UI clears and hides project names, URLs, ports, services and attention items until a valid local session or admin token is present
 - portal write actions require a local login session with role permissions, or the local admin token fallback from `DEV_PORTAL_WRITE_TOKEN` or `.dev-workspace/portal-write-token`
 - single-user local installs can opt out of read login explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0`; first-admin token bootstrap can also be relaxed with `DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED=0`
 - the portal sends restrictive browser security headers, uses `HttpOnly`/`SameSite=Strict` session cookies and rate-limits failed login/token attempts

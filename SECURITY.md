@@ -44,6 +44,8 @@ The host CLI `./devctl` still talks to Docker through the user's normal Docker c
 
 StackDesk requires a local portal session or the admin token fallback for read APIs by default, including overview, logs, events and filesystem browsing. The first browser login can bootstrap an `admin` user only after presenting the local admin token by default. Single-user local installs can opt out explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0` and, if they accept the first-run risk, `DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED=0`; keep the defaults on for LAN, VPN, shared workstations and private admin hosts.
 
+The browser UI also treats unauthenticated state as sensitive: before a valid session or local admin token is present, it does not fetch overview/recovery data and clears rendered project names, URLs, ports, services, logs and attention items. The login backdrop is intentionally opaque so stale data is not visible behind the dialog.
+
 Every `POST`, `PUT`, `PATCH` or `DELETE` request also needs either a local portal session with the required role or the admin token fallback.
 
 Local portal users are stored in `.dev-workspace/portal-users.json` by default with `0600` permissions. Admins can create small local accounts with three roles:

@@ -755,6 +755,15 @@ async function fakeFetch(rawPath, options = {}) {
   const requestPath = String(rawPath);
   fetchCalls.push(requestPath);
   fetchRequests.push({ path: requestPath, options });
+  if (requestPath === '/api/auth/status') {
+    return createResponse({
+      enabled: true,
+      hasUsers: true,
+      readAuthRequired: false,
+      bootstrapTokenRequired: false,
+      session: { username: 'admin', role: 'admin' },
+    });
+  }
   if (requestPath === '/api/overview') {
     return createResponse(overviewPayload);
   }
@@ -872,6 +881,87 @@ vm.runInContext(fs.readFileSync(appPath, 'utf8'), context, {
   filename: 'dev-portal/public/app.js',
 });
 await settle();
+
+async function runLockedBootEvidence() {
+  const lockedFetchCalls = [];
+  const lockedDocument = createDocument();
+  const lockedWindow = {
+    clearInterval() {},
+    location: { href: 'http://stackdesk.test/', pathname: '/', search: '', hash: '' },
+    history: {
+      replaceState(_state, _title, nextPath) {
+        const nextUrl = new URL(nextPath, 'http://stackdesk.test');
+        lockedWindow.location.href = nextUrl.href;
+        lockedWindow.location.pathname = nextUrl.pathname;
+        lockedWindow.location.search = nextUrl.search;
+        lockedWindow.location.hash = nextUrl.hash;
+      },
+    },
+    prompt() {
+      throw new Error('Locked boot should not ask for the emergency token automatically.');
+    },
+    setInterval() {
+      return 1;
+    },
+    setTimeout() {
+      return 1;
+    },
+  };
+  async function lockedFetch(rawPath) {
+    const requestPath = String(rawPath);
+    lockedFetchCalls.push(requestPath);
+    if (requestPath === '/api/auth/status') {
+      return createResponse({
+        enabled: true,
+        hasUsers: true,
+        readAuthRequired: true,
+        bootstrapTokenRequired: true,
+        session: null,
+      });
+    }
+    if (requestPath === '/api/overview' || requestPath === '/api/recovery') {
+      return createResponse({ error: 'Portal login or local token is required' }, 401);
+    }
+    return createResponse({ error: `Unexpected locked request: ${requestPath}` }, 404);
+  }
+  const lockedContext = vm.createContext({
+    console,
+    document: lockedDocument,
+    fetch: lockedFetch,
+    window: lockedWindow,
+    URL,
+    URLSearchParams,
+    clearInterval: lockedWindow.clearInterval,
+    setInterval: lockedWindow.setInterval,
+    setTimeout: lockedWindow.setTimeout,
+    sessionStorage: {
+      getItem() { return null; },
+      removeItem() {},
+      setItem() {},
+    },
+  });
+  vm.runInContext(fs.readFileSync(appPath, 'utf8'), lockedContext, {
+    filename: 'dev-portal/public/app.js',
+  });
+  await settle();
+  const lockedProjects = lockedDocument.elements.get('projects').innerHTML;
+  const lockedSummary = lockedDocument.elements.get('summary').innerHTML;
+  const lockedAttention = lockedDocument.elements.get('attention-rail').innerHTML;
+  check('locked boot does not fetch overview before authentication', !lockedFetchCalls.includes('/api/overview') && !lockedFetchCalls.includes('/api/recovery'), {
+    calls: [...lockedFetchCalls],
+  });
+  check('locked boot opens login and hides inventory data', lockedDocument.elements.get('auth-dialog').open === true
+    && lockedProjects.includes('Inventario protegido')
+    && lockedSummary.includes('Bloqueado')
+    && lockedAttention.includes('Datos ocultos')
+    && !lockedProjects.includes('Demo API')
+    && !lockedProjects.includes('contract-api')
+    && !lockedAttention.includes(':8088'), {
+    projects: lockedProjects,
+  });
+}
+
+await runLockedBootEvidence();
 
 const systemPanel = document.elements.get('system-panel');
 const projectsEl = document.elements.get('projects');

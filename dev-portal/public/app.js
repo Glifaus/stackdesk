@@ -89,6 +89,25 @@ const COPY = {
     'Controles del portal': 'Portal controls',
     'Auto-refresh activo': 'Auto-refresh on',
     'Auto-refresh pausado': 'Auto-refresh paused',
+    'Auto-refresh bloqueado': 'Auto-refresh locked',
+    'Acceso': 'Access',
+    'Bloqueado': 'Locked',
+    'Login local requerido': 'Local login required',
+    'Ocultos hasta autenticar': 'Hidden until authenticated',
+    'Acceso requerido.': 'Access required.',
+    'Sesion requerida': 'Session required',
+    'Inventario protegido': 'Protected inventory',
+    'Seguridad': 'Security',
+    'Datos ocultos': 'Data hidden',
+    'Los proyectos, servicios, URLs, puertos y avisos no se muestran sin una sesion local valida.': 'Projects, services, URLs, ports and notices are not shown without a valid local session.',
+    'Entorno protegido': 'Protected environment',
+    'Operacion bloqueada': 'Operation locked',
+    'Inicia sesion o usa el token admin local para cargar el estado operativo.': 'Sign in or use the local admin token to load operational status.',
+    'Bloqueado · inicia sesion': 'Locked · sign in',
+    'Inicia sesion para ver el inventario local de StackDesk.': 'Sign in to view the local StackDesk inventory.',
+    'Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.': 'Session required. Projects and services are not shown until authentication.',
+    'Sesion cerrada. No se muestran proyectos ni servicios hasta autenticar.': 'Session closed. Projects and services are not shown until authentication.',
+    'Token local bloqueado. Inicia sesion para ver el inventario.': 'Local token locked. Sign in to view the inventory.',
     'Activo': 'Running',
     'Parado': 'Stopped',
     'Parcial': 'Partial',
@@ -513,6 +532,8 @@ const state = {
   doctorLoading: false,
   doctorError: null,
   auth: null,
+  locked: false,
+  lockMessage: '',
   folderBrowser: null,
   currentView: uiPreferences.currentView,
 };
@@ -684,6 +705,91 @@ function localizeAttributes(element) {
   }
 }
 
+function requiresReadAuth() {
+  return state.auth?.readAuthRequired !== false;
+}
+
+function hasReadAccess() {
+  return !requiresReadAuth() || Boolean(state.auth?.session) || hasWriteToken();
+}
+
+function clearSensitiveState() {
+  state.projects = [];
+  state.allProjects = [];
+  state.summary = null;
+  state.system = null;
+  state.events = [];
+  state.recovery = null;
+  state.lastScan = null;
+  state.lastPreview = null;
+  state.lastAiAnalysis = null;
+  state.verificationEvidence.clear();
+  state.backupHistory.clear();
+  state.projectActivity.clear();
+  state.projectLogs.clear();
+  state.demoCredentials.clear();
+  state.doctor = null;
+  state.doctorLoading = false;
+  state.doctorError = null;
+  state.folderBrowser = null;
+}
+
+function renderLockedState(message = 'Inicia sesion para ver el inventario local de StackDesk.') {
+  state.locked = true;
+  state.lockMessage = message;
+  clearSensitiveState();
+  if (detailDialog.open) {
+    detailDialog.close();
+  }
+  if (folderDialog.open) {
+    folderDialog.close();
+  }
+  summaryEl.innerHTML = [
+    metricCard('Acceso', 'Bloqueado', 'Login local requerido', 'partial'),
+    metricCard('Proyectos', '-', 'Ocultos hasta autenticar', 'stopped'),
+    metricCard('Servicios', '-', 'Ocultos hasta autenticar', 'stopped'),
+    metricCard('Traefik', '-', 'Oculto hasta autenticar', 'stopped'),
+  ].join('');
+  projectCountEl.textContent = 'Acceso requerido.';
+  projectsEl.innerHTML = `
+    <div class="locked-state" role="status">
+      <span class="eyebrow">Sesion requerida</span>
+      <h3>Inventario protegido</h3>
+      <p>${escapeHtml(message)}</p>
+    </div>
+  `;
+  attentionRail.innerHTML = `
+    <section class="attention-panel">
+      <span class="eyebrow">Seguridad</span>
+      <h3>Datos ocultos</h3>
+      <p>Los proyectos, servicios, URLs, puertos y avisos no se muestran sin una sesion local valida.</p>
+    </section>
+  `;
+  systemPanel.innerHTML = `
+    <div class="locked-state" role="status">
+      <span class="eyebrow">Entorno protegido</span>
+      <h3>Operacion bloqueada</h3>
+      <p>Inicia sesion o usa el token admin local para cargar el estado operativo.</p>
+    </div>
+  `;
+  statusLineEl.textContent = 'Bloqueado · inicia sesion';
+  refreshMeter.textContent = 'Auto-refresh bloqueado';
+  refreshMeter.classList.add('is-paused');
+  setView('projects', { silent: true });
+  applyLanguage();
+}
+
+function unlockSensitiveState() {
+  state.locked = false;
+  state.lockMessage = '';
+}
+
+function requestAuthAndRefresh() {
+  return requestAuth()
+    .then(() => refresh({ silent: true }))
+    .catch(() => {});
+}
+
 async function api(path, options = {}, retryAuth = true) {
   const method = String(options.method ?? 'GET').toUpperCase();
   const headers = {
@@ -709,15 +815,22 @@ async function api(path, options = {}, retryAuth = true) {
   const body = await response.json();
   if (!response.ok) {
     if (retryAuth && method === 'GET' && (response.status === 401 || response.status === 403) && !state.auth?.session && !storedWriteToken()) {
+      clearSensitiveState();
       await refreshAuth();
+      renderLockedState('Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.');
       await requestAuth();
       return api(path, options, false);
     }
     if (response.status === 401 || response.status === 403) {
       sessionStorage.removeItem(WRITE_TOKEN_STORAGE_KEY);
       updateWriteSessionState();
+      if (!hasReadAccess()) {
+        renderLockedState('Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.');
+      }
     }
-    throw new Error(body.error ?? 'Request failed');
+    const error = new Error(body.error ?? 'Request failed');
+    error.status = response.status;
+    throw error;
   }
   return body;
 }
@@ -2231,6 +2344,10 @@ function switchTlsOptionFromAction(action) {
 }
 
 function renderAll() {
+  if (!hasReadAccess()) {
+    renderLockedState(state.lockMessage || 'Inicia sesion para ver el inventario local de StackDesk.');
+    return;
+  }
   renderSummary();
   renderSystem();
   renderProjects();
@@ -2249,6 +2366,14 @@ function renderAll() {
 
 async function refresh(options = {}) {
   if (state.loading) {
+    return;
+  }
+
+  if (!hasReadAccess()) {
+    renderLockedState('Inicia sesion para ver el inventario local de StackDesk.');
+    if (!options.silent) {
+      requestAuthAndRefresh();
+    }
     return;
   }
 
@@ -2282,9 +2407,14 @@ async function refresh(options = {}) {
         state.verificationEvidence.delete(project.id);
       }
     }
+    unlockSensitiveState();
     renderAll();
     updateWriteSessionState();
   } catch (error) {
+    if (error.status === 401 || error.status === 403 || !hasReadAccess()) {
+      renderLockedState('Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.');
+      return;
+    }
     showToast('No se pudo refrescar', error.message, 'error');
     projectsEl.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
   } finally {
@@ -4682,19 +4812,25 @@ sessionButton.addEventListener('click', async () => {
       showToast('No se pudo cerrar sesion', error.message, 'error');
     }
     await refreshAuth();
+    renderLockedState('Sesion cerrada. No se muestran proyectos ni servicios hasta autenticar.');
     showToast('Sesion cerrada', 'Las acciones de escritura volveran a pedir acceso.', 'warning');
     return;
   }
 
   if (hasWriteToken()) {
     sessionStorage.removeItem(WRITE_TOKEN_STORAGE_KEY);
+    await refreshAuth();
     updateWriteSessionState();
+    if (!hasReadAccess()) {
+      renderLockedState('Token local bloqueado. Inicia sesion para ver el inventario.');
+    }
     showToast('Sesion bloqueada', 'Las acciones de escritura volveran a pedir el token.', 'warning');
     return;
   }
 
   try {
     await requestAuth();
+    await refresh({ silent: true });
     showToast('Sesion local', 'Acciones desbloqueadas para tu rol.');
   } catch (error) {
     showToast('Sesion bloqueada', error.message, 'warning');
@@ -4732,6 +4868,12 @@ async function boot() {
   applyLanguage();
   updateWriteSessionState();
   await refreshAuth();
+  if (!hasReadAccess()) {
+    renderLockedState('Inicia sesion para ver el inventario local de StackDesk.');
+    requestAuthAndRefresh();
+    startAutoRefresh();
+    return;
+  }
   await refresh();
   const initialScanPath = new URLSearchParams(window.location.search).get('scan');
   if (initialScanPath) {
