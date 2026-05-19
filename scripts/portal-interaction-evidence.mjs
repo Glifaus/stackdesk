@@ -963,6 +963,95 @@ async function runLockedBootEvidence() {
 
 await runLockedBootEvidence();
 
+async function runLogoutEvidence() {
+  const logoutFetchCalls = [];
+  const logoutDocument = createDocument();
+  const logoutWindow = {
+    clearInterval() {},
+    location: { href: 'http://stackdesk.test/', pathname: '/', search: '', hash: '' },
+    history: {
+      replaceState(_state, _title, nextPath) {
+        const nextUrl = new URL(nextPath, 'http://stackdesk.test');
+        logoutWindow.location.href = nextUrl.href;
+        logoutWindow.location.pathname = nextUrl.pathname;
+        logoutWindow.location.search = nextUrl.search;
+        logoutWindow.location.hash = nextUrl.hash;
+      },
+    },
+    prompt() {
+      throw new Error('Logout flow should use the normal login dialog, not the emergency token prompt.');
+    },
+    setInterval() {
+      return 1;
+    },
+    setTimeout() {
+      return 1;
+    },
+  };
+  let session = { username: 'admin', role: 'admin' };
+  async function logoutFetch(rawPath, options = {}) {
+    const requestPath = String(rawPath);
+    logoutFetchCalls.push(requestPath);
+    if (requestPath === '/api/auth/status') {
+      return createResponse({
+        enabled: true,
+        hasUsers: true,
+        readAuthRequired: true,
+        bootstrapTokenRequired: true,
+        session,
+      });
+    }
+    if (requestPath === '/api/auth/logout' && options.method === 'POST') {
+      session = null;
+      return createResponse({ ok: true });
+    }
+    if (requestPath === '/api/overview') {
+      return session ? createResponse(overviewPayload) : createResponse({ error: 'Portal login or local token is required' }, 401);
+    }
+    if (requestPath === '/api/recovery') {
+      return session ? createResponse(recoveryPayload) : createResponse({ error: 'Portal login or local token is required' }, 401);
+    }
+    return createResponse({ error: `Unexpected logout request: ${requestPath}` }, 404);
+  }
+  const logoutContext = vm.createContext({
+    console,
+    document: logoutDocument,
+    fetch: logoutFetch,
+    window: logoutWindow,
+    URL,
+    URLSearchParams,
+    clearInterval: logoutWindow.clearInterval,
+    setInterval: logoutWindow.setInterval,
+    setTimeout: logoutWindow.setTimeout,
+    sessionStorage: {
+      getItem() { return null; },
+      removeItem() {},
+      setItem() {},
+    },
+  });
+  vm.runInContext(fs.readFileSync(appPath, 'utf8'), logoutContext, {
+    filename: 'dev-portal/public/app.js',
+  });
+  await settle();
+  const sessionButton = logoutDocument.elements.get('session-lock');
+  check('authenticated session button names user and role without duplication', sessionButton.textContent === 'admin · rol admin', {
+    label: sessionButton.textContent,
+  });
+  await sessionButton.dispatch('click');
+  await settle();
+  const lockedProjects = logoutDocument.elements.get('projects').innerHTML;
+  check('logout returns to required login and hides inventory', logoutDocument.elements.get('auth-dialog').open === true
+    && logoutDocument.elements.get('auth-cancel').hidden === true
+    && lockedProjects.includes('Inventario protegido')
+    && !lockedProjects.includes('Demo API')
+    && logoutFetchCalls.includes('/api/auth/logout'), {
+    calls: [...logoutFetchCalls],
+    projects: lockedProjects,
+  });
+}
+
+await runLogoutEvidence();
+
 const systemPanel = document.elements.get('system-panel');
 const projectsEl = document.elements.get('projects');
 const detailDialog = document.elements.get('detail-dialog');
