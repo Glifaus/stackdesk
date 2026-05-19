@@ -67,7 +67,7 @@ const AUDIT_LOG_FILE = process.env.DEV_PORTAL_AUDIT_LOG_FILE
 const PORTAL_SETTINGS_FILE = process.env.DEV_PORTAL_SETTINGS_FILE
   ? path.resolve(process.env.DEV_PORTAL_SETTINGS_FILE)
   : path.join(STATE_DIR, 'portal-settings.json');
-const REQUIRE_READ_AUTH = parseEnvFlag(process.env.DEV_PORTAL_REQUIRE_READ_AUTH, false);
+const REQUIRE_READ_AUTH = parseEnvFlag(process.env.DEV_PORTAL_REQUIRE_READ_AUTH, true);
 const PORTAL_READ_ONLY = parseEnvFlag(process.env.DEV_PORTAL_READ_ONLY, false);
 const AUTO_RECOVERY_ENV_DEFAULTS = autoRecoveryConfigFromEnv();
 const SESSION_COOKIE = 'stackdesk_session';

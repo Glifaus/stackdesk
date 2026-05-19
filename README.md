@@ -490,8 +490,9 @@ Current safeguards:
 - writes use backups, atomic file replacement and a workspace lock
 - multi-file writes roll back already-applied file changes if a later file write fails
 - dry-run plans include sanitized diffs and rollback metadata
+- portal read APIs require a local login session or local admin token by default; the first browser login can create the initial `admin` user
 - portal write actions require a local login session with role permissions, or the local admin token fallback from `DEV_PORTAL_WRITE_TOKEN` or `.dev-workspace/portal-write-token`
-- shared/admin hosts can set `DEV_PORTAL_REQUIRE_READ_AUTH=1` to require login/token auth for read APIs too
+- single-user local installs can opt out of read login explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0`
 - the containerized portal talks to Docker through a local `docker-socket-proxy` sidecar instead of mounting the Docker socket directly
 - portal events are persisted to `.dev-workspace/portal-audit.jsonl` after sanitization
 - shared/admin hosts can set `DEV_PORTAL_READ_ONLY=1` to disable portal write actions while keeping monitoring available

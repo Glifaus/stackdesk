@@ -441,6 +441,7 @@ const overviewPayload = {
         writeTokenSource: 'file',
         writeTokenFile: '/workspace/.dev-workspace/portal-write-token',
         writeTokenHeader: 'X-StackDesk-Write-Token',
+        readAuthRequired: true,
       },
       operations: {
         autoRecovery: {

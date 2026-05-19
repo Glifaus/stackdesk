@@ -29,6 +29,8 @@ async function importPortalForWorkspace(workspace, stateDir = path.join(workspac
   process.env.DEV_PORTAL_SETTINGS_FILE = path.join(stateDir, 'portal-settings.json');
   if (options.requireReadAuth !== undefined) {
     process.env.DEV_PORTAL_REQUIRE_READ_AUTH = options.requireReadAuth ? '1' : '0';
+  } else if (!options.useDefaultReadAuth) {
+    process.env.DEV_PORTAL_REQUIRE_READ_AUTH = '0';
   }
   if (options.autoRecovery !== undefined) {
     process.env.DEV_PORTAL_AUTO_RECOVERY = options.autoRecovery ? '1' : '0';
@@ -217,6 +219,29 @@ test('portal static server rejects path traversal', async () => {
   const response = await requestServer(server, 'GET', '/%2e%2e%2fpackage.json');
   assert.equal(response.status, 403);
   assert.equal(response.body, 'Forbidden');
+});
+
+test('portal requires auth for read APIs by default', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createPortalSessionForTests, createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir, {
+    useDefaultReadAuth: true,
+  });
+  const server = createStackDeskServer();
+
+  const status = await requestServer(server, 'GET', '/api/auth/status');
+  assert.equal(status.status, 200);
+  assert.equal(JSON.parse(status.body).readAuthRequired, true);
+
+  const unauthenticated = await requestServer(server, 'GET', '/api/overview');
+  assert.equal(unauthenticated.status, 401);
+  assert.match(unauthenticated.body, /Portal login or local token is required/);
+
+  const session = createPortalSessionForTests({ username: 'viewer', role: 'viewer' });
+  const authenticated = await requestServer(server, 'GET', '/api/overview', {
+    cookie: `stackdesk_session=${session}`,
+  });
+  assert.equal(authenticated.status, 200);
 });
 
 test('portal can require auth for read APIs on shared admin hosts', async () => {

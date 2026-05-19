@@ -15,7 +15,7 @@ This note captures the manager + agent review for gaps that make StackDesk feel 
 - Onboarding apply now requires a fresh preview digest, matching switch and unregister.
 - Backups under `.dev-workspace/backups` are created as private directories and files where the OS supports POSIX modes.
 - Manual backup and restore are available through CLI and portal, with a pre-restore safety snapshot.
-- Optional read authentication is available with `DEV_PORTAL_REQUIRE_READ_AUTH=1` for shared admin hosts.
+- Read authentication is enabled by default for portal APIs; single-user local installs can opt out explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0`.
 - Portal actions are persisted to `.dev-workspace/portal-audit.jsonl` as sanitized JSONL events.
 - The containerized portal now uses a narrow `docker-socket-proxy` sidecar instead of mounting the Docker socket directly.
 

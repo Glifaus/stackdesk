@@ -14,13 +14,16 @@ function tempWorkspace() {
 async function importPortalForWorkspace(workspace, stateDir = path.join(workspace, '.state')) {
   const previousRoot = process.env.DEV_WORKSPACE_ROOT;
   const previousState = process.env.DEV_WORKSPACE_STATE_DIR;
+  const previousRequireReadAuth = process.env.DEV_PORTAL_REQUIRE_READ_AUTH;
   process.env.DEV_WORKSPACE_ROOT = workspace;
   process.env.DEV_WORKSPACE_STATE_DIR = stateDir;
+  process.env.DEV_PORTAL_REQUIRE_READ_AUTH = '0';
   try {
     return await import(`../dev-portal/server.mjs?workspace=${Date.now()}-${Math.random()}`);
   } finally {
     restoreEnv('DEV_WORKSPACE_ROOT', previousRoot);
     restoreEnv('DEV_WORKSPACE_STATE_DIR', previousState);
+    restoreEnv('DEV_PORTAL_REQUIRE_READ_AUTH', previousRequireReadAuth);
   }
 }
 
