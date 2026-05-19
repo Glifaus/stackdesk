@@ -542,3 +542,21 @@ test('portal exposes sanitized project activity from audit history', async () =>
   assert.equal(payload.events[0].durationMs, 34);
   assert.equal(JSON.stringify(payload).includes('should-not-appear'), false);
 });
+
+test('portal API error audit omits query string secrets', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir);
+  const server = createStackDeskServer();
+  const secretQuery = encodeURIComponent(JSON.stringify({ password: 'plain-secret-query' }));
+
+  const response = await requestServer(server, 'GET', `/api/projects/missing/metadata-preview?updates=${secretQuery}`);
+  assert.notEqual(response.status, 200);
+
+  const auditPath = path.join(stateDir, 'portal-audit.jsonl');
+  const audit = fs.readFileSync(auditPath, 'utf8');
+  assert.match(audit, /api\.error/u);
+  assert.equal(audit.includes('/api/projects/missing/metadata-preview'), true);
+  assert.equal(audit.includes('plain-secret-query'), false);
+  assert.equal(audit.includes('updates='), false);
+});

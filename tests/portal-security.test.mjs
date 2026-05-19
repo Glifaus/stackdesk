@@ -8,6 +8,7 @@ import {
   createPortalPasswordHash,
   createPortalSessionForTests,
   ensurePortalWriteToken,
+  redactRuntimeOutput,
   sanitizeEventDetails,
   verifyPortalPassword,
   verifyPortalWriteToken,
@@ -143,4 +144,19 @@ test('portal event sanitization removes secret-bearing keys', () => {
       visible: 'safe',
     },
   });
+});
+
+test('portal runtime output redacts secret-like log lines', () => {
+  const output = redactRuntimeOutput([
+    'api | API_TOKEN=super-secret-token',
+    'api | DATABASE_PASSWORD=super-secret-password',
+    'api | https://user:pass@example.test/private',
+    'api | Authorization: Bearer secret-bearer',
+  ].join('\n'));
+
+  assert.equal(output.includes('super-secret-token'), false);
+  assert.equal(output.includes('super-secret-password'), false);
+  assert.equal(output.includes('user:pass'), false);
+  assert.equal(output.includes('secret-bearer'), false);
+  assert.match(output, /\[redacted/u);
 });

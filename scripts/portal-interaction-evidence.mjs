@@ -830,6 +830,9 @@ async function fakeFetch(rawPath, options = {}) {
     });
   }
   if (requestPath === '/api/projects/demo-api/verify') {
+    if ((options.method ?? 'GET') !== 'POST') {
+      return createResponse({ error: 'Verification must use POST' }, 405);
+    }
     verifyCallCount += 1;
     return createResponse(verifyCallCount === 1 ? skippedVerifyPayload : failedVerifyPayload);
   }
@@ -857,6 +860,9 @@ const window = {
   },
   prompt() {
     throw new Error('Write token prompt should not be reached in read-only interaction evidence.');
+  },
+  confirm() {
+    return true;
   },
   setInterval() {
     return 1;
@@ -1508,7 +1514,7 @@ if (verifyButton) {
 }
 
 const verifyRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/verify');
-check('project verify endpoint is read-only', Boolean(verifyRequest) && verifyRequest.options?.method === 'GET' && !hasHeader(verifyRequest.options?.headers, 'X-StackDesk-Write-Token'), {
+check('project verify uses explicit operational POST', Boolean(verifyRequest) && verifyRequest.options?.method === 'POST', {
   request: verifyRequest,
 });
 check('skipped verification stays out of attention inbox', projectsEl.innerHTML.includes('HTTP parcial') && !systemPanel.innerHTML.includes('HTTP parcial'));

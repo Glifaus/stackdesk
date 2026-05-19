@@ -117,33 +117,38 @@ test('portal AI analyze endpoint is read-only and local-only', async () => {
   assert.equal(fs.existsSync(path.join(portalStateDir, 'projects.yaml')), false);
 });
 
-test('portal AI analyze with OpenAI requested falls back locally when no key exists', async () => {
+test('portal AI analyze stays local even when OpenAI is requested over GET', async () => {
   const previousKey = process.env.OPENAI_API_KEY;
   const previousProvider = process.env.STACKDESK_AI_PROVIDER;
   const previousProjectEnv = process.env.STACKDESK_AI_USE_PROJECT_ENV;
+  const previousFetch = globalThis.fetch;
   const projectPath = copyNodeApiFixture('node-api-ai-openai-fallback');
   const { handleApiForTests } = await portalModule;
 
-  delete process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'sk-test-secret';
   delete process.env.STACKDESK_AI_PROVIDER;
   delete process.env.STACKDESK_AI_USE_PROJECT_ENV;
+  globalThis.fetch = async () => {
+    throw new Error('Portal GET AI analysis must not call remote providers.');
+  };
 
   try {
     const response = await handleApiForTests(
       'GET',
-      `/api/projects/ai/analyze?path=${encodeURIComponent(projectPath)}&provider=openai`,
+      `/api/projects/ai/analyze?path=${encodeURIComponent(projectPath)}&provider=openai&allowProjectEnvKey=1`,
     );
 
     assert.equal(response.status, 200);
     assert.equal(response.body.command, 'ai-analyze');
     assert.equal(response.body.provider, 'local-rule-engine');
-    assert.equal(response.body.remote.ok, false);
-    assert.equal(response.body.remote.requestedProvider, 'openai');
+    assert.equal(response.body.remote, undefined);
     assert.equal(response.body.privacy.sendsProjectFiles, false);
+    assert.equal(response.body.privacy.mode, 'local-only');
   } finally {
     restoreEnv('OPENAI_API_KEY', previousKey);
     restoreEnv('STACKDESK_AI_PROVIDER', previousProvider);
     restoreEnv('STACKDESK_AI_USE_PROJECT_ENV', previousProjectEnv);
+    globalThis.fetch = previousFetch;
   }
 });
 
@@ -264,6 +269,42 @@ test('portal reveals demo credentials only through explicit admin-protected endp
     assert.equal(revealed.body.scope, 'declared-demo-users-only');
     assert.equal(revealed.body.databaseScanned, false);
     assert.equal(revealed.body.users[0].password, 'visible-only-after-admin-reveal');
+  } finally {
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
+  }
+});
+
+test('portal project verification is an operator-only POST', async () => {
+  const projectPath = copyNodeApiFixture('node-api-verify-post');
+  const { createPortalSessionForTests, handleApiForTests } = await portalModule;
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+
+  try {
+    const onboardBody = { path: projectPath, id: 'node-api-verify-post', name: 'Node Api Verify Post', mode: 'traefik', start: false };
+    const previewDigest = await onboardingPreviewDigest(handleApiForTests, onboardBody);
+    const onboard = await handleApiForTests(
+      'POST',
+      '/api/projects/onboard',
+      { 'x-stackdesk-write-token': 'test-token' },
+      { ...onboardBody, previewDigest },
+    );
+    assert.equal(onboard.status, 201);
+
+    const legacyGet = await handleApiForTests('GET', '/api/projects/node-api-verify-post/verify');
+    assert.equal(legacyGet.status, 405);
+    assert.equal(legacyGet.headers.Allow, 'POST');
+
+    const viewerSession = createPortalSessionForTests({ username: 'viewer-verify', role: 'viewer' });
+    await assert.rejects(
+      () => handleApiForTests(
+        'POST',
+        '/api/projects/node-api-verify-post/verify',
+        { origin: 'http://127.0.0.1:7777', cookie: `stackdesk_session=${viewerSession}` },
+        {},
+      ),
+      /cannot perform this action/u,
+    );
   } finally {
     restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
   }

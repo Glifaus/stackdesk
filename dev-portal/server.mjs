@@ -371,11 +371,24 @@ export function sanitizeEventDetails(value) {
 function redactEventText(value) {
   return String(value ?? '')
     .replace(/\b(https?:\/\/)([^/\s:@]+):([^@\s/]+)@/giu, '$1[redacted]@')
+    .replace(/(["']?(?:password|passwd|token|secret|api[_-]?key|credential)["']?\s*[:=]\s*)(["']?)[^"',}\s]+/giu, '$1$2[redacted]')
     .replace(/([A-Za-z0-9_]*(?:PASSWORD|TOKEN|SECRET|KEY)[A-Za-z0-9_]*\s*=\s*)(["']?)[^\s"']+/giu, '$1$2[redacted]')
     .replace(/(--(?:api-?key|token|secret|password)\s+)(["']?)[^\s"']+/giu, '$1$2[redacted]')
     .replace(/(Authorization\s*[:=]\s*)(["']?)(?:Bearer\s+)?[^\s"']+/giu, '$1$2[redacted]')
     .replace(/(Bearer\s+)[A-Za-z0-9._-]+/giu, '$1[redacted]')
     .replace(/\b(?:sk|ghp|github_pat|xox[baprs])_[A-Za-z0-9._-]+/giu, '[redacted-token]');
+}
+
+export function redactRuntimeOutput(value) {
+  return redactEventText(value);
+}
+
+function sanitizeRequestPathForEvent(rawPath = '/') {
+  try {
+    return new URL(rawPath, `http://${HOST}:${PORT}`).pathname;
+  } catch {
+    return String(rawPath ?? '/').split('?')[0] || '/';
+  }
 }
 
 function appendAuditEvent(event) {
@@ -2088,20 +2101,21 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'GET' && url.pathname === '/api/projects/ai/analyze') {
+    const requestedProvider = url.searchParams.get('provider') ?? undefined;
     const allowProjectEnvKey = url.searchParams.get('allowProjectEnvKey');
     const payload = await analyzeProjectWithAi(url.searchParams.get('path'), {
-      provider: url.searchParams.get('provider') ?? undefined,
+      provider: 'local',
       model: url.searchParams.get('model') ?? undefined,
       maxOutputTokens: url.searchParams.get('maxOutputTokens') ?? undefined,
-      allowProjectEnvKey: allowProjectEnvKey === null
-        ? undefined
-        : parseBooleanOption(allowProjectEnvKey, false, 'allowProjectEnvKey'),
+      allowProjectEnvKey: false,
     });
     recordEvent('project.ai-analyze', {
       id: payload.project?.id,
       path: payload.project?.path,
       riskCount: payload.risks?.length ?? 0,
       provider: payload.provider,
+      requestedProvider: requestedProvider ?? null,
+      allowProjectEnvKeyRequested: allowProjectEnvKey === null ? false : parseBooleanOption(allowProjectEnvKey, false, 'allowProjectEnvKey'),
       remoteOk: payload.remote?.ok ?? null,
     }, request);
     sendJson(response, 200, payload);
@@ -2184,7 +2198,15 @@ async function handleApi(request, response, url) {
     }
 
     if (request.method === 'GET' && action === 'logs') {
-      sendJson(response, 200, logsProject(projectId, url.searchParams.get('service'), url.searchParams.get('tail') ?? 200));
+      const payload = logsProject(projectId, url.searchParams.get('service'), url.searchParams.get('tail') ?? 200);
+      const stdout = redactRuntimeOutput(payload.stdout);
+      const stderr = redactRuntimeOutput(payload.stderr);
+      sendJson(response, 200, {
+        ...payload,
+        stdout,
+        stderr,
+        redacted: payload.stdout !== stdout || payload.stderr !== stderr,
+      });
       return;
     }
 
@@ -2274,6 +2296,14 @@ async function handleApi(request, response, url) {
     }
 
     if (request.method === 'GET' && action === 'verify') {
+      sendJson(response, 405, {
+        error: 'Use POST /api/projects/:id/verify to run HTTP verification.',
+      }, { Allow: 'POST' });
+      return;
+    }
+
+    if (request.method === 'POST' && action === 'verify') {
+      assertSafeWriteRequest(request, { capability: 'project:operate' });
       const checks = verifyProject(projectId, { persist: true, source: 'portal' });
       recordEvent('project.verify', { id: projectId, ...summarizeChecks(checks) }, request);
       sendJson(response, 200, checks);
@@ -2484,7 +2514,7 @@ export function createStackDeskServer() {
     } catch (error) {
       recordEvent('api.error', {
         method: request.method,
-        path: request.url,
+        path: sanitizeRequestPathForEvent(request.url),
         status: error.status ?? 500,
         message: error.message,
       }, request);

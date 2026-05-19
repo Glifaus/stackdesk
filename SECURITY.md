@@ -87,6 +87,6 @@ Portal events are kept in memory for the live dashboard and appended to `.dev-wo
 
 `devctl ai analyze` and the portal scan assistant use the local rule engine by default. No network call is made in the default mode.
 
-OpenAI support is opt-in through `--provider openai`, `provider=openai` on the API, or `STACKDESK_AI_PROVIDER=openai`. OpenAI mode sends only a redacted context pack with scan signals, detected services/ports, script metadata and local findings. StackDesk does not send `.env` contents, source files, full project paths or API keys to the provider.
+OpenAI support is opt-in through `--provider openai` in the CLI/MCP flow or `STACKDESK_AI_PROVIDER=openai` for trusted local automation. The portal HTTP scan assistant stays local-only even if a query asks for `provider=openai`, so read-only dashboard access cannot trigger remote spend or project env-key reads. OpenAI mode sends only a redacted context pack with scan signals, detected services/ports, script metadata and local findings. StackDesk does not send `.env` contents, source files, full project paths or API keys to the provider.
 
-Reading `OPENAI_API_KEY` from the scanned project's `.env` is disabled by default. Enable it only for trusted local projects with `--allow-project-env-key`, `allowProjectEnvKey=1`, or `STACKDESK_AI_USE_PROJECT_ENV=1`.
+Reading `OPENAI_API_KEY` from the scanned project's `.env` is disabled by default. Enable it only for trusted local projects with `--allow-project-env-key` or `STACKDESK_AI_USE_PROJECT_ENV=1`; the portal HTTP scan endpoint ignores `allowProjectEnvKey`.

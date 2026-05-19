@@ -830,16 +830,18 @@ async function api(path, options = {}, retryAuth = true) {
   });
   const body = await response.json();
   if (!response.ok) {
-    if (retryAuth && method === 'GET' && (response.status === 401 || response.status === 403) && !state.auth?.session && !storedWriteToken()) {
-      clearSensitiveState();
-      await refreshAuth();
-      renderLockedState('Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.');
-      await requestAuth();
-      return api(path, options, false);
-    }
     if (response.status === 401 || response.status === 403) {
       sessionStorage.removeItem(WRITE_TOKEN_STORAGE_KEY);
+      await refreshAuth().catch(() => {
+        state.auth = { ...(state.auth ?? {}), session: null };
+      });
       updateWriteSessionState();
+      if (retryAuth && method === 'GET' && !hasReadAccess()) {
+        clearSensitiveState();
+        renderLockedState('Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.');
+        await requestAuth();
+        return api(path, options, false);
+      }
       if (!hasReadAccess()) {
         renderLockedState('Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.');
       }
@@ -2649,7 +2651,10 @@ async function handleProjectAction(action, id, button) {
   }
 
   if (action === 'verify') {
-    const result = await api(`/api/projects/${encodeURIComponent(id)}/verify`);
+    const result = await api(`/api/projects/${encodeURIComponent(id)}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
     const evidence = summarizeVerification(result, project);
     state.verificationEvidence.set(id, evidence);
     renderAll();
@@ -2662,6 +2667,10 @@ async function handleProjectAction(action, id, button) {
   }
 
   if (action === 'recover') {
+    const ok = window.confirm(`Recuperar ${project?.name ?? id} ejecutara las acciones pendientes de recovery para este proyecto. No borra volumenes ni usa down -v. Continuar?`);
+    if (!ok) {
+      return;
+    }
     button?.classList.add('is-loading');
     const payload = await api(`/api/projects/${encodeURIComponent(id)}/recover`, {
       method: 'POST',
@@ -4641,10 +4650,10 @@ scanActions.addEventListener('click', async (event) => {
   }
 
   button.disabled = true;
-  try {
-    let project;
-    if (button.dataset.scanAction === 'prepare-start' || button.dataset.scanAction === 'prepare-start-https') {
-      const wantsHttps = button.dataset.scanAction === 'prepare-start-https';
+    try {
+      let project;
+      if (button.dataset.scanAction === 'prepare-start' || button.dataset.scanAction === 'prepare-start-https') {
+        const wantsHttps = button.dataset.scanAction === 'prepare-start-https';
       const previewParams = new URLSearchParams({
         path: state.lastScan.path,
         id: state.lastScan.id,
@@ -4665,12 +4674,16 @@ scanActions.addEventListener('click', async (event) => {
         start: true,
         previewDigest: preview.planDigest,
       };
-      if (wantsHttps) {
-        onboardBody.https = true;
-      }
-      project = await api('/api/projects/onboard', {
-        method: 'POST',
-        body: JSON.stringify(onboardBody),
+        if (wantsHttps) {
+          onboardBody.https = true;
+        }
+        const ok = window.confirm(`Registrar y arrancar ${state.lastScan.name}: StackDesk aplicara el preview actual y ejecutara Docker Compose. No borra volumenes. Continuar?`);
+        if (!ok) {
+          return;
+        }
+        project = await api('/api/projects/onboard', {
+          method: 'POST',
+          body: JSON.stringify(onboardBody),
       });
     } else {
       project = await api('/api/projects', {
@@ -4816,6 +4829,11 @@ async function handleSystemAction(action, button = null) {
   }
 
   if (action === 'recovery-run') {
+    const recoverableCount = state.recovery?.summary?.recoverableCount ?? (state.recovery?.actions ?? []).filter((item) => item.recoverable).length;
+    const ok = window.confirm(`Recuperar workspace ejecutara ${recoverableCount} acciones pendientes con docker compose up -d. No borra volumenes ni usa down -v. Continuar?`);
+    if (!ok) {
+      return;
+    }
     if (button) {
       button.disabled = true;
       button.classList.add('is-loading');

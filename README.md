@@ -242,6 +242,8 @@ Set `OPENAI_API_KEY` in your shell or process environment before running those c
 
 Use `STACKDESK_AI_MODEL` or `--model` for model selection, and `STACKDESK_AI_MAX_OUTPUT_TOKENS` or `--max-output-tokens` if a provider response is cut short.
 
+The portal scan assistant always uses the local rule engine from the browser/API surface. Use the CLI or MCP stdio tools for explicit remote AI reviews so a read-only dashboard request cannot spend provider credits or read project environment keys.
+
 ## MCP Server
 
 StackDesk can run as a stdio MCP server for AI clients and TUIs such as opencode, VS Code MCP clients and similar tools:
