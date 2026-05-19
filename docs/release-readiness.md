@@ -20,8 +20,9 @@ It is useful, tested and dogfooded. The release is not positioned as a public-in
 - Portal supports overview, add-project flow, folder selection, project cards, project detail, logs, verify, backup/restore history, safe unregister preview, mode-switch preview, workspace health, auth and local HTTPS.
 - Portal supports English and Spanish with an in-app language switch and committed screenshots for both languages.
 - Portal includes an environment view for workspace root, portal URLs, Traefik status, recipes, local users and write-token metadata without exposing token values, password hashes or off-workspace token-file paths.
-- Portal read APIs require a local session role or the admin token fallback by default; single-user local installs can opt out explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0`.
+- Portal read APIs require a local session role or the admin token fallback by default; first-admin bootstrap also requires the local admin token by default. Single-user local installs can opt out explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0` and `DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED=0`.
 - Portal write APIs require a local session role or the admin token fallback.
+- Portal responses include restrictive browser security headers, session cookies are hardened, and failed login/token attempts are rate-limited.
 - Demo credentials and secret-like event fields are redacted from API output. Revealing demo passwords is an explicit admin-only action.
 - Portal events are persisted to `.dev-workspace/portal-audit.jsonl` as sanitized JSONL.
 - The containerized portal talks to Docker through the bundled `docker-socket-proxy` sidecar instead of mounting `/var/run/docker.sock` directly.

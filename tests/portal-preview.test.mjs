@@ -15,15 +15,18 @@ async function importPortalForWorkspace(workspace, stateDir = path.join(workspac
   const previousRoot = process.env.DEV_WORKSPACE_ROOT;
   const previousState = process.env.DEV_WORKSPACE_STATE_DIR;
   const previousRequireReadAuth = process.env.DEV_PORTAL_REQUIRE_READ_AUTH;
+  const previousBootstrapTokenRequired = process.env.DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED;
   process.env.DEV_WORKSPACE_ROOT = workspace;
   process.env.DEV_WORKSPACE_STATE_DIR = stateDir;
   process.env.DEV_PORTAL_REQUIRE_READ_AUTH = '0';
+  process.env.DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED = '0';
   try {
     return await import(`../dev-portal/server.mjs?workspace=${Date.now()}-${Math.random()}`);
   } finally {
     restoreEnv('DEV_WORKSPACE_ROOT', previousRoot);
     restoreEnv('DEV_WORKSPACE_STATE_DIR', previousState);
     restoreEnv('DEV_PORTAL_REQUIRE_READ_AUTH', previousRequireReadAuth);
+    restoreEnv('DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED', previousBootstrapTokenRequired);
   }
 }
 
@@ -161,6 +164,7 @@ test('portal auth bootstrap login status and logout use HttpOnly sessions', asyn
   assert.match(bootstrap.headers['Set-Cookie'], /stackdesk_session=/);
   assert.match(bootstrap.headers['Set-Cookie'], /HttpOnly/);
   assert.match(bootstrap.headers['Set-Cookie'], /SameSite=Strict/);
+  assert.match(bootstrap.headers['Set-Cookie'], /Priority=High/);
   assert.equal(JSON.stringify(bootstrap.body).includes('stackdesk-secret'), false);
 
   const cookie = bootstrap.headers['Set-Cookie'].split(';')[0];
@@ -188,9 +192,10 @@ test('portal auth bootstrap login status and logout use HttpOnly sessions', asyn
   const login = await handleApiForTests(
     'POST',
     '/api/auth/login',
-    { origin: 'http://127.0.0.1:7777' },
+    { origin: 'http://127.0.0.1:7777', 'x-forwarded-proto': 'https' },
     { username: 'ops', password: 'operator-secret' },
   );
+  assert.match(login.headers['Set-Cookie'], /Secure/);
   const operatorCookie = login.headers['Set-Cookie'].split(';')[0];
   await assert.rejects(
     () => handleApiForTests('POST', '/api/auth/users', {

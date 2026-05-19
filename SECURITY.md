@@ -42,17 +42,25 @@ The host CLI `./devctl` still talks to Docker through the user's normal Docker c
 
 ## Portal Access
 
-StackDesk requires a local portal session or the admin token fallback for read APIs by default, including overview, logs, events and filesystem browsing. The first browser login can bootstrap an `admin` user. Single-user local installs can opt out explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0`, but keep the default on for LAN, VPN, shared workstations and private admin hosts.
+StackDesk requires a local portal session or the admin token fallback for read APIs by default, including overview, logs, events and filesystem browsing. The first browser login can bootstrap an `admin` user only after presenting the local admin token by default. Single-user local installs can opt out explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0` and, if they accept the first-run risk, `DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED=0`; keep the defaults on for LAN, VPN, shared workstations and private admin hosts.
 
 Every `POST`, `PUT`, `PATCH` or `DELETE` request also needs either a local portal session with the required role or the admin token fallback.
 
-Local portal users are stored in `.dev-workspace/portal-users.json` by default with `0600` permissions. The first browser login can bootstrap an `admin` user. Admins can create small local accounts with three roles:
+Local portal users are stored in `.dev-workspace/portal-users.json` by default with `0600` permissions. Admins can create small local accounts with three roles:
 
 - `admin`: configure projects, switch modes, start/stop stacks, start infra and create users.
 - `operator`: start, stop and restart projects and infra.
 - `viewer`: read-only supervision.
 
-Session cookies are opaque, `HttpOnly`, `SameSite=Strict`, local-only by default, and never returned by overview/status APIs. Passwords are hashed with per-user salts; password hashes are not exposed through API responses.
+Session cookies are opaque, `HttpOnly`, `SameSite=Strict`, `Priority=High`, local-only by default, and never returned by overview/status APIs. When the portal is reached through HTTPS or a trusted HTTPS reverse proxy, StackDesk also marks the cookie `Secure`.
+
+Failed login/bootstrap attempts and invalid admin-token attempts are rate-limited in memory. The defaults are intentionally conservative for a local/private admin surface and can be tuned with `DEV_PORTAL_LOGIN_RATE_LIMIT_MAX`, `DEV_PORTAL_TOKEN_RATE_LIMIT_MAX` and `DEV_PORTAL_AUTH_RATE_LIMIT_WINDOW_MS`. If StackDesk is behind a trusted reverse proxy and you need per-client rate limiting from forwarded IPs, set `DEV_PORTAL_TRUST_PROXY=1`.
+
+Passwords are hashed with per-user salts; password hashes are not exposed through API responses.
+
+`DEV_PORTAL_READ_ONLY=1` blocks portal writes, including first-admin bootstrap, project changes, user creation and recovery execution. Use it for shared dashboards where the portal should observe but not mutate local Docker state.
+
+The portal sends restrictive browser security headers by default: a self-only Content Security Policy, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, cross-origin isolation/resource policy headers and a locked-down Permissions Policy.
 
 The write token remains as an emergency/admin automation fallback.
 

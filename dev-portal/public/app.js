@@ -74,6 +74,7 @@ const COPY = {
     'Usa tu usuario local. El token queda como acceso de emergencia para admins.': 'Use your local user. The token remains as emergency admin access.',
     'Usa un usuario local. El token de emergencia sigue disponible para recuperacion o automatizaciones.': 'Use a local user. The emergency token remains available for recovery or automation.',
     'No hay usuarios locales. Crea el primer admin para operar StackDesk con login normal.': 'No local users exist. Create the first admin to operate StackDesk with a normal login.',
+    'No hay usuarios locales. Por seguridad, StackDesk pedira el token admin local antes de crear el primer admin.': 'No local users exist. For security, StackDesk will ask for the local admin token before creating the first admin.',
     'Usuario': 'User',
     'Rol': 'Role',
     'Password': 'Password',
@@ -733,7 +734,9 @@ async function authApi(path, options = {}) {
   });
   const body = await response.json();
   if (!response.ok) {
-    throw new Error(body.error ?? 'Auth request failed');
+    const error = new Error(body.error ?? 'Auth request failed');
+    error.status = response.status;
+    throw error;
   }
   return body;
 }
@@ -774,10 +777,13 @@ function requestAuth() {
   }
 
   const hasUsers = state.auth?.hasUsers ?? true;
+  const needsBootstrapToken = !hasUsers && Boolean(state.auth?.bootstrapTokenRequired);
   authTitle.textContent = hasUsers ? 'Entrar en StackDesk' : 'Crear admin local';
   authCopy.textContent = hasUsers
     ? 'Usa un usuario local. El token de emergencia sigue disponible para recuperacion o automatizaciones.'
-    : 'No hay usuarios locales. Crea el primer admin para operar StackDesk con login normal.';
+    : (needsBootstrapToken
+      ? 'No hay usuarios locales. Por seguridad, StackDesk pedira el token admin local antes de crear el primer admin.'
+      : 'No hay usuarios locales. Crea el primer admin para operar StackDesk con login normal.');
   authSubmit.textContent = hasUsers ? 'Entrar' : 'Crear admin';
   authPassword.value = '';
   authUsername.value = hasUsers ? (authUsername.value || 'admin') : 'admin';
@@ -4617,20 +4623,32 @@ $('#pause-refresh').addEventListener('click', (event) => {
 authForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   authSubmit.disabled = true;
+  let usedBootstrapToken = false;
   try {
     const payload = {
       username: authUsername.value.trim(),
       password: authPassword.value,
     };
-    const path = state.auth?.hasUsers === false ? '/api/auth/bootstrap' : '/api/auth/login';
+    const isBootstrap = state.auth?.hasUsers === false;
+    const path = isBootstrap ? '/api/auth/bootstrap' : '/api/auth/login';
+    const headers = {};
+    if (isBootstrap && state.auth?.bootstrapTokenRequired) {
+      headers['X-StackDesk-Write-Token'] = storedWriteToken() || getWriteToken();
+      usedBootstrapToken = true;
+    }
     await authApi(path, {
       method: 'POST',
+      headers,
       body: JSON.stringify(payload),
     });
     await refreshAuth();
     pendingAuth?.resolve();
     closeAuthDialog();
   } catch (error) {
+    if (usedBootstrapToken && (error.status === 401 || error.status === 403)) {
+      sessionStorage.removeItem(WRITE_TOKEN_STORAGE_KEY);
+      updateWriteSessionState();
+    }
     showToast('Acceso fallido', error.message, 'error');
   } finally {
     authSubmit.disabled = false;

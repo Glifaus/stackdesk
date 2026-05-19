@@ -13,24 +13,52 @@ async function importPortalForWorkspace(workspace, stateDir = path.join(workspac
   const previousRoot = process.env.DEV_WORKSPACE_ROOT;
   const previousState = process.env.DEV_WORKSPACE_STATE_DIR;
   const previousTokenFile = process.env.DEV_PORTAL_WRITE_TOKEN_FILE;
+  const previousWriteToken = process.env.DEV_PORTAL_WRITE_TOKEN;
   const previousAuditLogFile = process.env.DEV_PORTAL_AUDIT_LOG_FILE;
   const previousUsersFile = process.env.DEV_PORTAL_USERS_FILE;
   const previousSettingsFile = process.env.DEV_PORTAL_SETTINGS_FILE;
   const previousRequireReadAuth = process.env.DEV_PORTAL_REQUIRE_READ_AUTH;
+  const previousBootstrapTokenRequired = process.env.DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED;
+  const previousReadOnly = process.env.DEV_PORTAL_READ_ONLY;
   const previousAutoRecovery = process.env.DEV_PORTAL_AUTO_RECOVERY;
   const previousAutoRecoveryInterval = process.env.DEV_PORTAL_AUTO_RECOVERY_INTERVAL_MS;
   const previousAutoRecoveryDelay = process.env.DEV_PORTAL_AUTO_RECOVERY_START_DELAY_MS;
   const previousStackAutoRecovery = process.env.STACKDESK_AUTO_RECOVERY;
+  const previousLoginRateLimit = process.env.DEV_PORTAL_LOGIN_RATE_LIMIT_MAX;
+  const previousTokenRateLimit = process.env.DEV_PORTAL_TOKEN_RATE_LIMIT_MAX;
   process.env.DEV_WORKSPACE_ROOT = workspace;
   process.env.DEV_WORKSPACE_STATE_DIR = stateDir;
   process.env.DEV_PORTAL_WRITE_TOKEN_FILE = path.join(stateDir, 'portal-write-token');
+  if (options.writeToken !== undefined) {
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(process.env.DEV_PORTAL_WRITE_TOKEN_FILE, `${String(options.writeToken)}\n`, { mode: 0o600 });
+  }
+  if (options.writeToken !== undefined) {
+    process.env.DEV_PORTAL_WRITE_TOKEN = String(options.writeToken);
+  } else {
+    delete process.env.DEV_PORTAL_WRITE_TOKEN;
+  }
   process.env.DEV_PORTAL_AUDIT_LOG_FILE = path.join(stateDir, 'portal-audit.jsonl');
   process.env.DEV_PORTAL_USERS_FILE = path.join(stateDir, 'portal-users.json');
   process.env.DEV_PORTAL_SETTINGS_FILE = path.join(stateDir, 'portal-settings.json');
   if (options.requireReadAuth !== undefined) {
     process.env.DEV_PORTAL_REQUIRE_READ_AUTH = options.requireReadAuth ? '1' : '0';
+  } else if (options.useDefaultReadAuth) {
+    delete process.env.DEV_PORTAL_REQUIRE_READ_AUTH;
   } else if (!options.useDefaultReadAuth) {
     process.env.DEV_PORTAL_REQUIRE_READ_AUTH = '0';
+  }
+  if (options.bootstrapTokenRequired !== undefined) {
+    process.env.DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED = options.bootstrapTokenRequired ? '1' : '0';
+  } else if (options.useDefaultBootstrapTokenRequired) {
+    delete process.env.DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED;
+  } else {
+    process.env.DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED = '0';
+  }
+  if (options.readOnly !== undefined) {
+    process.env.DEV_PORTAL_READ_ONLY = options.readOnly ? '1' : '0';
+  } else {
+    process.env.DEV_PORTAL_READ_ONLY = '0';
   }
   if (options.autoRecovery !== undefined) {
     process.env.DEV_PORTAL_AUTO_RECOVERY = options.autoRecovery ? '1' : '0';
@@ -44,20 +72,31 @@ async function importPortalForWorkspace(workspace, stateDir = path.join(workspac
   if (options.autoRecoveryStartDelayMs !== undefined) {
     process.env.DEV_PORTAL_AUTO_RECOVERY_START_DELAY_MS = String(options.autoRecoveryStartDelayMs);
   }
+  if (options.loginRateLimitMax !== undefined) {
+    process.env.DEV_PORTAL_LOGIN_RATE_LIMIT_MAX = String(options.loginRateLimitMax);
+  }
+  if (options.tokenRateLimitMax !== undefined) {
+    process.env.DEV_PORTAL_TOKEN_RATE_LIMIT_MAX = String(options.tokenRateLimitMax);
+  }
   try {
     return await import(`../dev-portal/server.mjs?workspace=${Date.now()}-${Math.random()}`);
   } finally {
     restoreEnv('DEV_WORKSPACE_ROOT', previousRoot);
     restoreEnv('DEV_WORKSPACE_STATE_DIR', previousState);
     restoreEnv('DEV_PORTAL_WRITE_TOKEN_FILE', previousTokenFile);
+    restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousWriteToken);
     restoreEnv('DEV_PORTAL_AUDIT_LOG_FILE', previousAuditLogFile);
     restoreEnv('DEV_PORTAL_USERS_FILE', previousUsersFile);
     restoreEnv('DEV_PORTAL_SETTINGS_FILE', previousSettingsFile);
     restoreEnv('DEV_PORTAL_REQUIRE_READ_AUTH', previousRequireReadAuth);
+    restoreEnv('DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED', previousBootstrapTokenRequired);
+    restoreEnv('DEV_PORTAL_READ_ONLY', previousReadOnly);
     restoreEnv('DEV_PORTAL_AUTO_RECOVERY', previousAutoRecovery);
     restoreEnv('DEV_PORTAL_AUTO_RECOVERY_INTERVAL_MS', previousAutoRecoveryInterval);
     restoreEnv('DEV_PORTAL_AUTO_RECOVERY_START_DELAY_MS', previousAutoRecoveryDelay);
     restoreEnv('STACKDESK_AUTO_RECOVERY', previousStackAutoRecovery);
+    restoreEnv('DEV_PORTAL_LOGIN_RATE_LIMIT_MAX', previousLoginRateLimit);
+    restoreEnv('DEV_PORTAL_TOKEN_RATE_LIMIT_MAX', previousTokenRateLimit);
   }
 }
 
@@ -124,6 +163,10 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   const index = await requestServer(server, 'GET', '/');
   assert.equal(index.status, 200);
   assert.match(index.headers['Content-Type'], /text\/html/);
+  assert.match(index.headers['Content-Security-Policy'], /frame-ancestors 'none'/);
+  assert.equal(index.headers['X-Content-Type-Options'], 'nosniff');
+  assert.equal(index.headers['X-Frame-Options'], 'DENY');
+  assert.equal(index.headers['Referrer-Policy'], 'no-referrer');
   assert.match(index.body, /StackDesk/);
 
   const css = await requestServer(server, 'GET', '/styles.css');
@@ -160,6 +203,8 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
 
   const overview = await requestServer(server, 'GET', '/api/overview');
   assert.equal(overview.status, 200);
+  assert.match(overview.headers['Content-Security-Policy'], /default-src 'self'/);
+  assert.equal(overview.headers['Cache-Control'], 'no-store');
   const payload = JSON.parse(overview.body);
   const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
   assert.equal(payload.summary.totalProjects, 0);
@@ -244,6 +289,62 @@ test('portal requires auth for read APIs by default', async () => {
   assert.equal(authenticated.status, 200);
 });
 
+test('portal protects first admin bootstrap with the local token by default', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir, {
+    useDefaultReadAuth: true,
+    useDefaultBootstrapTokenRequired: true,
+    writeToken: 'bootstrap-token',
+  });
+  const server = createStackDeskServer();
+
+  const status = await requestServer(server, 'GET', '/api/auth/status');
+  assert.equal(status.status, 200);
+  const statusBody = JSON.parse(status.body);
+  assert.equal(statusBody.readAuthRequired, true);
+  assert.equal(statusBody.bootstrapTokenRequired, true);
+
+  const missingToken = await requestServer(server, 'POST', '/api/auth/bootstrap', {
+    origin: 'http://127.0.0.1:7777',
+  }, { username: 'admin', password: 'stackdesk-secret' });
+  assert.equal(missingToken.status, 401);
+  assert.match(missingToken.body, /Local admin token is required/);
+
+  const invalidToken = await requestServer(server, 'POST', '/api/auth/bootstrap', {
+    origin: 'http://127.0.0.1:7777',
+    'x-stackdesk-write-token': 'wrong-token',
+  }, { username: 'admin', password: 'stackdesk-secret' });
+  assert.equal(invalidToken.status, 403);
+  assert.match(invalidToken.body, /Write token is invalid/);
+
+  const created = await requestServer(server, 'POST', '/api/auth/bootstrap', {
+    origin: 'http://127.0.0.1:7777',
+    'x-stackdesk-write-token': 'bootstrap-token',
+  }, { username: 'admin', password: 'stackdesk-secret' });
+  assert.equal(created.status, 201);
+  assert.equal(JSON.parse(created.body).user.role, 'admin');
+  assert.match(created.headers['Set-Cookie'], /HttpOnly/);
+});
+
+test('portal read-only mode blocks first admin bootstrap', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir, {
+    requireReadAuth: false,
+    bootstrapTokenRequired: false,
+    readOnly: true,
+  });
+  const server = createStackDeskServer();
+
+  const response = await requestServer(server, 'POST', '/api/auth/bootstrap', {
+    origin: 'http://127.0.0.1:7777',
+  }, { username: 'admin', password: 'stackdesk-secret' });
+
+  assert.equal(response.status, 403);
+  assert.match(response.body, /read-only mode/);
+});
+
 test('portal can require auth for read APIs on shared admin hosts', async () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
@@ -266,6 +367,57 @@ test('portal can require auth for read APIs on shared admin hosts', async () => 
   assert.equal(authenticated.status, 200);
   const payload = JSON.parse(authenticated.body);
   assert.equal(payload.system.portal.security.readAuthRequired, true);
+});
+
+test('portal throttles failed local login attempts', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir, {
+    requireReadAuth: false,
+    loginRateLimitMax: 3,
+  });
+  const server = createStackDeskServer();
+
+  const bootstrap = await requestServer(server, 'POST', '/api/auth/bootstrap', {
+    origin: 'http://127.0.0.1:7777',
+  }, { username: 'admin', password: 'stackdesk-secret' });
+  assert.equal(bootstrap.status, 201);
+
+  const statuses = [];
+  for (let index = 0; index < 4; index += 1) {
+    const response = await requestServer(server, 'POST', '/api/auth/login', {
+      origin: 'http://127.0.0.1:7777',
+    }, { username: 'admin', password: 'wrong-password' });
+    statuses.push(response.status);
+    if (response.status === 429) {
+      assert.match(response.body, /Too many authentication attempts/);
+      assert.ok(Number(response.headers['Retry-After']) >= 1);
+    }
+  }
+  assert.deepEqual(statuses, [403, 403, 403, 429]);
+});
+
+test('portal throttles invalid admin token attempts', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir, {
+    useDefaultReadAuth: true,
+    tokenRateLimitMax: 3,
+  });
+  const server = createStackDeskServer();
+
+  const statuses = [];
+  for (let index = 0; index < 4; index += 1) {
+    const response = await requestServer(server, 'GET', '/api/overview', {
+      authorization: 'Bearer wrong-token',
+    });
+    statuses.push(response.status);
+    if (response.status === 429) {
+      assert.match(response.body, /Too many authentication attempts/);
+      assert.ok(Number(response.headers['Retry-After']) >= 1);
+    }
+  }
+  assert.deepEqual(statuses, [403, 403, 403, 429]);
 });
 
 test('portal exposes explicit auto-recovery configuration without starting it in tests', async () => {

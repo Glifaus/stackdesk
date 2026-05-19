@@ -183,6 +183,8 @@ Open:
 - Traefik dashboard: `http://traefik.test/dashboard/`
 - Traefik dashboard through HTTPS: `https://traefik.test/dashboard/`
 
+On first portal login, create the local `admin` user. If no users exist yet, StackDesk asks for the local admin token before creating that account; run `stackdesk token` to locate the token file on the machine that hosts StackDesk.
+
 Daily commands:
 
 | Command | Purpose |
@@ -490,9 +492,10 @@ Current safeguards:
 - writes use backups, atomic file replacement and a workspace lock
 - multi-file writes roll back already-applied file changes if a later file write fails
 - dry-run plans include sanitized diffs and rollback metadata
-- portal read APIs require a local login session or local admin token by default; the first browser login can create the initial `admin` user
+- portal read APIs require a local login session or local admin token by default; the first browser login can create the initial `admin` user only after presenting the local admin token
 - portal write actions require a local login session with role permissions, or the local admin token fallback from `DEV_PORTAL_WRITE_TOKEN` or `.dev-workspace/portal-write-token`
-- single-user local installs can opt out of read login explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0`
+- single-user local installs can opt out of read login explicitly with `DEV_PORTAL_REQUIRE_READ_AUTH=0`; first-admin token bootstrap can also be relaxed with `DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED=0`
+- the portal sends restrictive browser security headers, uses `HttpOnly`/`SameSite=Strict` session cookies and rate-limits failed login/token attempts
 - the containerized portal talks to Docker through a local `docker-socket-proxy` sidecar instead of mounting the Docker socket directly
 - portal events are persisted to `.dev-workspace/portal-audit.jsonl` after sanitization
 - shared/admin hosts can set `DEV_PORTAL_READ_ONLY=1` to disable portal write actions while keeping monitoring available

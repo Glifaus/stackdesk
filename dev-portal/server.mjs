@@ -68,6 +68,7 @@ const PORTAL_SETTINGS_FILE = process.env.DEV_PORTAL_SETTINGS_FILE
   ? path.resolve(process.env.DEV_PORTAL_SETTINGS_FILE)
   : path.join(STATE_DIR, 'portal-settings.json');
 const REQUIRE_READ_AUTH = parseEnvFlag(process.env.DEV_PORTAL_REQUIRE_READ_AUTH, true);
+const BOOTSTRAP_TOKEN_REQUIRED = parseEnvFlag(process.env.DEV_PORTAL_BOOTSTRAP_TOKEN_REQUIRED, REQUIRE_READ_AUTH);
 const PORTAL_READ_ONLY = parseEnvFlag(process.env.DEV_PORTAL_READ_ONLY, false);
 const AUTO_RECOVERY_ENV_DEFAULTS = autoRecoveryConfigFromEnv();
 const SESSION_COOKIE = 'stackdesk_session';
@@ -75,7 +76,30 @@ const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const PASSWORD_MIN_LENGTH = 8;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_EVENTS = 100;
+const AUTH_RATE_LIMIT_WINDOW_MS = clampInteger(process.env.DEV_PORTAL_AUTH_RATE_LIMIT_WINDOW_MS, 60_000, 60 * 60_000, 15 * 60_000);
+const LOGIN_RATE_LIMIT_MAX = clampInteger(process.env.DEV_PORTAL_LOGIN_RATE_LIMIT_MAX, 3, 100, 8);
+const TOKEN_RATE_LIMIT_MAX = clampInteger(process.env.DEV_PORTAL_TOKEN_RATE_LIMIT_MAX, 3, 200, 20);
+const TRUST_PROXY = parseEnvFlag(process.env.DEV_PORTAL_TRUST_PROXY, false);
 const SERVER_STARTED_AT = new Date();
+const SECURITY_HEADERS = Object.freeze({
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "base-uri 'none'",
+    "connect-src 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "img-src 'self' data:",
+    "object-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+  ].join('; '),
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), clipboard-read=(), clipboard-write=()',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+});
 const ROLE_CAPABILITIES = {
   viewer: new Set(['read']),
   operator: new Set(['read', 'project:operate', 'infra:operate']),
@@ -84,6 +108,7 @@ const ROLE_CAPABILITIES = {
 const locks = new Set();
 const events = [];
 const sessions = new Map();
+const authRateLimits = new Map();
 const autoRecoveryState = {
   timer: null,
   running: false,
@@ -103,6 +128,7 @@ let autoRecoveryConfig = readAutoRecoveryConfig();
 
 function sendJson(response, status, payload, headers = {}) {
   response.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     ...headers,
@@ -110,10 +136,12 @@ function sendJson(response, status, payload, headers = {}) {
   response.end(JSON.stringify(payload, null, 2));
 }
 
-function sendText(response, status, text, type = 'text/plain; charset=utf-8') {
+function sendText(response, status, text, type = 'text/plain; charset=utf-8', headers = {}) {
   response.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': type,
     'Cache-Control': 'no-store',
+    ...headers,
   });
   response.end(text);
 }
@@ -492,6 +520,7 @@ function portalStatus(request = null) {
       writeTokenFile: portalWriteToken().source === 'file' ? safeWorkspacePath(portalWriteToken().tokenFile) : null,
       writeTokenHeader: 'X-StackDesk-Write-Token',
       readAuthRequired: REQUIRE_READ_AUTH,
+      bootstrapTokenRequired: BOOTSTRAP_TOKEN_REQUIRED,
       readOnly: PORTAL_READ_ONLY,
       auditLogFile: safeWorkspacePath(AUDIT_LOG_FILE),
     },
@@ -692,6 +721,7 @@ function portalAuthStatus(request = null) {
       .map(([role, capabilities]) => [role, [...capabilities]])),
     tokenFallback: true,
     readAuthRequired: REQUIRE_READ_AUTH,
+    bootstrapTokenRequired: BOOTSTRAP_TOKEN_REQUIRED,
     session: session ? publicUser(session) : null,
     users: canManageUsers ? users.users.map(publicUser) : undefined,
   };
@@ -1452,7 +1482,14 @@ function createManagedPortalUser(body) {
 }
 
 function loginPortalUser(body) {
-  const username = validateUsername(body.username);
+  let username;
+  try {
+    username = validateUsername(body.username);
+  } catch {
+    const error = new Error('Invalid username or password.');
+    error.status = 403;
+    throw error;
+  }
   const users = readPortalUsers().users;
   const user = users.find((item) => item.username === username);
   if (!user || !verifyPortalPassword(body.password, user.passwordHash)) {
@@ -1461,6 +1498,76 @@ function loginPortalUser(body) {
     throw error;
   }
   return user;
+}
+
+function authRateLimitKeys(request, scope, subject = null) {
+  const client = clientAddressForRequest(request);
+  const keys = [`${scope}:client:${client}`];
+  if (subject) {
+    keys.push(`${scope}:subject:${client}:${String(subject).slice(0, 128)}`);
+  }
+  return keys;
+}
+
+function clientAddressForRequest(request) {
+  if (TRUST_PROXY) {
+    const forwarded = getHeader(request.headers ?? {}, 'x-forwarded-for');
+    const first = String(forwarded ?? '').split(',')[0].trim();
+    if (first) {
+      return first;
+    }
+    const realIp = getHeader(request.headers ?? {}, 'x-real-ip');
+    if (realIp) {
+      return String(realIp).trim();
+    }
+  }
+
+  const socketAddress = request?.socket?.remoteAddress || request?.connection?.remoteAddress;
+  if (socketAddress) {
+    return socketAddress;
+  }
+
+  return 'local';
+}
+
+function assertRateLimitAllowed(keys, maxAttempts) {
+  const now = Date.now();
+  for (const key of keys) {
+    const record = authRateLimits.get(key);
+    if (!record || record.expiresAt <= now) {
+      authRateLimits.delete(key);
+      continue;
+    }
+    if (record.count >= maxAttempts) {
+      const retryAfter = Math.max(1, Math.ceil((record.expiresAt - now) / 1000));
+      const error = new Error('Too many authentication attempts. Try again later.');
+      error.status = 429;
+      error.headers = { 'Retry-After': String(retryAfter) };
+      throw error;
+    }
+  }
+}
+
+function recordRateLimitFailure(keys) {
+  const now = Date.now();
+  for (const key of keys) {
+    const current = authRateLimits.get(key);
+    if (!current || current.expiresAt <= now) {
+      authRateLimits.set(key, { count: 1, expiresAt: now + AUTH_RATE_LIMIT_WINDOW_MS });
+      continue;
+    }
+    current.count += 1;
+  }
+}
+
+function clearRateLimitFailures(keys) {
+  for (const key of keys) {
+    authRateLimits.delete(key);
+  }
+}
+
+function authSubject(value) {
+  return String(value ?? '').trim().toLowerCase() || 'unknown';
 }
 
 function createPortalSession(user) {
@@ -1520,12 +1627,35 @@ function cookieValue(request, name) {
   return null;
 }
 
-function sessionCookie(sessionId) {
-  return `${SESSION_COOKIE}=${encodeURIComponent(sessionId)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
+function sessionCookie(request, sessionId) {
+  return `${SESSION_COOKIE}=${encodeURIComponent(sessionId)}; ${sessionCookieAttributes(request).join('; ')}; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
 }
 
-function expiredSessionCookie() {
-  return `${SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
+function expiredSessionCookie(request) {
+  return `${SESSION_COOKIE}=; ${sessionCookieAttributes(request).join('; ')}; Max-Age=0`;
+}
+
+function sessionCookieAttributes(request) {
+  const attributes = ['HttpOnly', 'SameSite=Strict', 'Path=/', 'Priority=High'];
+  if (isSecureRequest(request)) {
+    attributes.push('Secure');
+  }
+  return attributes;
+}
+
+function isSecureRequest(request) {
+  if (request?.socket?.encrypted) {
+    return true;
+  }
+  const forwardedProto = String(getHeader(request.headers ?? {}, 'x-forwarded-proto') ?? '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (forwardedProto === 'https') {
+    return true;
+  }
+  const forwarded = String(getHeader(request.headers ?? {}, 'forwarded') ?? '').toLowerCase();
+  return /(?:^|[;,]\s*)proto=https(?:[;,]|$)/u.test(forwarded);
 }
 
 function roleHasCapability(role, capability = 'admin') {
@@ -1605,12 +1735,16 @@ function assertPortalCapabilityRequest(request, options = {}) {
     throw error;
   }
 
+  const tokenRateKeys = authRateLimitKeys(request, 'token');
+  assertRateLimitAllowed(tokenRateKeys, TOKEN_RATE_LIMIT_MAX);
   if (!verifyPortalWriteToken(providedToken, expectedToken)) {
+    recordRateLimitFailure(tokenRateKeys);
     const error = new Error('Write token is invalid');
     error.status = 403;
     throw error;
   }
 
+  clearRateLimitFailures(tokenRateKeys);
   return { type: 'token', username: 'local-token', role: 'admin' };
 }
 
@@ -1745,21 +1879,58 @@ async function handleApi(request, response, url) {
 
   if (request.method === 'POST' && url.pathname === '/api/auth/bootstrap') {
     assertAllowedWriteOrigin(request);
+    const rateKeys = authRateLimitKeys(request, 'bootstrap');
+    assertRateLimitAllowed(rateKeys, LOGIN_RATE_LIMIT_MAX);
     const body = await readBody(request);
-    const user = bootstrapPortalUser(body);
+    let user;
+    try {
+      if (PORTAL_READ_ONLY) {
+        const error = new Error('Portal is running in read-only mode.');
+        error.status = 403;
+        throw error;
+      }
+      if (BOOTSTRAP_TOKEN_REQUIRED) {
+        assertPortalCapabilityRequest(request, {
+          capability: 'users:admin',
+          missingAuthMessage: 'Local admin token is required to create the first portal user.',
+        });
+      }
+      user = bootstrapPortalUser(body);
+      clearRateLimitFailures(rateKeys);
+    } catch (error) {
+      recordRateLimitFailure(rateKeys);
+      recordEvent('auth.bootstrap.failed', {
+        username: authSubject(body.username ?? 'admin'),
+        status: error.status ?? 400,
+      }, request);
+      throw error;
+    }
     const sessionId = createPortalSession(user);
     recordEvent('auth.bootstrap', { username: user.username, role: user.role }, request);
-    sendJson(response, 201, { user }, { 'Set-Cookie': sessionCookie(sessionId) });
+    sendJson(response, 201, { user }, { 'Set-Cookie': sessionCookie(request, sessionId) });
     return;
   }
 
   if (request.method === 'POST' && url.pathname === '/api/auth/login') {
     assertAllowedWriteOrigin(request);
     const body = await readBody(request);
-    const user = loginPortalUser(body);
+    const rateKeys = authRateLimitKeys(request, 'login', authSubject(body.username));
+    assertRateLimitAllowed(rateKeys, LOGIN_RATE_LIMIT_MAX);
+    let user;
+    try {
+      user = loginPortalUser(body);
+      clearRateLimitFailures(rateKeys);
+    } catch (error) {
+      recordRateLimitFailure(rateKeys);
+      recordEvent('auth.login.failed', {
+        username: authSubject(body.username),
+        status: error.status ?? 403,
+      }, request);
+      throw error;
+    }
     const sessionId = createPortalSession(user);
     recordEvent('auth.login', { username: user.username, role: user.role }, request);
-    sendJson(response, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(sessionId) });
+    sendJson(response, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(request, sessionId) });
     return;
   }
 
@@ -1768,7 +1939,7 @@ async function handleApi(request, response, url) {
     const user = sessionUserForRequest(request);
     recordEvent('auth.logout', { username: user?.username ?? 'unknown' }, request);
     destroyPortalSession(request);
-    sendJson(response, 200, { ok: true }, { 'Set-Cookie': expiredSessionCookie() });
+    sendJson(response, 200, { ok: true }, { 'Set-Cookie': expiredSessionCookie(request) });
     return;
   }
 
@@ -2319,7 +2490,7 @@ export function createStackDeskServer() {
       }, request);
       sendJson(response, error.status ?? 500, {
         error: error.message,
-      });
+      }, error.headers ?? {});
     }
   });
   createdServer.on('listening', startAutoRecoveryLoop);
