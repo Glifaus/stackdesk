@@ -101,6 +101,31 @@ for (const renderer of ['renderEmptyState', 'renderAttentionList', 'showActionCe
 check('ui localization contract is present', app.includes('LANGUAGE_STORAGE_KEY') && app.includes('function applyLanguage') && app.includes('function translateCopy'), {
   renderer: 'i18n',
 });
+const requiredEnglishCopy = [
+  'Atención ahora',
+  'Atención e infraestructura',
+  'Entorno y administración',
+  'Vistas principales',
+  'Filtros de proyectos',
+  'Oculto hasta autenticar',
+  'Escanea un proyecto Compose, revisa el plan y prepara su modo Traefik o localhost.',
+  'Alta guiada de proyecto',
+  'Progreso de alta',
+  'Recomendado',
+  'Registra, prepara labels y arranca el stack con URL .test local.',
+  'Recovery proyecto',
+  'Preview sin cambios',
+  'Ejecutar recovery',
+  'Autorecuperacion',
+  'Activar autorecuperacion',
+  'Flujo enfocado',
+  'Contexto del proyecto',
+  'Detalle completo',
+  'Formato usuarios: email | rol | referencia. No se aceptan passwords crudos desde este editor.',
+];
+for (const key of requiredEnglishCopy) {
+  check(`english copy covers ${key}`, app.includes(`'${key}':`), { key });
+}
 check('ui doctor warnings require attention', app.includes('function doctorNeedsAttention') && app.includes('failedWarnings ?? 0'), {
   renderer: 'renderWorkspaceHealth',
 });
