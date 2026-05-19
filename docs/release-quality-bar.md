@@ -85,8 +85,7 @@ The image smoke builds the root `Dockerfile`, starts the self-contained image wi
 Safety checks:
 
 ```sh
-rg -n "docker\\s+compose.*down.*(^|\\s)(-v|--volumes)(\\s|$)|migrate:fresh|db:wipe|DROP DATABASE" --glob '!docs/**' --glob '!.github/**' --glob '!scripts/check-supply-chain.mjs' .
-rg -n "sk-[A-Za-z0-9]{20,}|xox[baprs]-|ghp_[A-Za-z0-9]{20,}|github_pat_|OPENAI_API_KEY=.*[A-Za-z0-9]" --glob '!docs/**' --glob '!.github/**' --glob '!pnpm-lock.yaml' .
+pnpm run supply-chain:check
 ```
 
 Visual checks:
