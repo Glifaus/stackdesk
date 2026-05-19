@@ -48,5 +48,8 @@ jobs:
           docker --version
           docker compose version
 
+      - name: Install Playwright browser
+        run: pnpm exec playwright install chromium
+
       - name: Verify
         run: pnpm run verify

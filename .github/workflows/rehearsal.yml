@@ -80,6 +80,9 @@ jobs:
           docker compose version
           make --version
 
+      - name: Install Playwright browser
+        run: pnpm exec playwright install chromium
+
       - name: Verify
         env:
           STACKDESK_REHEARSAL_RUNTIME: "1"
