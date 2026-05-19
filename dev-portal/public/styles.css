@@ -505,9 +505,7 @@ input {
 .scan-actions {
   display: grid;
   gap: 12px;
-  max-height: min(680px, 72vh);
-  overflow: auto;
-  padding-right: 3px;
+  overflow: visible;
 }
 
 .scan-shell,
@@ -536,6 +534,7 @@ input {
 .scan-hero {
   align-items: flex-start;
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   justify-content: space-between;
   min-width: 0;

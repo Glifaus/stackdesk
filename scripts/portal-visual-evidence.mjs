@@ -90,6 +90,9 @@ const styles = readText('dev-portal/public/styles.css');
 for (const selector of ['.app-nav', '.view-panel', '.workspace-grid', '.attention-rail', '.settings-grid', '.empty-workspace', '.attention-panel', '.action-center-list', '.doctor-panel', '.docker-port-panel', '.folder-browser', '.glossary-grid', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.activity-list', '.logs-viewer', '.switch-preview', '.switch-command-card', '.ai-panel', '.project-card', '.project-card-summary', '.filter-summary', '.list-insight', '.detail-nav', '.detail-dialog', '.environment-grid', '@media (max-width: 980px)', '@media (max-width: 760px)']) {
   check(`css contract ${selector}`, styles.includes(selector), { selector });
 }
+check('scan preview uses page scroll instead of clipping inside an inner panel', !/\.scan-actions\s*\{[^}]*max-height/su.test(styles) && !/\.scan-actions\s*\{[^}]*overflow:\s*auto/su.test(styles), {
+  selector: '.scan-actions',
+});
 
 const app = readText('dev-portal/public/app.js');
 for (const renderer of ['renderEmptyState', 'renderAttentionList', 'showActionCenter', 'renderExternalDockerPorts', 'renderExternalDockerPortsDetail', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderFolderBrowser', 'showGlossary', 'renderBackupHistory', 'renderProjectActivity', 'renderLogsViewer', 'renderSwitchPreview', 'renderRemovePreview', 'renderAiAnalysis', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
