@@ -17,6 +17,7 @@ export const ROOT_DIR = path.resolve(process.env.DEV_WORKSPACE_ROOT ?? REPO_DIR)
 export const STATE_DIR = path.resolve(process.env.DEV_WORKSPACE_STATE_DIR ?? path.join(ROOT_DIR, '.dev-workspace'));
 export const REGISTRY_PATH = path.resolve(process.env.DEV_WORKSPACE_REGISTRY ?? path.join(STATE_DIR, 'projects.yaml'));
 export const BACKUP_DIR = path.resolve(process.env.DEV_WORKSPACE_BACKUP_DIR ?? path.join(STATE_DIR, 'backups'));
+export const HTTP_VERIFICATION_LOG = path.resolve(process.env.DEV_WORKSPACE_HTTP_VERIFICATION_LOG ?? path.join(STATE_DIR, 'http-verification.jsonl'));
 
 const DEFAULT_PRESERVE_ENV = [
   'APP_KEY',
@@ -199,9 +200,11 @@ function ensureStatePathsSafe() {
   assertPathInsideBase(STATE_DIR, ROOT_DIR, `State directory must stay inside ${ROOT_DIR}: ${STATE_DIR}`);
   assertPathInsideBase(REGISTRY_PATH, ROOT_DIR, `Registry path must stay inside ${ROOT_DIR}: ${REGISTRY_PATH}`);
   assertPathInsideBase(BACKUP_DIR, ROOT_DIR, `Backup directory must stay inside ${ROOT_DIR}: ${BACKUP_DIR}`);
+  assertPathInsideBase(HTTP_VERIFICATION_LOG, ROOT_DIR, `HTTP verification log must stay inside ${ROOT_DIR}: ${HTTP_VERIFICATION_LOG}`);
   assertRealPathInsideBase(STATE_DIR, ROOT_DIR, `State directory resolves outside ${ROOT_DIR}: ${STATE_DIR}`);
   assertRealPathInsideBase(REGISTRY_PATH, ROOT_DIR, `Registry path resolves outside ${ROOT_DIR}: ${REGISTRY_PATH}`);
   assertRealPathInsideBase(BACKUP_DIR, ROOT_DIR, `Backup directory resolves outside ${ROOT_DIR}: ${BACKUP_DIR}`);
+  assertRealPathInsideBase(HTTP_VERIFICATION_LOG, ROOT_DIR, `HTTP verification log resolves outside ${ROOT_DIR}: ${HTTP_VERIFICATION_LOG}`);
 }
 
 function defaultRegistry() {
@@ -3562,6 +3565,130 @@ export function prepareProject(projectId, options = {}) {
   });
 }
 
+export function previewProjectMetadataUpdate(projectId, updates = {}) {
+  const { project } = loadProject(projectId);
+  const updated = projectWithMetadataUpdates(project, updates);
+  return createOperationPlan('metadata-update', {
+    writes: planProjectMetadataWrites(updated),
+    warnings: ['Only StackDesk metadata is updated. Containers are not started, stopped or recreated.'],
+  });
+}
+
+export function updateProjectMetadata(projectId, updates = {}, options = {}) {
+  const { project } = loadProject(projectId);
+  const updated = projectWithMetadataUpdates(project, updates);
+  if (isDryRun(options)) {
+    return previewProjectMetadataUpdate(projectId, updates);
+  }
+
+  return withWorkspaceLock(() => {
+    backupProject(project, 'metadata-update');
+    executePlannedWrites(planProjectMetadataWrites(updated), options);
+    return updated;
+  });
+}
+
+function planProjectMetadataWrites(project) {
+  return [
+    {
+      action: 'write',
+      path: path.join(project.path, 'dev.project.yaml'),
+      exists: fs.existsSync(path.join(project.path, 'dev.project.yaml')),
+      content: manifestYamlContent(project),
+    },
+    {
+      action: 'upsert',
+      path: REGISTRY_PATH,
+      exists: fs.existsSync(REGISTRY_PATH),
+      content: registryYamlContent(registryWithUpdatedProject(project)),
+    },
+  ];
+}
+
+function projectWithMetadataUpdates(project, updates = {}) {
+  const next = {
+    ...project,
+    ...(updates.name !== undefined ? { name: normalizeDisplayName(updates.name) } : {}),
+    ...(updates.urls !== undefined ? { urls: normalizeProjectUrls(updates.urls) } : {}),
+    ...(updates.localhostPorts !== undefined ? { localhostPorts: normalizeLocalhostPorts(updates.localhostPorts) } : {}),
+    ...(updates.demoUsers !== undefined ? { demoUsers: normalizeDemoUsers(updates.demoUsers) } : {}),
+  };
+  return normalizeProject(next);
+}
+
+function normalizeDisplayName(value) {
+  const text = compactText(value, 120).trim();
+  if (!text) {
+    throw new Error('Project name cannot be empty.');
+  }
+  return text;
+}
+
+function normalizeProjectUrls(urls) {
+  if (!urls || typeof urls !== 'object' || Array.isArray(urls)) {
+    throw new Error('Project URLs must be an object.');
+  }
+  return Object.fromEntries(Object.entries(urls)
+    .map(([label, url]) => [compactText(label, 80).trim(), normalizeProjectUrl(url)])
+    .filter(([label, url]) => label && url));
+}
+
+function normalizeProjectUrl(value) {
+  const text = compactText(value, 500).trim();
+  if (!text) {
+    return '';
+  }
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    throw new Error(`Project URL must be a valid URL: ${text}`);
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error(`Project URL must use http or https: ${text}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Project URLs must not include embedded credentials.');
+  }
+  return parsed.toString().replace(/\/$/u, '');
+}
+
+function normalizeLocalhostPorts(ports) {
+  if (!ports || typeof ports !== 'object' || Array.isArray(ports)) {
+    throw new Error('Localhost ports must be an object.');
+  }
+  return Object.fromEntries(Object.entries(ports)
+    .filter(([key, value]) => key && value !== '' && value !== null && value !== undefined)
+    .map(([key, value]) => [compactText(key, 80), validatePortNumber(value, `localhostPorts.${key}`)]));
+}
+
+function normalizeDemoUsers(users) {
+  if (!Array.isArray(users)) {
+    throw new Error('Demo users must be an array.');
+  }
+  return users.slice(0, 20).map((user, index) => {
+    if (!user || typeof user !== 'object' || Array.isArray(user)) {
+      throw new Error(`Demo user ${index + 1} must be an object.`);
+    }
+    if (user.password !== undefined) {
+      throw new Error('Metadata editor does not accept raw demo passwords. Use passwordRef or credentialRef.');
+    }
+    const email = compactText(user.email, 160).trim();
+    const role = compactText(user.role ?? 'Demo', 80).trim();
+    const credentialRef = safeCredentialReference(user.credentialRef ?? user.passwordRef);
+    const source = safeCredentialReference(user.source, 'metadata local StackDesk');
+    if (!email && !role && !credentialRef) {
+      return null;
+    }
+    return {
+      ...(email ? { email } : {}),
+      role: role || 'Demo',
+      ...(credentialRef ? { credentialRef } : {}),
+      ...(source ? { source } : {}),
+    };
+  }).filter(Boolean);
+}
+
 export function switchProject(projectId, mode, options = {}) {
   if (!['traefik', 'localhost'].includes(mode)) {
     throw new Error(`Unsupported mode: ${mode}`);
@@ -3710,6 +3837,7 @@ export function statusProject(projectId) {
     hostPortExposure,
     localhostPortConflicts,
     backupSummary: backupSummaryForProject(project),
+    verificationSummary: latestProjectVerification(project.id)?.summary ?? null,
     serviceSummary,
     services,
     commandStatus: result.status,
@@ -3718,12 +3846,211 @@ export function statusProject(projectId) {
   };
 }
 
-export function listProjectsWithStatus() {
-  return readRegistry().projects.map((project) => statusProject(project.id));
+export function listProjectsWithStatus(filters = {}) {
+  return filterProjectStatuses(
+    readRegistry().projects.map((project) => statusProject(project.id)),
+    filters,
+  );
 }
 
-export function listCompactProjectStatuses() {
-  return listProjectsWithStatus().map(compactProjectStatus);
+export function listCompactProjectStatuses(filters = {}) {
+  return listProjectsWithStatus(filters).map(compactProjectStatus);
+}
+
+export function getRecoveryPlan(options = {}) {
+  const registry = readRegistry();
+  const targetId = options.projectId ?? options.id ?? null;
+  const projects = targetId
+    ? registry.projects.filter((project) => project.id === targetId)
+    : registry.projects;
+  if (targetId && !projects.length) {
+    throw new Error(`Unknown project: ${targetId}`);
+  }
+
+  const statuses = projects.map((project) => statusProject(project.id));
+  const traefik = getTraefikStatus({ checkUrls: false });
+  const actions = [];
+  const warnings = [];
+
+  const shouldRecoverInfra = statuses.some((project) => project.activeMode === 'traefik') || !targetId;
+  const networkMissing = dockerNetworkMissing(traefik.network);
+  const networkUnreadable = dockerNetworkUnreadable(traefik.network);
+  if (networkUnreadable) {
+    warnings.push(`Docker network web could not be inspected: ${traefik.network.error}`);
+  }
+  if (shouldRecoverInfra && (traefik.state !== 'running' || networkMissing || networkUnreadable)) {
+    const recoverable = !networkUnreadable;
+    const commands = recoverable
+      ? [
+          ...(networkMissing ? [['docker', 'network', 'create', 'web']] : []),
+          ['docker', 'compose', '-p', TRAEFIK_PROJECT, '-f', TRAEFIK_COMPOSE_FILE, 'up', '-d'],
+        ]
+      : [];
+    actions.push({
+      kind: 'infra',
+      id: 'traefik',
+      title: 'Start StackDesk Traefik infrastructure',
+      state: traefik.state,
+      recoverable,
+      issues: [
+        ...(traefik.state !== 'running' ? [`Traefik is ${traefik.state}.`] : []),
+        ...(networkMissing ? ['Docker network web is missing.'] : []),
+        ...(networkUnreadable ? [`Docker network web could not be inspected: ${traefik.network.error}`] : []),
+      ],
+      commands,
+      hint: recoverable
+        ? 'Uses docker compose up -d without deleting volumes.'
+        : 'Start Docker or fix Docker permissions before running recovery.',
+    });
+  }
+
+  for (const status of statuses) {
+    const action = recoveryActionForProject(status);
+    if (action) {
+      actions.push(action);
+      warnings.push(...action.warnings);
+    }
+  }
+
+  const commands = actions
+    .filter((action) => action.recoverable)
+    .flatMap((action) => action.commands);
+  const plan = createOperationPlan('recover', {
+    commands,
+    warnings,
+    summary: {
+      actionCount: actions.length,
+      recoverableCount: actions.filter((action) => action.recoverable).length,
+      projectCount: statuses.length,
+      commandCount: commands.length,
+      ready: actions.some((action) => action.recoverable),
+    },
+  });
+
+  return {
+    ...plan,
+    dryRun: true,
+    targetProjectId: targetId,
+    ready: actions.some((action) => action.recoverable),
+    traefik: {
+      state: traefik.state,
+      network: traefik.network,
+      commandStatus: traefik.commandStatus,
+    },
+    projects: statuses.map(compactProjectStatus),
+    actions,
+  };
+}
+
+function dockerNetworkMissing(network) {
+  if (network?.exists !== false) {
+    return false;
+  }
+  const error = String(network.error ?? '').toLowerCase();
+  return !error || error.includes('not found') || error.includes('no such network');
+}
+
+function dockerNetworkUnreadable(network) {
+  return network?.exists === false && !dockerNetworkMissing(network);
+}
+
+export function recoverProject(projectId, options = {}) {
+  return recoverWorkspace({ ...options, projectId });
+}
+
+export function recoverWorkspace(options = {}) {
+  const plan = getRecoveryPlan(options);
+  if (isDryRun(options)) {
+    return plan;
+  }
+
+  const results = [];
+  for (const action of plan.actions.filter((item) => item.recoverable)) {
+    const startedAt = Date.now();
+    try {
+      const payload = action.kind === 'infra'
+        ? infraUp()
+        : startProject(action.id);
+      results.push({
+        id: action.id,
+        kind: action.kind,
+        ok: payload.status === 0,
+        status: payload.status,
+        durationMs: Date.now() - startedAt,
+        stdout: compactText(payload.stdout, MAX_OUTPUT_LENGTH),
+        stderr: compactText(payload.stderr, MAX_OUTPUT_LENGTH),
+      });
+    } catch (error) {
+      results.push({
+        id: action.id,
+        kind: action.kind,
+        ok: false,
+        status: 1,
+        durationMs: Date.now() - startedAt,
+        error: compactText(error.message, MAX_OUTPUT_LENGTH),
+      });
+    }
+  }
+
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    command: 'recover',
+    dryRun: false,
+    root: ROOT_DIR,
+    targetProjectId: plan.targetProjectId,
+    status: results.every((result) => result.ok) ? 0 : 1,
+    actions: plan.actions,
+    results,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function recoveryActionForProject(project) {
+  const issues = [];
+  const warnings = [];
+  const serviceSummary = project.serviceSummary ?? {};
+  const recoverableByComposeUp = ['stopped', 'partial'].includes(project.state)
+    || (serviceSummary.unhealthy ?? 0) > 0;
+
+  if (project.state === 'stopped') {
+    issues.push('Project has no running Compose services.');
+  } else if (project.state === 'partial') {
+    issues.push('Only part of the Compose stack is running.');
+  } else if (project.state === 'misconfigured') {
+    issues.push(project.stderr || 'Docker Compose status could not be read.');
+  }
+
+  if ((serviceSummary.unhealthy ?? 0) > 0) {
+    issues.push(`${serviceSummary.unhealthy} service(s) report unhealthy status.`);
+  }
+
+  if (project.modeStatus?.matches === false) {
+    issues.push(`Active mode drift: expected ${project.activeMode}, detected ${project.modeStatus.detectedMode ?? 'custom'}.`);
+    warnings.push('Mode drift is detected but recovery only starts containers. Reapply the mode preview if files need repair.');
+  }
+
+  if (!issues.length) {
+    return null;
+  }
+
+  const { project: registryProject } = loadProject(project.id);
+  const recoverable = recoverableByComposeUp && project.commandStatus === 0;
+  const commands = recoverable ? [composeCommandDisplay(registryProject, ['up', '-d'])] : [];
+  return {
+    kind: 'project',
+    id: project.id,
+    name: project.name,
+    state: project.state,
+    activeMode: project.activeMode,
+    recoverable,
+    title: recoverable ? `Run docker compose up -d for ${project.name ?? project.id}` : `Review ${project.name ?? project.id}`,
+    issues,
+    warnings,
+    commands,
+    hint: recoverable
+      ? 'Uses compose up -d so missing dependencies can start without deleting volumes.'
+      : 'Not auto-recoverable until Docker Compose status can be read cleanly.',
+  };
 }
 
 export function compactProjectStatus(project) {
@@ -3750,6 +4077,7 @@ export function compactProjectStatus(project) {
     hostPortExposure: project.hostPortExposure ?? detectHostPortExposure(project, services),
     localhostPortConflicts: project.localhostPortConflicts ?? detectRuntimeLocalhostPortConflicts(project),
     backupSummary: project.backupSummary ?? backupSummaryForProject(project),
+    verificationSummary: project.verificationSummary ?? latestProjectVerification(project.id)?.summary ?? null,
     serviceSummary,
     services: services.slice(0, MAX_COMPACT_SERVICES).map(compactServiceStatus),
     truncatedServices: Math.max(0, services.length - MAX_COMPACT_SERVICES),
@@ -3757,6 +4085,61 @@ export function compactProjectStatus(project) {
     error: project.stderr ? compactText(project.stderr, MAX_OUTPUT_LENGTH) : null,
     updatedAt: project.updatedAt ?? new Date().toISOString(),
   };
+}
+
+function filterProjectStatuses(projects, filters = {}) {
+  const query = String(filters.q ?? filters.query ?? '').trim().toLowerCase();
+  const stateFilter = String(filters.state ?? '').trim().toLowerCase();
+  const recipeFilter = String(filters.recipe ?? '').trim().toLowerCase();
+  const modeFilter = String(filters.mode ?? '').trim().toLowerCase();
+  const attentionOnly = optionEnabled(filters.attention, false);
+  const hasFilter = Boolean(query || stateFilter || recipeFilter || modeFilter || attentionOnly);
+  const filtered = projects.filter((project) => {
+    if (query && !projectSearchText(project).includes(query)) {
+      return false;
+    }
+    if (stateFilter && String(project.state ?? '').toLowerCase() !== stateFilter) {
+      return false;
+    }
+    if (recipeFilter && String(project.recipe ?? '').toLowerCase() !== recipeFilter) {
+      return false;
+    }
+    if (modeFilter && String(project.activeMode ?? '').toLowerCase() !== modeFilter) {
+      return false;
+    }
+    if (attentionOnly && !projectNeedsAttention(project)) {
+      return false;
+    }
+    return true;
+  });
+  return hasFilter ? filtered.sort(projectStatusSort) : filtered;
+}
+
+function projectSearchText(project) {
+  return [
+    project.id,
+    project.name,
+    project.recipe,
+    project.type,
+    project.activeMode,
+    project.path,
+    ...Object.values(project.urls ?? {}),
+  ].filter(Boolean).join(' ').toLowerCase();
+}
+
+function projectNeedsAttention(project) {
+  const serviceSummary = project.serviceSummary ?? { unhealthy: 0 };
+  return ['partial', 'misconfigured'].includes(project.state)
+    || serviceSummary.unhealthy > 0
+    || project.modeStatus?.matches === false
+    || project.hostPortExposure?.ok === false
+    || project.localhostPortConflicts?.ok === false
+    || (project.verificationSummary?.failed ?? 0) > 0;
+}
+
+function projectStatusSort(left, right) {
+  return Number(projectNeedsAttention(right)) - Number(projectNeedsAttention(left))
+    || String(left.name ?? left.id).localeCompare(String(right.name ?? right.id));
 }
 
 export function getGlobalSummary(options = {}) {
@@ -4029,15 +4412,140 @@ function localCertificateTrustNote(action, plan, init = null) {
   return `Removes the StackDesk local certificate from ${plan.store}.`;
 }
 
-export function verifyProject(projectId) {
+export function verifyProject(projectId, options = {}) {
   const { project } = loadProject(projectId);
-  return verifyUrls(projectUrlEntries(project), { cwd: project.path });
+  const checks = verifyUrls(projectUrlEntries(project), { cwd: project.path });
+  if (optionEnabled(options.persist, false)) {
+    recordProjectVerification(project, checks, options);
+  }
+  return checks;
 }
 
 export function verifyUrls(urls, options = {}) {
   return normalizeUrlEntries(urls)
     .slice(0, MAX_HTTP_CHECK_URLS)
     .map((entry) => verifyUrl(entry, options));
+}
+
+export function recordProjectVerification(projectOrId, checks, options = {}) {
+  ensureStatePathsSafe();
+  const project = typeof projectOrId === 'string'
+    ? loadProject(projectOrId).project
+    : normalizeProject(projectOrId);
+  const entry = projectVerificationEntry(project, checks, options);
+  fs.mkdirSync(path.dirname(HTTP_VERIFICATION_LOG), { recursive: true, mode: 0o700 });
+  fs.appendFileSync(HTTP_VERIFICATION_LOG, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  if (process.platform !== 'win32') {
+    fs.chmodSync(path.dirname(HTTP_VERIFICATION_LOG), 0o700);
+    fs.chmodSync(HTTP_VERIFICATION_LOG, 0o600);
+  }
+  return entry;
+}
+
+export function listProjectVerificationHistory(projectId, options = {}) {
+  ensureStatePathsSafe();
+  const limit = clampInteger(options.limit ?? 20, 1, 200, 20);
+  const entries = readVerificationEntries()
+    .filter((entry) => !projectId || entry.projectId === projectId)
+    .sort((left, right) => String(right.at).localeCompare(String(left.at)))
+    .slice(0, limit);
+  return {
+    projectId: projectId ?? null,
+    logFile: relativeDisplayPath(HTTP_VERIFICATION_LOG),
+    count: entries.length,
+    entries,
+    latest: entries[0] ?? null,
+  };
+}
+
+export function latestProjectVerification(projectId) {
+  return listProjectVerificationHistory(projectId, { limit: 1 }).latest;
+}
+
+function readVerificationEntries() {
+  if (!fs.existsSync(HTTP_VERIFICATION_LOG)) {
+    return [];
+  }
+  return fs.readFileSync(HTTP_VERIFICATION_LOG, 'utf8')
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return null;
+      }
+    })
+    .filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry));
+}
+
+function projectVerificationEntry(project, checks, options = {}) {
+  const safeChecks = (checks ?? []).slice(0, MAX_HTTP_CHECK_URLS).map(sanitizeVerificationCheck);
+  const summary = summarizeHttpChecks(safeChecks);
+  return {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    at: new Date().toISOString(),
+    projectId: project.id,
+    projectName: compactText(project.name ?? project.id, 160),
+    activeMode: project.activeMode,
+    source: compactText(options.source ?? 'devctl', 80),
+    summary,
+    checks: safeChecks,
+  };
+}
+
+function sanitizeVerificationCheck(check = {}) {
+  return {
+    label: compactText(check.label, 80),
+    url: sanitizeEvidenceUrl(check.url),
+    expected: check.expected !== false,
+    ok: Boolean(check.ok),
+    healthy: Boolean(check.healthy),
+    reachable: Boolean(check.reachable),
+    skipped: Boolean(check.skipped),
+    status: Number.isInteger(check.status) ? check.status : null,
+    statusCode: Number.isInteger(check.statusCode) ? check.statusCode : null,
+    effectiveUrl: sanitizeEvidenceUrl(check.effectiveUrl),
+    durationMs: Number.isFinite(Number(check.durationMs)) ? Math.max(0, Math.round(Number(check.durationMs))) : null,
+    error: compactText(check.error, MAX_SHORT_TEXT_LENGTH),
+    output: compactText(check.output, MAX_SHORT_TEXT_LENGTH),
+  };
+}
+
+function sanitizeEvidenceUrl(rawUrl) {
+  const text = compactText(rawUrl, 500);
+  if (!text) {
+    return null;
+  }
+  try {
+    const parsed = new URL(text);
+    parsed.username = '';
+    parsed.password = '';
+    return parsed.toString();
+  } catch {
+    return text.replace(/\b(https?:\/\/)([^/\s:@]+):([^@\s/]+)@/giu, '$1[redacted]@');
+  }
+}
+
+function summarizeHttpChecks(checks = []) {
+  return checks.reduce((summary, check) => {
+    summary.total += 1;
+    if (check.ok) {
+      summary.ok += 1;
+    }
+    if (check.reachable) {
+      summary.reachable += 1;
+    }
+    if (check.skipped) {
+      summary.skipped += 1;
+    }
+    if (!check.ok && !check.skipped) {
+      summary.failed += 1;
+    }
+    summary.durationMs += Number(check.durationMs ?? 0);
+    return summary;
+  }, { total: 0, ok: 0, reachable: 0, skipped: 0, failed: 0, durationMs: 0 });
 }
 
 export function infraUp(options = {}) {

@@ -4,6 +4,11 @@ const projectsEl = $('#projects');
 const summaryEl = $('#summary');
 const systemPanel = $('#system-panel');
 const projectCountEl = $('#project-count');
+const projectSearchInput = $('#project-search');
+const projectStateFilter = $('#project-state-filter');
+const projectRecipeFilter = $('#project-recipe-filter');
+const projectAttentionFilter = $('#project-attention-filter');
+const projectViewToggle = $('#project-view-toggle');
 const statusLineEl = $('#status-line');
 const refreshMeter = $('#refresh-meter');
 const scanForm = $('#scan-form');
@@ -473,9 +478,18 @@ let currentLanguage = detectLanguage();
 
 const state = {
   projects: [],
+  allProjects: [],
   summary: null,
   system: null,
   events: [],
+  recovery: null,
+  projectFilters: {
+    q: '',
+    state: '',
+    recipe: '',
+    attention: false,
+    view: safeStorageGet('stackdesk.projectView') || 'cards',
+  },
   paused: false,
   loading: false,
   lastScan: null,
@@ -483,6 +497,8 @@ const state = {
   lastAiAnalysis: null,
   verificationEvidence: new Map(),
   backupHistory: new Map(),
+  projectActivity: new Map(),
+  projectLogs: new Map(),
   demoCredentials: new Map(),
   doctor: null,
   doctorLoading: false,
@@ -986,11 +1002,112 @@ function renderSystem() {
       <span class="status-badge ${escapeHtml(attentionCount ? 'partial' : 'running')}">${escapeHtml(attentionCount)} avisos</span>
     </div>
     <div class="infra-grid">
+      ${renderRecoveryCenter()}
       ${renderExternalDockerPorts(externalPorts)}
       ${renderAttentionList()}
       ${renderWorkspaceHealth()}
     </div>
   `;
+}
+
+function renderRecoveryCenter() {
+  const recovery = state.recovery;
+  const autoRecovery = recovery?.autoRecovery ?? state.system?.portal?.operations?.autoRecovery ?? null;
+  if (!recovery) {
+    return `
+      <div class="ops-card recovery-panel" data-state="stopped">
+        <div class="ops-card-head">
+          <strong>Recovery Center</strong>
+          <span class="status-badge stopped">Sin plan</span>
+        </div>
+        <p>Analiza el workspace para detectar stacks parados o parciales.</p>
+        ${renderAutoRecoverySummary(autoRecovery)}
+      <div class="doctor-actions">
+        <button class="button secondary" data-system-action="recovery-refresh" type="button">Analizar</button>
+        <button class="button secondary" data-system-action="recovery-config" type="button">Configurar auto</button>
+      </div>
+      </div>
+    `;
+  }
+
+  const actions = recovery.actions ?? [];
+  const recoverable = actions.filter((action) => action.recoverable);
+  const tone = recoverable.length ? 'partial' : 'running';
+  return `
+    <div class="ops-card recovery-panel" data-state="${escapeHtml(tone)}">
+      <div class="ops-card-head">
+        <strong>Recovery Center</strong>
+        <span class="status-badge ${escapeHtml(tone)}">${escapeHtml(recoverable.length)} recuperables</span>
+      </div>
+      ${renderAutoRecoverySummary(autoRecovery)}
+      ${actions.length ? `
+        <div class="attention-list compact">
+          ${actions.slice(0, 4).map((action) => `
+            <div class="attention-item" data-tone="${escapeHtml(action.recoverable ? 'partial' : 'stopped')}">
+              <strong>${escapeHtml(action.name ?? action.id)}</strong>
+              <span>${escapeHtml((action.issues ?? [action.title]).join(' '))}</span>
+            </div>
+          `).join('')}
+          ${actions.length > 4 ? `<span class="project-meta">+${escapeHtml(actions.length - 4)} mas</span>` : ''}
+        </div>
+      ` : '<p>No hay acciones de recuperacion pendientes.</p>'}
+      <div class="doctor-actions">
+        <button class="button secondary" data-system-action="recovery-refresh" type="button">Reanalizar</button>
+        <button class="button secondary" data-system-action="recovery-config" type="button">Configurar auto</button>
+        <button class="button primary" data-system-action="recovery-run" type="button" ${recoverable.length ? '' : 'disabled aria-disabled="true"'}>Recuperar workspace</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderAutoRecoverySummary(autoRecovery) {
+  if (!autoRecovery) {
+    return '';
+  }
+  const enabled = Boolean(autoRecovery.enabled);
+  const blocked = Boolean(autoRecovery.readOnlyBlocked);
+  const tone = enabled && !blocked ? 'running' : blocked ? 'stopped' : 'neutral';
+  const label = blocked ? 'Auto bloqueado' : enabled ? 'Auto activo' : 'Auto manual';
+  const details = blocked
+    ? 'El portal esta en modo solo lectura; la autorecuperacion configurada no ejecutara acciones.'
+    : enabled
+      ? `Autorecuperacion configurada cada ${formatDurationMs(autoRecovery.intervalMs)}.`
+      : 'Autorecuperacion desactivada; Recovery solo ejecuta acciones manuales.';
+  const last = autoRecovery.lastResultSummary
+    ? `Ultimo ciclo: ${autoRecovery.lastResultSummary.executedCount ?? 0} acciones, ${autoRecovery.lastResultSummary.failedCount ?? 0} fallos.`
+    : autoRecovery.nextRunAt
+      ? `Proximo ciclo: ${new Date(autoRecovery.nextRunAt).toLocaleTimeString()}.`
+      : '';
+  return `
+    <div class="auto-recovery-status" data-state="${escapeHtml(tone)}">
+      <span class="status-badge ${escapeHtml(tone === 'neutral' ? 'stopped' : tone)}">${escapeHtml(label)}</span>
+      <span>${escapeHtml(details)}</span>
+      ${last ? `<small>${escapeHtml(last)}</small>` : ''}
+    </div>
+  `;
+}
+
+function formatDurationMs(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms <= 0) {
+    return '60s';
+  }
+  if (ms < 60_000) {
+    return `${Math.round(ms / 1000)}s`;
+  }
+  const minutes = ms / 60_000;
+  return Number.isInteger(minutes) ? `${minutes}m` : `${minutes.toFixed(1)}m`;
+}
+
+function currentAutoRecoveryStatus() {
+  return state.recovery?.autoRecovery
+    ?? state.system?.portal?.operations?.autoRecovery
+    ?? {
+      enabled: false,
+      intervalMs: 60_000,
+      startDelayMs: 15_000,
+      source: 'default',
+    };
 }
 
 function summaryLine(traefik, portal, externalPorts, attentionCount) {
@@ -1216,12 +1333,27 @@ function projectInsights(project) {
 function verificationEvidenceFor(project) {
   const evidence = state.verificationEvidence.get(project.id);
   if (!evidence) {
-    return null;
+    return persistedVerificationEvidence(project);
   }
   if (evidence.signature && evidence.signature !== verificationSignature(project)) {
-    return null;
+    return persistedVerificationEvidence(project);
   }
   return evidence;
+}
+
+function persistedVerificationEvidence(project) {
+  const summary = project.verificationSummary;
+  if (!summary) {
+    return null;
+  }
+  return {
+    total: summary.total ?? 0,
+    ok: summary.ok ?? 0,
+    skipped: summary.skipped ?? 0,
+    failed: summary.failed ?? Math.max(0, (summary.total ?? 0) - (summary.ok ?? 0) - (summary.skipped ?? 0)),
+    checkedAtLabel: 'persistida',
+    persisted: true,
+  };
 }
 
 function verificationSignature(project) {
@@ -1313,32 +1445,101 @@ function renderProjectInsights(project, options = {}) {
 function attentionItems() {
   const items = [];
   const traefikState = state.system?.traefik?.state ?? 'unknown';
+  const recoveryActions = (state.recovery?.actions ?? []).filter((action) => action.recoverable);
+
+  for (const action of recoveryActions) {
+    const project = action.projectId ? projectById(action.projectId) : null;
+    items.push({
+      tone: 'partial',
+      category: 'Recovery',
+      title: project?.name ?? action.name ?? action.projectId ?? 'Workspace',
+      detail: action.title ?? 'Recuperacion disponible',
+      hint: (action.issues ?? [action.summary, action.reason]).filter(Boolean).join(' · '),
+      projectId: action.projectId ?? null,
+      action: action.projectId ? 'recover' : null,
+      systemAction: action.projectId ? null : 'recovery-run',
+      actionLabel: 'Recuperar',
+    });
+  }
 
   if (traefikState !== 'running') {
     items.push({
       tone: 'partial',
+      category: 'Infra',
       title: 'Traefik',
       detail: 'Las rutas .test esperan a la infraestructura.',
+      hint: 'Arranca Traefik y la red web compartida.',
+      systemAction: 'infra-start',
+      actionLabel: 'Arrancar',
     });
   }
 
-  for (const project of state.projects) {
+  for (const project of state.allProjects.length ? state.allProjects : state.projects) {
     for (const insight of projectInsights(project).filter((item) => item.attention)) {
       items.push({
         tone: insight.tone === 'critical' ? 'misconfigured' : 'partial',
+        category: 'Proyecto',
         title: project.name ?? project.id,
         detail: insight.title,
         hint: insight.detail,
+        projectId: project.id,
+        action: projectAttentionAction(insight, project),
+        actionLabel: projectAttentionActionLabel(insight, project),
       });
     }
+  }
+
+  for (const action of (state.doctor?.nextActions ?? []).slice(0, 6)) {
+    items.push({
+      tone: action.severity === 'error' ? 'misconfigured' : 'partial',
+      category: 'Diagnostico',
+      title: action.id ?? 'Doctor',
+      detail: action.message ?? 'Revision pendiente',
+      hint: action.hint ?? action.message,
+      systemAction: 'doctor-detail',
+      actionLabel: 'Ver reporte',
+    });
+  }
+
+  const externalPorts = state.system?.docker?.externalPublishedPorts;
+  if ((externalPorts?.count ?? 0) > 0) {
+    items.push({
+      tone: 'partial',
+      category: 'Docker',
+      title: 'Puertos externos',
+      detail: `${externalPorts.count} puertos publicados fuera del registro.`,
+      hint: 'Revisa si pertenecen a proyectos no registrados o a servicios auxiliares.',
+      systemAction: 'environment-detail',
+      actionLabel: 'Entorno',
+    });
   }
 
   return items;
 }
 
+function projectAttentionAction(insight, project) {
+  if (insight.title === 'HTTP con fallos' || insight.title === 'Sin verificacion HTTP') {
+    return 'verify';
+  }
+  if (insight.title === 'Arranque parcial' || project.state === 'partial' || project.state === 'stopped') {
+    return 'recover';
+  }
+  return 'detail';
+}
+
+function projectAttentionActionLabel(insight, project) {
+  if (insight.title === 'HTTP con fallos' || insight.title === 'Sin verificacion HTTP') {
+    return 'Verificar';
+  }
+  if (insight.title === 'Arranque parcial' || project.state === 'partial' || project.state === 'stopped') {
+    return 'Recuperar';
+  }
+  return 'Detalle';
+}
+
 function renderAttentionList() {
   const items = attentionItems();
-  const visibleItems = items.slice(0, 3);
+  const visibleItems = items.slice(0, 4);
 
   if (!items.length) {
     return `
@@ -1358,17 +1559,69 @@ function renderAttentionList() {
         <strong>Atencion</strong>
         <span class="status-badge partial">${escapeHtml(items.length)} items</span>
       </div>
-      <div class="attention-list compact">
+      <div class="action-center-list compact">
         ${visibleItems.map((item) => `
-          <div class="attention-item" data-tone="${escapeHtml(item.tone)}">
+          <div class="action-center-item" data-tone="${escapeHtml(item.tone)}">
+            <span class="action-kind">${escapeHtml(item.category ?? 'Aviso')}</span>
             <strong>${escapeHtml(item.title)}</strong>
             <span title="${escapeHtml(item.hint ?? item.detail)}">${escapeHtml(item.detail)}</span>
+            ${renderActionCenterButtons(item)}
           </div>
         `).join('')}
         ${items.length > visibleItems.length ? `<span class="project-meta">+${escapeHtml(items.length - visibleItems.length)} mas</span>` : ''}
       </div>
+      <div class="doctor-actions">
+        <button class="button secondary" data-system-action="action-center" type="button">Ver todo</button>
+      </div>
     </div>
   `;
+}
+
+function renderActionCenterButtons(item) {
+  if (item.projectId && item.action) {
+    return `
+      <div class="action-center-actions">
+        <button class="button secondary tiny" data-action="${escapeHtml(item.action)}" data-id="${escapeHtml(item.projectId)}" type="button">${escapeHtml(item.actionLabel ?? 'Abrir')}</button>
+      </div>
+    `;
+  }
+  if (item.systemAction) {
+    return `
+      <div class="action-center-actions">
+        <button class="button secondary tiny" data-system-action="${escapeHtml(item.systemAction)}" type="button">${escapeHtml(item.actionLabel ?? 'Abrir')}</button>
+      </div>
+    `;
+  }
+  return '';
+}
+
+function showActionCenter() {
+  const items = attentionItems();
+  detailKicker.textContent = 'Operaciones';
+  detailTitle.textContent = 'Atencion';
+  detailSubtitle.textContent = items.length ? `${items.length} acciones o revisiones pendientes` : 'Workspace sin incidencias';
+  detailBody.innerHTML = `
+    <section class="detail-section">
+      <h3>Centro de acciones</h3>
+      ${items.length ? `
+        <div class="action-center-list detail">
+          ${items.map((item) => `
+            <div class="action-center-item" data-tone="${escapeHtml(item.tone)}">
+              <span class="action-kind">${escapeHtml(item.category ?? 'Aviso')}</span>
+              <strong>${escapeHtml(item.title)}</strong>
+              <span>${escapeHtml(item.detail)}</span>
+              ${item.hint ? `<small>${escapeHtml(item.hint)}</small>` : ''}
+              ${renderActionCenterButtons(item)}
+            </div>
+          `).join('')}
+        </div>
+      ` : '<div class="empty-state">No hay acciones pendientes ahora mismo.</div>'}
+    </section>
+  `;
+  if (!detailDialog.open) {
+    detailDialog.showModal();
+  }
+  applyLanguage(detailDialog);
 }
 
 function systemLink(label, url) {
@@ -1378,15 +1631,159 @@ function systemLink(label, url) {
 function renderProjects() {
   if (!state.projects.length) {
     projectsEl.innerHTML = renderEmptyState();
-    projectCountEl.textContent = '0 proyectos registrados.';
+    projectCountEl.innerHTML = renderProjectCountLabel(state.allProjects.length
+      ? 'No hay proyectos que coincidan con los filtros.'
+      : '0 proyectos registrados.');
     return;
   }
 
-  projectCountEl.textContent = `${state.projects.length} proyectos registrados.`;
-  projectsEl.innerHTML = state.projects.map(renderProjectCard).join('');
+  projectCountEl.innerHTML = renderProjectCountLabel(`${state.projects.length}/${state.allProjects.length || state.projects.length} proyectos visibles.`);
+  projectsEl.classList.toggle('is-list', state.projectFilters.view === 'list');
+  projectsEl.innerHTML = state.projectFilters.view === 'list'
+    ? renderProjectList(state.projects)
+    : state.projects.map(renderProjectCard).join('');
+}
+
+function renderProjectCountLabel(label) {
+  const chips = activeFilterLabels();
+  return `
+    <span>${escapeHtml(label)}</span>
+    ${chips.length ? `<span class="filter-summary">${chips.map((chip) => `<b>${escapeHtml(chip)}</b>`).join('')}</span>` : ''}
+  `;
+}
+
+function activeFilterLabels() {
+  const labels = [];
+  if (state.projectFilters.q.trim()) {
+    labels.push(`Busqueda: ${state.projectFilters.q.trim()}`);
+  }
+  if (state.projectFilters.state) {
+    labels.push(`Estado: ${stateLabel(state.projectFilters.state)}`);
+  }
+  if (state.projectFilters.recipe) {
+    labels.push(`Receta: ${state.projectFilters.recipe}`);
+  }
+  if (state.projectFilters.attention) {
+    labels.push('Solo atencion');
+  }
+  return labels;
+}
+
+function filteredProjects(projects) {
+  const query = state.projectFilters.q.trim().toLowerCase();
+  const stateValue = state.projectFilters.state;
+  const recipeValue = state.projectFilters.recipe;
+  const attentionOnly = state.projectFilters.attention;
+  return projects.filter((project) => {
+    if (query && !projectSearchText(project).includes(query)) {
+      return false;
+    }
+    if (stateValue && project.state !== stateValue) {
+      return false;
+    }
+    if (recipeValue && project.recipe !== recipeValue) {
+      return false;
+    }
+    if (attentionOnly && !projectHasAttention(project)) {
+      return false;
+    }
+    return true;
+  }).sort((left, right) => Number(projectHasAttention(right)) - Number(projectHasAttention(left))
+    || String(left.name ?? left.id).localeCompare(String(right.name ?? right.id)));
+}
+
+function projectSearchText(project) {
+  return [
+    project.id,
+    project.name,
+    project.recipe,
+    project.type,
+    project.activeMode,
+    project.path,
+    ...Object.values(project.urls ?? {}),
+  ].filter(Boolean).join(' ').toLowerCase();
+}
+
+function projectHasAttention(project) {
+  return projectInsights(project).some((insight) => insight.attention || insight.tone === 'critical');
+}
+
+function refreshRecipeFilterOptions(projects) {
+  if (!projectRecipeFilter) {
+    return;
+  }
+  const selected = projectRecipeFilter.value;
+  const recipes = [...new Set(projects.map((project) => project.recipe).filter(Boolean))].sort();
+  projectRecipeFilter.innerHTML = [
+    '<option value="">Todas las recetas</option>',
+    ...recipes.map((recipe) => `<option value="${escapeHtml(recipe)}">${escapeHtml(recipe)}</option>`),
+  ].join('');
+  projectRecipeFilter.value = recipes.includes(selected) ? selected : '';
+  state.projectFilters.recipe = projectRecipeFilter.value;
+}
+
+function applyProjectFiltersFromControls() {
+  state.projectFilters.q = projectSearchInput?.value ?? '';
+  state.projectFilters.state = projectStateFilter?.value ?? '';
+  state.projectFilters.recipe = projectRecipeFilter?.value ?? '';
+  state.projectFilters.attention = Boolean(projectAttentionFilter?.checked);
+  state.projects = filteredProjects(state.allProjects);
+  renderProjects();
+  applyLanguage(projectsEl);
+}
+
+function renderProjectList(projects) {
+  return `
+    <div class="project-list-table" role="table" aria-label="Lista compacta de proyectos">
+      <div class="project-list-row project-list-head" role="row">
+        <span role="columnheader">Proyecto</span>
+        <span role="columnheader">Estado</span>
+        <span role="columnheader">Servicios</span>
+        <span role="columnheader">HTTP</span>
+        <span role="columnheader">Acciones</span>
+      </div>
+      ${projects.map(renderProjectListRow).join('')}
+    </div>
+  `;
+}
+
+function renderProjectListRow(project) {
+  const activeUrl = primaryUrl(project);
+  const services = project.serviceSummary ?? {};
+  const evidence = project.verificationSummary;
+  const leadingInsight = projectInsights(project).find((insight) => insight.attention || insight.tone === 'critical' || insight.tone === 'warning')
+    ?? projectInsights(project)[0];
+  return `
+    <div class="project-list-row" role="row" data-state="${escapeHtml(project.state)}">
+      <span role="cell">
+        <strong>${escapeHtml(project.name ?? project.id)}</strong>
+        <small>${escapeHtml(project.id)} · ${escapeHtml(project.recipe ?? project.type)} · ${escapeHtml(project.activeMode)}</small>
+        ${leadingInsight ? `<small class="list-insight" data-tone="${escapeHtml(leadingInsight.tone)}">${escapeHtml(leadingInsight.title)} · ${escapeHtml(leadingInsight.detail)}</small>` : ''}
+      </span>
+      <span role="cell"><b class="status-badge ${escapeHtml(project.state)}">${escapeHtml(stateLabel(project.state))}</b></span>
+      <span role="cell">${escapeHtml(services.running ?? 0)}/${escapeHtml(services.total ?? 0)}</span>
+      <span role="cell">${evidence ? `${escapeHtml(evidence.ok)}/${escapeHtml(evidence.total)} ok` : 'Sin evidencia'}</span>
+      <span role="cell" class="row-actions compact-actions">
+        ${activeUrl ? `<a class="button primary tiny" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer">Abrir</a>` : actionButton(project, 'start', 'Arrancar', 'primary tiny')}
+        <button class="button secondary tiny" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verificar</button>
+        <button class="button secondary tiny" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Detalle</button>
+      </span>
+    </div>
+  `;
 }
 
 function renderEmptyState() {
+  if (state.allProjects.length) {
+    return `
+      <section class="empty-workspace">
+        <div class="empty-hero">
+          <span class="eyebrow">Filtros</span>
+          <h3>No hay proyectos visibles.</h3>
+          <p>Ajusta busqueda, estado, receta o el filtro de atencion.</p>
+        </div>
+      </section>
+    `;
+  }
   const root = state.summary?.root ?? state.system?.registry?.root ?? 'Workspace';
   const recipes = state.system?.recipes?.length ?? 0;
   const traefikState = state.system?.traefik?.state ?? 'unknown';
@@ -1440,9 +1837,11 @@ function renderProjectCard(project) {
             <span>${escapeHtml(project.recipe ?? project.type)}</span>
             <span>${escapeHtml(project.activeMode)}</span>
             <span>${escapeHtml(project.https ? 'https' : 'http')}</span>
-            <span>${escapeHtml(project.modeStrategy ?? 'legacy-override')}</span>
             ${project.modeStatus && !project.modeStatus.matches ? `<span>override: ${escapeHtml(project.modeStatus.detectedMode ?? 'custom')}</span>` : ''}
             <span>${escapeHtml(summary.running ?? 0)}/${escapeHtml(summary.total ?? services.length)} servicios</span>
+          </div>
+          <div class="project-meta secondary">
+            <span>${escapeHtml(project.modeStrategy ?? 'legacy-override')}</span>
             <span>${escapeHtml(project.backupSummary?.count ?? 0)} copias</span>
             <span>${escapeHtml(users.length)} usuarios demo</span>
           </div>
@@ -1465,14 +1864,23 @@ function renderProjectCard(project) {
       ${renderVerificationEvidence(evidence)}
 
       <div class="project-footer">
-        <div class="row-actions">
+        <div class="project-action-group">
+          <span>Operar</span>
+          <div class="row-actions">
           ${primaryProjectAction(project, activeUrl)}
+          ${project.state === 'partial' || project.state === 'stopped' ? `<button class="button primary" data-action="recover" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Recuperar ${project.name ?? project.id}`)}">Recuperar</button>` : ''}
           ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
           ${actionButton(project, 'stop', 'Parar', 'danger')}
+          </div>
+        </div>
+        <div class="project-action-group secondary">
+          <span>Inspeccionar</span>
+          <div class="row-actions">
           <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Verificar URLs de ${project.name ?? project.id}`)}">Verificar</button>
           <button class="button secondary" data-action="create-backup" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Crear backup de ${project.name ?? project.id}`)}">Backup</button>
           <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Logs de ${project.name ?? project.id}`)}">Logs</button>
           <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle de ${project.name ?? project.id}`)}">Detalle</button>
+          </div>
         </div>
         ${activeUrl ? `<span class="project-meta">Principal: ${escapeHtml(activeUrl)}</span>` : ''}
       </div>
@@ -1521,9 +1929,9 @@ function renderVerificationEvidence(evidence) {
   ].filter(Boolean).join(' · ');
 
   return `
-    <div class="verify-evidence" data-state="${escapeHtml(evidence.ok === evidence.total ? 'ok' : 'attention')}">
+      <div class="verify-evidence" data-state="${escapeHtml(evidence.ok === evidence.total ? 'ok' : 'attention')}">
       <strong>${escapeHtml(evidence.ok)}/${escapeHtml(evidence.total)} HTTP ok</strong>
-      <span>${escapeHtml(details)} · ${escapeHtml(evidence.checkedAtLabel)} · evidencia de sesion</span>
+      <span>${escapeHtml(details)} · ${escapeHtml(evidence.checkedAtLabel)} · ${escapeHtml(evidence.persisted ? 'historial persistente' : 'evidencia de sesion')}</span>
     </div>
   `;
 }
@@ -1710,6 +2118,10 @@ function renderAll() {
   statusLineEl.textContent = `${stateLabel(state.summary?.state)} · actualizado ${generatedAt}`;
   refreshMeter.textContent = state.paused ? 'Auto-refresh pausado' : 'Auto-refresh activo';
   refreshMeter.classList.toggle('is-paused', state.paused);
+  if (projectViewToggle) {
+    projectViewToggle.textContent = state.projectFilters.view === 'list' ? 'Tarjetas' : 'Lista';
+    projectViewToggle.setAttribute('aria-pressed', String(state.projectFilters.view === 'list'));
+  }
   applyLanguage();
 }
 
@@ -1724,13 +2136,19 @@ async function refresh(options = {}) {
   }
 
   try {
-    const overview = await api('/api/overview');
-    state.projects = overview.projects ?? [];
+    const [overview, recovery] = await Promise.all([
+      api('/api/overview'),
+      api('/api/recovery').catch((error) => ({ error: error.message, actions: [] })),
+    ]);
+    state.allProjects = overview.projects ?? [];
+    state.recovery = recovery;
+    state.projects = filteredProjects(state.allProjects);
     state.summary = overview.summary ?? null;
     state.system = overview.system ?? null;
     state.auth = overview.system?.portal?.auth ?? state.auth;
     state.events = overview.events ?? [];
-    const projectIds = new Set(state.projects.map((project) => project.id));
+    refreshRecipeFilterOptions(state.allProjects);
+    const projectIds = new Set(state.allProjects.map((project) => project.id));
     for (const projectId of state.verificationEvidence.keys()) {
       if (!projectIds.has(projectId)) {
         state.verificationEvidence.delete(projectId);
@@ -1761,7 +2179,7 @@ function showToast(title, message, tone = 'success') {
 }
 
 function projectById(id) {
-  return state.projects.find((project) => project.id === id);
+  return state.allProjects.find((project) => project.id === id) ?? state.projects.find((project) => project.id === id);
 }
 
 async function handleProjectAction(action, id, button) {
@@ -1796,13 +2214,60 @@ async function handleProjectAction(action, id, button) {
     return;
   }
 
+  if (action === 'edit-metadata') {
+    showProjectDetail(project, {
+      title: 'Editar metadata',
+      content: renderMetadataEditor(project),
+    });
+    return { keepDetail: true };
+  }
+
+  if (action === 'apply-metadata') {
+    const updates = metadataUpdatesFromDetail(project);
+    const plan = await api(`/api/projects/${encodeURIComponent(id)}/metadata-preview`, {
+      method: 'POST',
+      body: JSON.stringify(updates),
+    });
+    const ok = window.confirm(`Actualizar metadata de ${project.name ?? id}: ${plan.summary?.updateCount ?? 0} cambios, ${plan.summary?.commandCount ?? 0} comandos. Se creara backup antes de escribir.`);
+    if (!ok) {
+      return { keepDetail: true };
+    }
+    await api(`/api/projects/${encodeURIComponent(id)}/metadata`, {
+      method: 'POST',
+      body: JSON.stringify(updates),
+    });
+    showToast('Metadata actualizada', `${id}: configuracion guardada`);
+    await refresh({ silent: true });
+    showProjectDetail(projectById(id) ?? project);
+    return { keepDetail: true };
+  }
+
   if (action === 'logs') {
     const result = await api(`/api/projects/${encodeURIComponent(id)}/logs?tail=220`);
+    state.projectLogs.set(id, {
+      payload: result,
+      filters: { service: '', tail: 220, q: '', level: 'all' },
+    });
     showProjectDetail(project, {
       title: 'Logs',
-      content: `<pre>${escapeHtml(result.stdout || result.stderr || 'Sin logs.')}</pre>`,
+      content: renderLogsViewer(project, state.projectLogs.get(id)),
     });
-    return;
+    return { keepDetail: true };
+  }
+
+  if (action === 'refresh-logs') {
+    const filters = readLogFiltersFromDetail(id);
+    const query = new URLSearchParams({ tail: String(filters.tail) });
+    if (filters.service) {
+      query.set('service', filters.service);
+    }
+    const result = await api(`/api/projects/${encodeURIComponent(id)}/logs?${query}`);
+    state.projectLogs.set(id, { payload: result, filters });
+    showProjectDetail(project, {
+      title: 'Logs',
+      content: renderLogsViewer(project, state.projectLogs.get(id)),
+    });
+    return { keepDetail: true };
   }
 
   if (action === 'verify') {
@@ -1815,6 +2280,18 @@ async function handleProjectAction(action, id, button) {
       content: renderChecks(result),
     });
     showToast('Verificacion completada', `${id}: ${evidence.ok}/${evidence.total} ok`);
+    return;
+  }
+
+  if (action === 'recover') {
+    button?.classList.add('is-loading');
+    const payload = await api(`/api/projects/${encodeURIComponent(id)}/recover`, {
+      method: 'POST',
+      body: JSON.stringify({ dryRun: false }),
+    });
+    const failed = (payload.results ?? []).filter((result) => !result.ok).length;
+    showToast(failed ? 'Recuperacion con avisos' : 'Recuperacion completada', `${id}: ${payload.results?.length ?? 0} acciones`);
+    await refresh({ silent: true });
     return;
   }
 
@@ -1967,8 +2444,10 @@ function showProjectDetail(project, extra = null) {
       </div>
       <div class="dialog-action-row">
         ${primaryProjectAction(project, primaryUrl(project))}
+        ${project.state === 'partial' || project.state === 'stopped' ? `<button class="button primary" data-action="recover" data-id="${escapeHtml(project.id)}" type="button">Recuperar</button>` : ''}
         ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
         ${actionButton(project, 'stop', 'Parar', 'danger')}
+        <button class="button secondary" data-action="edit-metadata" data-id="${escapeHtml(project.id)}" type="button">Editar metadata</button>
         ${actionButton(project, 'switch-traefik', 'Preview Traefik', 'secondary')}
         ${project.https ? actionButton(project, 'switch-traefik-http', 'Preview HTTP', 'secondary') : actionButton(project, 'switch-traefik-https', 'Preview HTTPS', 'secondary')}
         ${actionButton(project, 'switch-localhost', 'Preview Localhost', 'secondary')}
@@ -1976,7 +2455,7 @@ function showProjectDetail(project, extra = null) {
     </section>
     <section class="detail-section">
       <h3>Evidencia</h3>
-      <p class="section-copy">La verificacion HTTP ejecuta comprobaciones seguras contra las URLs configuradas del proyecto. No modifica contenedores ni archivos; solo guarda el resultado en esta sesion del portal.</p>
+      <p class="section-copy">La verificacion HTTP ejecuta comprobaciones seguras contra las URLs configuradas del proyecto. No modifica contenedores ni archivos; guarda evidencia persistente sanitizada en el workspace.</p>
       ${renderProjectInsights(project, { limit: 6, density: 'detail' })}
       ${renderVerificationEvidence(verificationEvidenceFor(project))}
       ${renderHostPortExposure(project)}
@@ -1990,6 +2469,13 @@ function showProjectDetail(project, extra = null) {
       </div>
       <div id="backup-history" data-project-id="${escapeHtml(project.id)}">
         ${renderBackupHistory(project, state.backupHistory.get(project.id))}
+      </div>
+    </section>
+    <section class="detail-section">
+      <h3>Actividad</h3>
+      <p class="section-copy">Linea de tiempo de acciones registradas por StackDesk para este proyecto, con actor, resultado y duracion cuando esta disponible.</p>
+      <div id="project-activity" data-project-id="${escapeHtml(project.id)}">
+        ${renderProjectActivity(project, state.projectActivity.get(project.id))}
       </div>
     </section>
     <section class="detail-section">
@@ -2033,6 +2519,7 @@ function showProjectDetail(project, extra = null) {
   }
   applyLanguage(detailDialog);
   loadBackupHistory(project.id);
+  loadProjectActivity(project.id);
 }
 
 function field(label, value) {
@@ -2042,6 +2529,83 @@ function field(label, value) {
       <span class="field-value">${escapeHtml(value)}</span>
     </div>
   `;
+}
+
+function renderMetadataEditor(project) {
+  const urls = project.urls ?? {};
+  const ports = project.localhostPorts ?? {};
+  const demoUsers = project.demoUsers ?? [];
+  return `
+    <form class="metadata-editor" data-project-id="${escapeHtml(project.id)}">
+      <label>
+        <span class="field-label">Nombre</span>
+        <input data-metadata-field="name" value="${escapeHtml(project.name ?? project.id)}">
+      </label>
+      <div class="metadata-grid">
+        ${metadataInput('URL Traefik', 'url:traefik', urls.traefik)}
+        ${metadataInput('URL localhost', 'url:localhost', urls.localhost)}
+        ${metadataInput('URL Mailpit', 'url:mailpit', urls.mailpit)}
+        ${metadataInput('Puerto app', 'port:app', ports.app)}
+        ${metadataInput('Puerto Vite', 'port:vite', ports.vite)}
+        ${metadataInput('Puerto Mailpit', 'port:mailpit', ports.mailpit)}
+      </div>
+      <label>
+        <span class="field-label">Usuarios demo</span>
+        <textarea data-metadata-field="demoUsers" rows="5">${escapeHtml(demoUsers.map((user) => [
+          user.email ?? '',
+          user.role ?? 'Demo',
+          user.credentialRef ?? user['passwordRef'] ?? '',
+        ].join(' | ')).join('\n'))}</textarea>
+      </label>
+      <p class="users-note">Formato usuarios: email | rol | referencia. No se aceptan passwords crudos desde este editor.</p>
+      <div class="dialog-action-row">
+        <button class="button primary" data-action="apply-metadata" data-id="${escapeHtml(project.id)}" type="button">Previsualizar y guardar</button>
+        <button class="button ghost" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Cancelar</button>
+      </div>
+    </form>
+  `;
+}
+
+function metadataInput(label, field, value = '') {
+  return `
+    <label>
+      <span class="field-label">${escapeHtml(label)}</span>
+      <input data-metadata-field="${escapeHtml(field)}" value="${escapeHtml(value ?? '')}">
+    </label>
+  `;
+}
+
+function metadataUpdatesFromDetail(project) {
+  const form = detailBody.querySelector('.metadata-editor');
+  if (!form) {
+    throw new Error('Editor de metadata no encontrado.');
+  }
+  const value = (field) => form.querySelector(`[data-metadata-field="${field}"]`)?.value?.trim() ?? '';
+  const urls = {
+    ...project.urls,
+    traefik: value('url:traefik'),
+    localhost: value('url:localhost'),
+    mailpit: value('url:mailpit'),
+  };
+  const localhostPorts = {
+    ...project.localhostPorts,
+    app: value('port:app'),
+    vite: value('port:vite'),
+    mailpit: value('port:mailpit'),
+  };
+  const demoUsers = value('demoUsers').split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [email = '', role = 'Demo', credentialRef = ''] = line.split('|').map((part) => part.trim());
+      return { email, role, credentialRef };
+    });
+  return {
+    name: value('name'),
+    urls,
+    localhostPorts,
+    demoUsers,
+  };
 }
 
 function renderChecks(checks) {
@@ -2056,6 +2620,103 @@ function renderChecks(checks) {
       `).join('')}
     </div>
   `;
+}
+
+function renderLogsViewer(project, entry = null) {
+  const filters = entry?.filters ?? { service: '', tail: 220, q: '', level: 'all' };
+  const payload = entry?.payload ?? {};
+  const filtered = filteredLogLines(payload, filters);
+  return `
+    <div class="logs-viewer" data-log-viewer="${escapeHtml(project.id)}">
+      <div class="logs-toolbar">
+        <label>
+          <span class="field-label">Servicio</span>
+          <select data-log-control="service">
+            <option value="" ${filters.service ? '' : 'selected'}>Todos</option>
+            ${(project.services ?? []).map((service) => {
+              const name = serviceName(service);
+              return `<option value="${escapeHtml(name)}" ${filters.service === name ? 'selected' : ''}>${escapeHtml(name)}</option>`;
+            }).join('')}
+          </select>
+        </label>
+        <label>
+          <span class="field-label">Tail</span>
+          <input data-log-control="tail" type="number" min="20" max="1000" step="20" value="${escapeHtml(filters.tail ?? 220)}">
+        </label>
+        <label>
+          <span class="field-label">Nivel</span>
+          <select data-log-control="level" data-logs-filter>
+            ${['all', 'error', 'warn', 'info'].map((level) => `<option value="${level}" ${filters.level === level ? 'selected' : ''}>${escapeHtml(level)}</option>`).join('')}
+          </select>
+        </label>
+        <label>
+          <span class="field-label">Buscar</span>
+          <input data-log-control="q" data-logs-filter value="${escapeHtml(filters.q ?? '')}" placeholder="Texto en logs">
+        </label>
+        <button class="button secondary" data-action="refresh-logs" data-id="${escapeHtml(project.id)}" type="button">Actualizar</button>
+      </div>
+      <div class="log-summary">
+        <span>${escapeHtml(filtered.visible.length)}/${escapeHtml(filtered.total)} lineas</span>
+        ${payload.service ? `<span>${escapeHtml(payload.service)}</span>` : '<span>todos los servicios</span>'}
+        ${filtered.hidden ? `<span>${escapeHtml(filtered.hidden)} ocultas por filtro</span>` : ''}
+      </div>
+      <pre class="log-output" data-log-output>${escapeHtml(filtered.visible.join('\n') || 'Sin logs para estos filtros.')}</pre>
+    </div>
+  `;
+}
+
+function readLogFiltersFromDetail(projectId) {
+  const viewer = detailBody.querySelector(`[data-log-viewer="${projectId}"]`);
+  const read = (name, fallback = '') => viewer?.querySelector(`[data-log-control="${name}"]`)?.value ?? fallback;
+  return {
+    service: read('service', ''),
+    tail: Math.min(1000, Math.max(20, Number(read('tail', 220)) || 220)),
+    level: read('level', 'all'),
+    q: read('q', '').trim(),
+  };
+}
+
+function filteredLogLines(payload, filters) {
+  const lines = String(payload.stdout || payload.stderr || '')
+    .split(/\r?\n/u)
+    .filter(Boolean);
+  const query = String(filters.q ?? '').toLowerCase();
+  const level = filters.level ?? 'all';
+  const visible = lines.filter((line) => {
+    if (query && !line.toLowerCase().includes(query)) {
+      return false;
+    }
+    return level === 'all' || logLineLevel(line) === level;
+  });
+  return {
+    total: lines.length,
+    visible,
+    hidden: Math.max(0, lines.length - visible.length),
+  };
+}
+
+function logLineLevel(line) {
+  const text = String(line).toLowerCase();
+  if (/(error|exception|fatal|failed|traceback)/u.test(text)) {
+    return 'error';
+  }
+  if (/(warn|warning|deprecated|retry)/u.test(text)) {
+    return 'warn';
+  }
+  return 'info';
+}
+
+function updateVisibleLogOutput(projectId) {
+  const entry = state.projectLogs.get(projectId);
+  const viewer = detailBody.querySelector(`[data-log-viewer="${projectId}"]`);
+  const output = viewer?.querySelector('[data-log-output]');
+  if (!entry || !viewer || !output) {
+    return;
+  }
+  const filters = readLogFiltersFromDetail(projectId);
+  entry.filters = filters;
+  const filtered = filteredLogLines(entry.payload, filters);
+  output.textContent = filtered.visible.join('\n') || 'Sin logs para estos filtros.';
 }
 
 function renderHostPortExposure(project) {
@@ -2212,6 +2873,80 @@ function renderBackupHistorySection(projectId) {
   target.innerHTML = renderBackupHistory(project, state.backupHistory.get(projectId));
 }
 
+function renderProjectActivity(project, activity = null) {
+  if (activity?.loading) {
+    return '<span class="project-meta">Cargando actividad...</span>';
+  }
+
+  if (activity?.error) {
+    return `<span class="notice">No se pudo cargar actividad: ${escapeHtml(activity.error)}</span>`;
+  }
+
+  const events = activity?.data?.events ?? [];
+  if (!events.length) {
+    return '<span class="project-meta">Sin actividad registrada desde que StackDesk guarda auditoria.</span>';
+  }
+
+  return `
+    <div class="activity-list">
+      ${events.map((event) => `
+        <div class="activity-item">
+          <span class="activity-dot"></span>
+          <div>
+            <strong>${escapeHtml(event.label ?? event.type)}</strong>
+            <span>${escapeHtml(activityEventSubtitle(event))}</span>
+            ${event.result ? `<small>${escapeHtml(event.result)}</small>` : ''}
+          </div>
+        </div>
+      `).join('')}
+      ${activity.data.truncated ? `<span class="project-meta">+${escapeHtml(activity.data.truncated)} eventos mas</span>` : ''}
+    </div>
+  `;
+}
+
+function activityEventSubtitle(event) {
+  const actor = event.actor?.username ? `${event.actor.username}${event.actor.role ? ` (${event.actor.role})` : ''}` : 'sistema';
+  const duration = event.durationMs ? ` · ${event.durationMs}ms` : '';
+  return `${new Date(event.at).toLocaleString()} · ${actor}${duration}`;
+}
+
+async function loadProjectActivity(projectId) {
+  const current = state.projectActivity.get(projectId);
+  if (current?.loading) {
+    return;
+  }
+
+  state.projectActivity.set(projectId, {
+    loading: true,
+    data: current?.data ?? null,
+    error: null,
+  });
+  renderProjectActivitySection(projectId);
+
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(projectId)}/activity?limit=30`);
+    state.projectActivity.set(projectId, { loading: false, data, error: null });
+  } catch (error) {
+    state.projectActivity.set(projectId, { loading: false, data: null, error: error.message });
+  }
+
+  renderProjectActivitySection(projectId);
+}
+
+function renderProjectActivitySection(projectId) {
+  if (!detailDialog.open) {
+    return;
+  }
+
+  const target = document.querySelector('#project-activity');
+  const project = projectById(projectId);
+  if (!target || target.dataset?.projectId !== projectId || !project) {
+    return;
+  }
+
+  target.innerHTML = renderProjectActivity(project, state.projectActivity.get(projectId));
+}
+
 function renderDoctorChecks(report) {
   return `
     <div class="result-table">
@@ -2271,6 +3006,8 @@ function showEnvironmentDetail() {
   const tls = traefik.tls ?? {};
   const diagnostics = state.doctor?.environment?.diagnostics ?? {};
   const security = portal.security ?? {};
+  const operations = portal.operations ?? {};
+  const autoRecovery = operations.autoRecovery ?? {};
   const processInfo = portal.process ?? {};
   const recipes = system.recipes ?? [];
 
@@ -2346,11 +3083,89 @@ function showEnvironmentDetail() {
         </div>
       </div>
     </section>
+    <section class="detail-section">
+      <h3>Operaciones</h3>
+      <div class="environment-grid">
+        ${field('Autorecuperacion', autoRecovery.enabled ? 'Activa' : 'Manual')}
+        ${field('Intervalo', autoRecovery.enabled ? formatDurationMs(autoRecovery.intervalMs) : 'No configurado')}
+        ${field('Configuracion', autoRecovery.source === 'settings' ? 'UI persistida' : autoRecovery.source === 'environment' ? 'Variables de entorno' : 'Por defecto')}
+        ${field('Solo lectura', autoRecovery.readOnlyBlocked ? 'Bloqueada' : 'No bloqueada')}
+        ${field('Ultimo ciclo', autoRecovery.lastFinishedAt ? new Date(autoRecovery.lastFinishedAt).toLocaleString() : 'Sin ejecutar')}
+      </div>
+      <div class="notice-list">
+        <div class="notice">
+          <strong>Recovery controlado</strong>
+          <span>Por defecto StackDesk recomienda y espera accion manual. Puedes activar la autorecuperacion desde Recovery Center; las variables de entorno quedan como configuracion inicial para despliegues privados.</span>
+        </div>
+      </div>
+    </section>
     ${renderPortalUsersSection(portal.auth)}
     <section class="detail-section">
       <h3>Recetas activas</h3>
       <div class="capability-list">
         ${recipes.map((recipe) => `<span class="capability-chip">${escapeHtml(recipe.name ?? recipe.id)}</span>`).join('') || '<span class="project-meta">Sin recetas cargadas</span>'}
+      </div>
+    </section>
+  `;
+  if (!detailDialog.open) {
+    detailDialog.showModal();
+  }
+  applyLanguage(detailDialog);
+}
+
+function showAutoRecoveryConfig() {
+  const autoRecovery = currentAutoRecoveryStatus();
+  const readOnly = Boolean(state.system?.portal?.security?.readOnly);
+  const disabled = readOnly ? 'disabled aria-disabled="true"' : '';
+  const intervalSeconds = Math.round(Number(autoRecovery.intervalMs ?? 60_000) / 1000);
+  const startDelaySeconds = Math.round(Number(autoRecovery.startDelayMs ?? 15_000) / 1000);
+  const sourceLabel = autoRecovery.source === 'settings'
+    ? 'Guardada desde UI'
+    : autoRecovery.source === 'environment'
+      ? 'Inicializada desde variables de entorno'
+      : 'Valores por defecto';
+
+  detailKicker.textContent = 'Sistema';
+  detailTitle.textContent = 'Autorecuperacion';
+  detailSubtitle.textContent = autoRecovery.enabled
+    ? `Activa cada ${formatDurationMs(autoRecovery.intervalMs)}`
+    : 'Modo manual por defecto';
+  detailBody.innerHTML = `
+    <section class="detail-section">
+      <h3>Configuracion</h3>
+      ${renderAutoRecoverySummary(autoRecovery)}
+      <form class="portal-user-form settings-form" data-system-form="auto-recovery">
+        <label class="checkbox-row">
+          <input name="enabled" type="checkbox" ${autoRecovery.enabled ? 'checked' : ''} ${disabled}>
+          <span>Activar autorecuperacion</span>
+        </label>
+        <label>
+          <span>Intervalo (segundos)</span>
+          <input name="intervalSeconds" type="number" min="10" max="3600" step="5" value="${escapeHtml(intervalSeconds)}" ${disabled}>
+        </label>
+        <label>
+          <span>Primer chequeo (segundos)</span>
+          <input name="startDelaySeconds" type="number" min="1" max="600" step="1" value="${escapeHtml(startDelaySeconds)}" ${disabled}>
+        </label>
+        <button class="button primary" type="submit" ${disabled}>Guardar</button>
+      </form>
+      <div class="environment-grid">
+        ${field('Origen', sourceLabel)}
+        ${field('Archivo', autoRecovery.settingsFile ?? 'No disponible')}
+        ${field('Siguiente ciclo', autoRecovery.nextRunAt ? new Date(autoRecovery.nextRunAt).toLocaleString() : 'No programado')}
+        ${field('Ultimo resultado', autoRecovery.lastResultSummary ? `${autoRecovery.lastResultSummary.executedCount ?? 0} acciones, ${autoRecovery.lastResultSummary.failedCount ?? 0} fallos` : 'Sin ejecutar')}
+      </div>
+      <div class="notice-list">
+        <div class="notice">
+          <strong>Sin borrados</strong>
+          <span>La autorecuperacion usa el mismo plan seguro de Recovery Center: propone y ejecuta arranques con docker compose up -d, sin eliminar volumenes.</span>
+        </div>
+        ${readOnly ? `
+          <div class="notice">
+            <strong>Solo lectura</strong>
+            <span>El portal esta en modo read-only, asi que esta configuracion no se puede modificar desde la UI.</span>
+          </div>
+        ` : ''}
       </div>
     </section>
   `;
@@ -3034,7 +3849,8 @@ async function loadFolderBrowser(pathValue = '') {
   folderBody.innerHTML = '<div class="empty-state">Leyendo carpetas...</div>';
   applyLanguage(folderDialog);
   try {
-    const payload = await api(`/api/fs/directories?path=${encodeURIComponent(pathValue)}`);
+    const query = folderDialog.querySelector('[data-folder-search]')?.value ?? '';
+    const payload = await api(`/api/fs/directories?path=${encodeURIComponent(pathValue)}&q=${encodeURIComponent(query)}&hideInternal=1`);
     state.folderBrowser = payload;
     folderSubtitle.textContent = `${payload.relativePath} · ${payload.entries.length} carpetas`;
     folderBody.innerHTML = renderFolderBrowser(payload);
@@ -3058,14 +3874,16 @@ function renderFolderBrowser(payload) {
           <button class="button primary" data-folder-action="choose" data-path="${escapeHtml(payload.path)}" type="button">Usar esta carpeta</button>
         </div>
       </div>
+      <input class="folder-search" data-folder-search value="${escapeHtml(payload.query ?? '')}" placeholder="Buscar carpeta" aria-label="Buscar carpeta">
       <div class="folder-list">
         ${payload.entries.map((entry) => `
-          <button class="folder-row" data-candidate="${entry.projectCandidate ? 'true' : 'false'}" data-folder-action="open" data-path="${escapeHtml(entry.path)}" type="button">
+          <button class="folder-row" data-candidate="${entry.projectCandidate ? 'true' : 'false'}" data-registered="${entry.registered ? 'true' : 'false'}" data-folder-action="open" data-path="${escapeHtml(entry.path)}" type="button">
             <span>
               <strong>${escapeHtml(entry.name)}</strong>
               <small>${escapeHtml(entry.relativePath)}</small>
             </span>
             <span class="folder-tags">
+              ${entry.registered ? `<b>registrado: ${escapeHtml(entry.registeredProjectId)}</b>` : ''}
               ${entry.hasCompose ? '<b>compose</b>' : ''}
               ${entry.hasEnv ? '<b>.env</b>' : ''}
             </span>
@@ -3160,6 +3978,16 @@ async function handleEmptyAction(action) {
 }
 
 detailBody.addEventListener('click', async (event) => {
+  const systemButton = event.target.closest('button[data-system-action]');
+  if (systemButton) {
+    try {
+      await handleSystemAction(systemButton.dataset.systemAction, systemButton);
+    } catch (error) {
+      showToast('Accion fallida', error.message, 'error');
+    }
+    return;
+  }
+
   const button = event.target.closest('button[data-action]');
   if (!button) {
     return;
@@ -3184,7 +4012,49 @@ detailBody.addEventListener('click', async (event) => {
 });
 
 detailBody.addEventListener('submit', async (event) => {
-  const form = event.target.closest('form[data-system-form="create-portal-user"]');
+  const autoRecoveryForm = event.target.closest?.('form[data-system-form="auto-recovery"]');
+  if (autoRecoveryForm) {
+    event.preventDefault();
+    const submitButton = autoRecoveryForm.querySelector('button[type="submit"]');
+    if (submitButton) {
+      submitButton.disabled = true;
+    }
+    try {
+      const data = new FormData(autoRecoveryForm);
+      const intervalSeconds = Number(data.get('intervalSeconds') ?? 60);
+      const startDelaySeconds = Number(data.get('startDelaySeconds') ?? 15);
+      const payload = {
+        enabled: data.get('enabled') === 'on',
+        intervalMs: Math.round(intervalSeconds * 1000),
+        startDelayMs: Math.round(startDelaySeconds * 1000),
+      };
+      const result = await api('/api/settings/recovery', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (state.recovery) {
+        state.recovery.autoRecovery = result.autoRecovery;
+      }
+      if (state.system?.portal?.operations) {
+        state.system.portal.operations.autoRecovery = result.autoRecovery;
+      }
+      await refresh({ silent: true });
+      showAutoRecoveryConfig();
+      showToast(
+        'Autorecuperacion guardada',
+        result.autoRecovery.enabled ? `Activa cada ${formatDurationMs(result.autoRecovery.intervalMs)}.` : 'StackDesk seguira en modo manual.',
+      );
+    } catch (error) {
+      showToast('No se pudo guardar', error.message, 'error');
+    } finally {
+      if (submitButton) {
+        submitButton.disabled = false;
+      }
+    }
+    return;
+  }
+
+  const form = event.target.closest?.('form[data-system-form="create-portal-user"]');
   if (!form) {
     return;
   }
@@ -3212,6 +4082,22 @@ detailBody.addEventListener('submit', async (event) => {
   } finally {
     submitButton.disabled = false;
   }
+});
+
+detailBody.addEventListener('input', (event) => {
+  const viewer = event.target.closest?.('[data-log-viewer]');
+  if (!viewer || !event.target.closest?.('[data-logs-filter]')) {
+    return;
+  }
+  updateVisibleLogOutput(viewer.dataset.logViewer);
+});
+
+detailBody.addEventListener('change', (event) => {
+  const viewer = event.target.closest?.('[data-log-viewer]');
+  if (!viewer || !event.target.closest?.('[data-logs-filter]')) {
+    return;
+  }
+  updateVisibleLogOutput(viewer.dataset.logViewer);
 });
 
 scanForm.addEventListener('submit', async (event) => {
@@ -3252,6 +4138,14 @@ folderBody.addEventListener('click', async (event) => {
   if (button.dataset.folderAction === 'open') {
     await loadFolderBrowser(folderPath);
   }
+});
+
+folderBody.addEventListener('input', async (event) => {
+  const input = event.target.closest('[data-folder-search]');
+  if (!input) {
+    return;
+  }
+  await loadFolderBrowser(state.folderBrowser?.path ?? '');
 });
 
 async function runScan(projectPath) {
@@ -3404,6 +4298,20 @@ function clearScanPanel(options = {}) {
 
 $('#refresh').addEventListener('click', () => refresh({ silent: true }));
 
+for (const control of [projectSearchInput, projectStateFilter, projectRecipeFilter, projectAttentionFilter]) {
+  control?.addEventListener('input', applyProjectFiltersFromControls);
+  control?.addEventListener('change', applyProjectFiltersFromControls);
+}
+
+projectViewToggle?.addEventListener('click', () => {
+  state.projectFilters.view = state.projectFilters.view === 'list' ? 'cards' : 'list';
+  safeStorageSet('stackdesk.projectView', state.projectFilters.view);
+  projectViewToggle.textContent = state.projectFilters.view === 'list' ? 'Tarjetas' : 'Lista';
+  projectViewToggle.setAttribute('aria-pressed', String(state.projectFilters.view === 'list'));
+  renderProjects();
+  applyLanguage(projectViewToggle);
+});
+
 languageSwitch?.addEventListener('click', (event) => {
   const button = event.target.closest?.('button[data-language]');
   if (!button) {
@@ -3417,28 +4325,96 @@ languageSwitch?.addEventListener('click', (event) => {
   }
 });
 
-systemPanel.addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-system-action]');
-  if (!button) {
-    return;
-  }
-
-  if (button.dataset.systemAction === 'doctor-detail') {
+async function handleSystemAction(action, button = null) {
+  if (action === 'doctor-detail') {
     showDoctorDetail();
     return;
   }
 
-  if (button.dataset.systemAction === 'environment-detail') {
+  if (action === 'environment-detail') {
     showEnvironmentDetail();
     return;
   }
 
-  if (button.dataset.systemAction === 'glossary') {
+  if (action === 'glossary') {
     showGlossary();
     return;
   }
 
-  if (button.dataset.systemAction !== 'doctor') {
+  if (action === 'action-center') {
+    showActionCenter();
+    return;
+  }
+
+  if (action === 'infra-start') {
+    if (button) {
+      button.disabled = true;
+    }
+    try {
+      await api('/api/infra/start', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      showToast('Traefik listo', 'Infraestructura arrancada');
+      await refresh({ silent: true });
+    } catch (error) {
+      showToast('No se pudo arrancar Traefik', error.message, 'error');
+    } finally {
+      if (button) {
+        button.disabled = false;
+      }
+    }
+    return;
+  }
+
+  if (action === 'recovery-refresh') {
+    if (button) {
+      button.disabled = true;
+    }
+    try {
+      state.recovery = await api('/api/recovery');
+      renderSystem();
+      showToast('Recovery actualizado', `${state.recovery.actions?.length ?? 0} acciones detectadas`);
+    } catch (error) {
+      showToast('Recovery fallido', error.message, 'error');
+    } finally {
+      if (button) {
+        button.disabled = false;
+      }
+    }
+    return;
+  }
+
+  if (action === 'recovery-config') {
+    showAutoRecoveryConfig();
+    return;
+  }
+
+  if (action === 'recovery-run') {
+    if (button) {
+      button.disabled = true;
+      button.classList.add('is-loading');
+    }
+    try {
+      const payload = await api('/api/recovery', {
+        method: 'POST',
+        body: JSON.stringify({ dryRun: false }),
+      });
+      const failed = (payload.results ?? []).filter((result) => !result.ok).length;
+      showToast(failed ? 'Recovery con avisos' : 'Recovery completado', `${payload.results?.length ?? 0} acciones ejecutadas`, failed ? 'warning' : 'success');
+      await refresh({ silent: true });
+    } catch (error) {
+      showToast('Recovery fallido', error.message, 'error');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.classList.remove('is-loading');
+      }
+    }
+    return;
+  }
+
+  if (action !== 'doctor') {
     return;
   }
 
@@ -3457,6 +4433,15 @@ systemPanel.addEventListener('click', async (event) => {
     state.doctorLoading = false;
     renderSystem();
   }
+}
+
+systemPanel.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-system-action]');
+  if (!button) {
+    return;
+  }
+
+  await handleSystemAction(button.dataset.systemAction, button);
 });
 
 $('#pause-refresh').addEventListener('click', (event) => {

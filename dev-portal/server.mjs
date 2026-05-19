@@ -12,11 +12,13 @@ import {
   createProjectBackup,
   doctorWorkspace,
   getGlobalSummary,
+  getRecoveryPlan,
   getTraefikStatus,
   infraUp,
   listCompactProjectStatuses,
   listExternalDockerPublishedPorts,
   listProjectBackups,
+  listProjectVerificationHistory,
   listProjectsWithStatus,
   listRecipes,
   loadProject,
@@ -25,6 +27,8 @@ import {
   prepareProject,
   previewProjectOnboarding,
   readRegistry,
+  recoverProject,
+  recoverWorkspace,
   removeProject,
   restartProject,
   restoreProjectBackup,
@@ -36,6 +40,8 @@ import {
   statusProject,
   stopProject,
   switchProject,
+  previewProjectMetadataUpdate,
+  updateProjectMetadata,
   verifyProject,
   verifyUrls,
 } from '../_dev/lib/devctl-core.mjs';
@@ -58,7 +64,12 @@ const USERS_FILE = process.env.DEV_PORTAL_USERS_FILE
 const AUDIT_LOG_FILE = process.env.DEV_PORTAL_AUDIT_LOG_FILE
   ? path.resolve(process.env.DEV_PORTAL_AUDIT_LOG_FILE)
   : path.join(STATE_DIR, 'portal-audit.jsonl');
+const PORTAL_SETTINGS_FILE = process.env.DEV_PORTAL_SETTINGS_FILE
+  ? path.resolve(process.env.DEV_PORTAL_SETTINGS_FILE)
+  : path.join(STATE_DIR, 'portal-settings.json');
 const REQUIRE_READ_AUTH = parseEnvFlag(process.env.DEV_PORTAL_REQUIRE_READ_AUTH, false);
+const PORTAL_READ_ONLY = parseEnvFlag(process.env.DEV_PORTAL_READ_ONLY, false);
+const AUTO_RECOVERY_ENV_DEFAULTS = autoRecoveryConfigFromEnv();
 const SESSION_COOKIE = 'stackdesk_session';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const PASSWORD_MIN_LENGTH = 8;
@@ -68,13 +79,27 @@ const SERVER_STARTED_AT = new Date();
 const ROLE_CAPABILITIES = {
   viewer: new Set(['read']),
   operator: new Set(['read', 'project:operate', 'infra:operate']),
-  admin: new Set(['read', 'project:operate', 'infra:operate', 'project:configure', 'users:admin', 'credentials:read']),
+  admin: new Set(['read', 'project:operate', 'infra:operate', 'project:configure', 'users:admin', 'credentials:read', 'settings:admin']),
 };
 const locks = new Set();
 const events = [];
 const sessions = new Map();
+const autoRecoveryState = {
+  timer: null,
+  running: false,
+  started: false,
+  nextRunAt: null,
+  lastStartedAt: null,
+  lastFinishedAt: null,
+  lastPlanSummary: null,
+  lastResultSummary: null,
+  lastError: null,
+  runCount: 0,
+};
 let nextEventId = 1;
 let cachedWriteToken = null;
+let portalSettingsError = null;
+let autoRecoveryConfig = readAutoRecoveryConfig();
 
 function sendJson(response, status, payload, headers = {}) {
   response.writeHead(status, {
@@ -153,11 +178,12 @@ function readBody(request) {
   });
 }
 
-function recordEvent(type, details = {}) {
+function recordEvent(type, details = {}, request = null) {
   const event = {
     id: nextEventId,
     at: new Date().toISOString(),
     type,
+    actor: request ? auditActorForRequest(request) : systemAuditActor(),
     details: sanitizeEventDetails(details),
   };
   nextEventId += 1;
@@ -167,9 +193,134 @@ function recordEvent(type, details = {}) {
   return event;
 }
 
+function systemAuditActor() {
+  return {
+    type: 'system',
+    username: 'stackdesk',
+    role: 'system',
+  };
+}
+
+function auditActorForRequest(request) {
+  const session = sessionUserForRequest(request);
+  if (session) {
+    return {
+      type: 'session',
+      username: session.username,
+      role: session.role,
+    };
+  }
+  const hasToken = Boolean(extractProvidedWriteToken(request));
+  return hasToken
+    ? { type: 'token', username: 'local-token', role: 'admin' }
+    : { type: 'anonymous', username: null, role: null };
+}
+
 function listEvents(limit = 50) {
   const safeLimit = clampInteger(limit, 1, MAX_EVENTS, 50);
   return events.slice(0, safeLimit);
+}
+
+function listAuditEvents(limit = 200) {
+  const safeLimit = clampInteger(limit, 1, 1000, 200);
+  if (!fs.existsSync(AUDIT_LOG_FILE)) {
+    return events.slice(0, safeLimit);
+  }
+
+  try {
+    return fs.readFileSync(AUDIT_LOG_FILE, 'utf8')
+      .split(/\r?\n/u)
+      .filter(Boolean)
+      .slice(-safeLimit)
+      .map((line) => JSON.parse(line))
+      .reverse();
+  } catch (error) {
+    return [{
+      id: 'audit-read-error',
+      at: new Date().toISOString(),
+      type: 'audit.read-error',
+      actor: systemAuditActor(),
+      details: { message: compactErrorMessage(error) },
+    }];
+  }
+}
+
+function projectActivity(projectId, limit = 30) {
+  const safeLimit = clampInteger(limit, 1, 100, 30);
+  const seen = new Set();
+  const candidates = [...events, ...listAuditEvents(500)]
+    .filter((event) => {
+      const key = `${event.id ?? ''}:${event.at ?? ''}:${event.type ?? ''}`;
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return projectEventMatches(event, projectId);
+    })
+    .sort((left, right) => String(right.at ?? '').localeCompare(String(left.at ?? '')));
+  const selected = candidates.slice(0, safeLimit).map(compactActivityEvent);
+  return {
+    projectId,
+    events: selected,
+    truncated: Math.max(0, candidates.length - selected.length),
+  };
+}
+
+function projectEventMatches(event, projectId) {
+  const details = event?.details ?? {};
+  return [details.id, details.projectId, details.targetProjectId]
+    .filter(Boolean)
+    .some((value) => String(value) === String(projectId));
+}
+
+function compactActivityEvent(event) {
+  const details = sanitizeEventDetails(event.details ?? {});
+  return {
+    id: event.id,
+    at: event.at,
+    type: event.type,
+    label: activityLabel(event.type),
+    actor: event.actor ?? systemAuditActor(),
+    result: activityResult(details),
+    durationMs: Number.isFinite(Number(details.durationMs)) ? Number(details.durationMs) : null,
+    details: activityDetails(details),
+  };
+}
+
+function activityLabel(type) {
+  return {
+    'project.start': 'Arranque',
+    'project.stop': 'Parada',
+    'project.restart': 'Reinicio',
+    'project.verify': 'Verificacion HTTP',
+    'project.recover': 'Recuperacion',
+    'project.switch': 'Cambio de modo',
+    'project.backup': 'Backup',
+    'project.backup.restore': 'Restore',
+    'project.metadata': 'Metadata',
+    'project.metadata-preview': 'Preview metadata',
+    'project.demo-credentials.reveal': 'Credenciales demo',
+    'project.remove': 'Desregistro',
+  }[type] ?? type;
+}
+
+function activityResult(details) {
+  if (details.status !== undefined && details.status !== null) {
+    return details.status;
+  }
+  if (details.failed !== undefined || details.ok !== undefined || details.total !== undefined) {
+    return `${details.ok ?? 0}/${details.total ?? '?'} ok${details.failed ? `, ${details.failed} fallos` : ''}`;
+  }
+  if (details.dryRun !== undefined) {
+    return details.dryRun ? 'dry-run' : 'aplicado';
+  }
+  return null;
+}
+
+function activityDetails(details) {
+  return Object.fromEntries(Object.entries(details)
+    .filter(([key]) => !['id', 'projectId', 'targetProjectId', 'path', 'previewDigest', 'planDigest'].includes(key))
+    .slice(0, 8));
 }
 
 export function sanitizeEventDetails(value) {
@@ -260,6 +411,62 @@ function portalWriteToken() {
   return cachedWriteToken;
 }
 
+function readPortalSettings() {
+  if (!fs.existsSync(PORTAL_SETTINGS_FILE)) {
+    portalSettingsError = null;
+    return { schemaVersion: 1 };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(PORTAL_SETTINGS_FILE, 'utf8'));
+    portalSettingsError = null;
+    return parsed && typeof parsed === 'object' ? parsed : { schemaVersion: 1 };
+  } catch (error) {
+    portalSettingsError = compactErrorMessage(error);
+    return { schemaVersion: 1 };
+  }
+}
+
+function writePortalSettings(settings) {
+  fs.mkdirSync(path.dirname(PORTAL_SETTINGS_FILE), { recursive: true });
+  const tmp = `${PORTAL_SETTINGS_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({
+    schemaVersion: 1,
+    ...settings,
+    updatedAt: new Date().toISOString(),
+  }, null, 2)}\n`, { mode: 0o600 });
+  if (process.platform !== 'win32') {
+    fs.chmodSync(tmp, 0o600);
+  }
+  fs.renameSync(tmp, PORTAL_SETTINGS_FILE);
+  if (process.platform !== 'win32') {
+    fs.chmodSync(PORTAL_SETTINGS_FILE, 0o600);
+  }
+}
+
+function readAutoRecoveryConfig() {
+  const settings = readPortalSettings();
+  const hasSettings = settings.autoRecovery && typeof settings.autoRecovery === 'object';
+  return {
+    ...normalizeAutoRecoveryConfig(settings.autoRecovery, AUTO_RECOVERY_ENV_DEFAULTS, { strict: false }),
+    source: hasSettings ? 'settings' : 'environment',
+  };
+}
+
+function updateAutoRecoverySettings(input) {
+  const settings = readPortalSettings();
+  const next = {
+    ...normalizeAutoRecoveryConfig(input, autoRecoveryConfig, { strict: true }),
+    source: 'settings',
+  };
+  writePortalSettings({
+    ...settings,
+    autoRecovery: serializeAutoRecoveryConfig(next),
+  });
+  autoRecoveryConfig = next;
+  rescheduleAutoRecoveryLoop();
+  return autoRecoveryStatus();
+}
+
 function portalStatus(request = null) {
   const auth = portalAuthStatus(request);
   return {
@@ -285,9 +492,34 @@ function portalStatus(request = null) {
       writeTokenFile: portalWriteToken().source === 'file' ? safeWorkspacePath(portalWriteToken().tokenFile) : null,
       writeTokenHeader: 'X-StackDesk-Write-Token',
       readAuthRequired: REQUIRE_READ_AUTH,
+      readOnly: PORTAL_READ_ONLY,
       auditLogFile: safeWorkspacePath(AUDIT_LOG_FILE),
     },
+    operations: {
+      autoRecovery: autoRecoveryStatus(),
+    },
     auth,
+  };
+}
+
+function autoRecoveryStatus() {
+  return {
+    enabled: autoRecoveryConfig.enabled,
+    readOnlyBlocked: autoRecoveryConfig.enabled && PORTAL_READ_ONLY,
+    intervalMs: autoRecoveryConfig.intervalMs,
+    startDelayMs: autoRecoveryConfig.startDelayMs,
+    source: autoRecoveryConfig.source,
+    settingsFile: safeWorkspacePath(PORTAL_SETTINGS_FILE),
+    settingsError: portalSettingsError,
+    running: autoRecoveryState.running,
+    started: autoRecoveryState.started,
+    nextRunAt: autoRecoveryState.nextRunAt,
+    lastStartedAt: autoRecoveryState.lastStartedAt,
+    lastFinishedAt: autoRecoveryState.lastFinishedAt,
+    lastPlanSummary: autoRecoveryState.lastPlanSummary,
+    lastResultSummary: autoRecoveryState.lastResultSummary,
+    lastError: autoRecoveryState.lastError,
+    runCount: autoRecoveryState.runCount,
   };
 }
 
@@ -308,6 +540,142 @@ function dockerRuntimeStatus(registry = readRegistry()) {
       truncated: 0,
     },
   };
+}
+
+function recoveryPlanPayload() {
+  return {
+    ...getRecoveryPlan(),
+    autoRecovery: autoRecoveryStatus(),
+  };
+}
+
+function summarizeRecoveryPlan(plan) {
+  return {
+    actionCount: plan.summary?.actionCount ?? plan.actions?.length ?? 0,
+    recoverableCount: plan.summary?.recoverableCount ?? (plan.actions ?? []).filter((action) => action.recoverable).length,
+    projectCount: plan.summary?.projectCount ?? plan.projects?.length ?? 0,
+    commandCount: plan.summary?.commandCount ?? plan.commands?.length ?? 0,
+    ready: Boolean(plan.ready),
+  };
+}
+
+function summarizeRecoveryResult(payload) {
+  const results = payload.results ?? [];
+  return {
+    dryRun: Boolean(payload.dryRun),
+    status: payload.status ?? null,
+    actionCount: payload.actions?.length ?? payload.plan?.actions?.length ?? 0,
+    executedCount: results.length,
+    failedCount: results.filter((result) => !result.ok).length,
+  };
+}
+
+function startAutoRecoveryLoop() {
+  if (!autoRecoveryConfig.enabled || PORTAL_READ_ONLY || autoRecoveryState.timer) {
+    return;
+  }
+  autoRecoveryState.started = true;
+  scheduleAutoRecovery(autoRecoveryConfig.startDelayMs);
+  recordEvent('workspace.auto-recovery.enabled', {
+    intervalMs: autoRecoveryConfig.intervalMs,
+    startDelayMs: autoRecoveryConfig.startDelayMs,
+    source: autoRecoveryConfig.source,
+  });
+}
+
+function stopAutoRecoveryLoop() {
+  if (autoRecoveryState.timer) {
+    clearTimeout(autoRecoveryState.timer);
+    autoRecoveryState.timer = null;
+  }
+  autoRecoveryState.nextRunAt = null;
+  autoRecoveryState.started = false;
+}
+
+function rescheduleAutoRecoveryLoop() {
+  stopAutoRecoveryLoop();
+  startAutoRecoveryLoop();
+}
+
+function scheduleAutoRecovery(delayMs) {
+  if (!autoRecoveryConfig.enabled || PORTAL_READ_ONLY) {
+    return;
+  }
+  const delay = Math.max(1_000, Number(delayMs) || autoRecoveryConfig.intervalMs);
+  autoRecoveryState.nextRunAt = new Date(Date.now() + delay).toISOString();
+  autoRecoveryState.timer = setTimeout(async () => {
+    autoRecoveryState.timer = null;
+    try {
+      await runAutoRecoveryTick('timer');
+    } finally {
+      scheduleAutoRecovery(autoRecoveryConfig.intervalMs);
+    }
+  }, delay);
+  autoRecoveryState.timer.unref?.();
+}
+
+async function runAutoRecoveryTick(trigger = 'manual') {
+  if (!autoRecoveryConfig.enabled) {
+    return { skipped: true, reason: 'disabled', autoRecovery: autoRecoveryStatus() };
+  }
+  if (PORTAL_READ_ONLY) {
+    return { skipped: true, reason: 'read-only', autoRecovery: autoRecoveryStatus() };
+  }
+  if (autoRecoveryState.running) {
+    return { skipped: true, reason: 'already-running', autoRecovery: autoRecoveryStatus() };
+  }
+
+  autoRecoveryState.running = true;
+  autoRecoveryState.lastStartedAt = new Date().toISOString();
+  autoRecoveryState.lastError = null;
+  try {
+    const plan = getRecoveryPlan();
+    autoRecoveryState.lastPlanSummary = summarizeRecoveryPlan(plan);
+    if (!plan.ready) {
+      autoRecoveryState.lastResultSummary = {
+        skipped: true,
+        reason: 'no-recoverable-actions',
+      };
+      return {
+        skipped: true,
+        reason: 'no-recoverable-actions',
+        plan,
+        autoRecovery: autoRecoveryStatus(),
+      };
+    }
+
+    const payload = recoverWorkspace({ dryRun: false });
+    const resultSummary = summarizeRecoveryResult(payload);
+    autoRecoveryState.runCount += 1;
+    autoRecoveryState.lastResultSummary = resultSummary;
+    recordEvent('workspace.auto-recover', {
+      trigger,
+      ...resultSummary,
+    });
+    return {
+      ...payload,
+      autoRecovery: autoRecoveryStatus(),
+    };
+  } catch (error) {
+    autoRecoveryState.lastError = compactErrorMessage(error);
+    recordEvent('workspace.auto-recover.error', {
+      trigger,
+      message: autoRecoveryState.lastError,
+    });
+    return {
+      skipped: true,
+      reason: 'error',
+      error: autoRecoveryState.lastError,
+      autoRecovery: autoRecoveryStatus(),
+    };
+  } finally {
+    autoRecoveryState.running = false;
+    autoRecoveryState.lastFinishedAt = new Date().toISOString();
+  }
+}
+
+function compactErrorMessage(error) {
+  return String(error?.message ?? error).replace(/\s+/gu, ' ').slice(0, 500);
 }
 
 function portalAuthStatus(request = null) {
@@ -344,10 +712,13 @@ function safeWorkspacePath(value) {
   return 'external/hidden';
 }
 
-function browseWorkspaceDirectories(inputPath = null) {
+function browseWorkspaceDirectories(inputPath = null, options = {}) {
   const root = path.resolve(ROOT_DIR);
   const realRoot = fs.realpathSync(root);
   const requested = String(inputPath ?? '').trim();
+  const query = String(options.q ?? options.query ?? '').trim().toLowerCase();
+  const hideInternal = options.hideInternal !== false && options.hideInternal !== 'false' && options.hideInternal !== '0';
+  const registeredPaths = new Map(readRegistry().projects.map((project) => [path.resolve(project.path), project.id]));
   const resolved = requested
     ? path.resolve(path.isAbsolute(requested) ? requested : path.join(root, requested))
     : root;
@@ -370,9 +741,13 @@ function browseWorkspaceDirectories(inputPath = null) {
 
   const entries = fs.readdirSync(realResolved, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-    .map((entry) => directoryBrowserEntry(path.join(resolved, entry.name), entry.name, realRoot))
+    .filter((entry) => !hideInternal || !internalDirectoryName(entry.name))
+    .map((entry) => directoryBrowserEntry(path.join(resolved, entry.name), entry.name, realRoot, registeredPaths))
     .filter(Boolean)
-    .sort((left, right) => Number(right.projectCandidate) - Number(left.projectCandidate) || left.name.localeCompare(right.name));
+    .filter((entry) => !query || `${entry.name} ${entry.relativePath} ${entry.registeredProjectId ?? ''}`.toLowerCase().includes(query))
+    .sort((left, right) => Number(right.projectCandidate) - Number(left.projectCandidate)
+      || Number(right.registered) - Number(left.registered)
+      || left.name.localeCompare(right.name));
 
   const relative = path.relative(root, resolved);
   const parent = path.resolve(resolved) === root ? null : path.dirname(resolved);
@@ -382,11 +757,17 @@ function browseWorkspaceDirectories(inputPath = null) {
     path: resolved,
     relativePath: relative ? `./${relative}` : '.',
     parent: parent && isInsidePath(parent, root) ? parent : null,
+    query,
+    hideInternal,
     entries,
   };
 }
 
-function directoryBrowserEntry(directoryPath, name, realRoot) {
+function internalDirectoryName(name) {
+  return name === '.dev-workspace' || name === 'node_modules' || name === '.git' || name === 'vendor';
+}
+
+function directoryBrowserEntry(directoryPath, name, realRoot, registeredPaths = new Map()) {
   let realPath;
   try {
     realPath = fs.realpathSync(directoryPath);
@@ -408,6 +789,8 @@ function directoryBrowserEntry(directoryPath, name, realRoot) {
     relativePath: relative ? `./${relative}` : '.',
     hasCompose,
     hasEnv,
+    registered: registeredPaths.has(path.resolve(directoryPath)),
+    registeredProjectId: registeredPaths.get(path.resolve(directoryPath)) ?? null,
     projectCandidate: hasCompose,
   };
 }
@@ -460,6 +843,16 @@ function summarizeChecks(checks) {
     }
     return summary;
   }, { total: 0, ok: 0, reachable: 0, skipped: 0 });
+}
+
+function projectListFilters(url) {
+  return {
+    q: url.searchParams.get('q') ?? '',
+    state: url.searchParams.get('state') ?? '',
+    recipe: url.searchParams.get('recipe') ?? '',
+    mode: url.searchParams.get('mode') ?? '',
+    attention: url.searchParams.get('attention') ?? '',
+  };
 }
 
 function clampInteger(value, min, max, fallback) {
@@ -564,6 +957,74 @@ function parseEnvFlag(value, fallback = false) {
     return fallback;
   }
   return ['1', 'true', 'yes', 'on'].includes(String(value).trim().toLowerCase());
+}
+
+function autoRecoveryConfigFromEnv() {
+  return {
+    enabled: parseEnvFlag(firstConfiguredEnv(process.env.DEV_PORTAL_AUTO_RECOVERY, process.env.STACKDESK_AUTO_RECOVERY), false),
+    intervalMs: parseEnvDuration(
+      firstConfiguredEnv(process.env.DEV_PORTAL_AUTO_RECOVERY_INTERVAL_MS, process.env.STACKDESK_AUTO_RECOVERY_INTERVAL_MS),
+      60_000,
+      10_000,
+      3_600_000,
+    ),
+    startDelayMs: parseEnvDuration(
+      firstConfiguredEnv(process.env.DEV_PORTAL_AUTO_RECOVERY_START_DELAY_MS, process.env.STACKDESK_AUTO_RECOVERY_START_DELAY_MS),
+      15_000,
+      1_000,
+      600_000,
+    ),
+  };
+}
+
+function normalizeAutoRecoveryConfig(input = {}, fallback = AUTO_RECOVERY_ENV_DEFAULTS, options = {}) {
+  const raw = input && typeof input === 'object' ? input : {};
+  return {
+    enabled: raw.enabled === undefined
+      ? Boolean(fallback.enabled)
+      : parseBooleanOption(raw.enabled, Boolean(fallback.enabled), 'autoRecovery.enabled'),
+    intervalMs: parseConfigDuration(raw.intervalMs, fallback.intervalMs, 10_000, 3_600_000, 'autoRecovery.intervalMs', options.strict),
+    startDelayMs: parseConfigDuration(raw.startDelayMs, fallback.startDelayMs, 1_000, 600_000, 'autoRecovery.startDelayMs', options.strict),
+  };
+}
+
+function serializeAutoRecoveryConfig(config) {
+  return {
+    enabled: Boolean(config.enabled),
+    intervalMs: config.intervalMs,
+    startDelayMs: config.startDelayMs,
+  };
+}
+
+function firstConfiguredEnv(...values) {
+  return values.find((value) => value !== undefined && value !== null && value !== '');
+}
+
+function parseEnvDuration(value, fallback, min, max) {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.round(number)));
+}
+
+function parseConfigDuration(value, fallback, min, max, name, strict = false) {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    if (strict) {
+      const error = new Error(`Invalid duration for ${name}: ${value}`);
+      error.status = 400;
+      throw error;
+    }
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.round(number)));
 }
 
 function switchPreviewPayload(projectId, mode, options) {
@@ -1104,6 +1565,11 @@ export function assertSafeWriteRequest(request, options = {}) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method ?? '')) {
     return;
   }
+  if (PORTAL_READ_ONLY) {
+    const error = new Error('Portal is running in read-only mode.');
+    error.status = 403;
+    throw error;
+  }
 
   assertAllowedWriteOrigin(request);
   return assertPortalCapabilityRequest(request, options);
@@ -1259,7 +1725,10 @@ async function handleApi(request, response, url) {
   }
 
   if (request.method === 'GET' && url.pathname === '/api/fs/directories') {
-    sendJson(response, 200, browseWorkspaceDirectories(url.searchParams.get('path')));
+    sendJson(response, 200, browseWorkspaceDirectories(url.searchParams.get('path'), {
+      q: url.searchParams.get('q') ?? '',
+      hideInternal: url.searchParams.get('hideInternal') ?? undefined,
+    }));
     return;
   }
 
@@ -1279,7 +1748,7 @@ async function handleApi(request, response, url) {
     const body = await readBody(request);
     const user = bootstrapPortalUser(body);
     const sessionId = createPortalSession(user);
-    recordEvent('auth.bootstrap', { username: user.username, role: user.role });
+    recordEvent('auth.bootstrap', { username: user.username, role: user.role }, request);
     sendJson(response, 201, { user }, { 'Set-Cookie': sessionCookie(sessionId) });
     return;
   }
@@ -1289,7 +1758,7 @@ async function handleApi(request, response, url) {
     const body = await readBody(request);
     const user = loginPortalUser(body);
     const sessionId = createPortalSession(user);
-    recordEvent('auth.login', { username: user.username, role: user.role });
+    recordEvent('auth.login', { username: user.username, role: user.role }, request);
     sendJson(response, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(sessionId) });
     return;
   }
@@ -1297,8 +1766,8 @@ async function handleApi(request, response, url) {
   if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
     assertAllowedWriteOrigin(request);
     const user = sessionUserForRequest(request);
+    recordEvent('auth.logout', { username: user?.username ?? 'unknown' }, request);
     destroyPortalSession(request);
-    recordEvent('auth.logout', { username: user?.username ?? 'unknown' });
     sendJson(response, 200, { ok: true }, { 'Set-Cookie': expiredSessionCookie() });
     return;
   }
@@ -1307,12 +1776,13 @@ async function handleApi(request, response, url) {
     assertSafeWriteRequest(request, { capability: 'users:admin' });
     const body = await readBody(request);
     const user = createManagedPortalUser(body);
-    recordEvent('auth.user-create', { username: user.username, role: user.role });
+    recordEvent('auth.user-create', { username: user.username, role: user.role }, request);
     sendJson(response, 201, { user, users: listPortalUsers() });
     return;
   }
 
   if (request.method === 'GET' && url.pathname === '/api/doctor') {
+    const startedAt = Date.now();
     const payload = doctorWorkspace({
       hostProbes: false,
       source: 'portal',
@@ -1322,7 +1792,8 @@ async function handleApi(request, response, url) {
       failedErrors: payload.summary.failedErrors,
       failedWarnings: payload.summary.failedWarnings,
       hostProbes: payload.environment.diagnostics.hostProbes,
-    });
+      durationMs: Date.now() - startedAt,
+    }, request);
     sendJson(response, 200, payload);
     return;
   }
@@ -1342,35 +1813,80 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (request.method === 'GET' && url.pathname === '/api/settings/recovery') {
+    sendJson(response, 200, { autoRecovery: autoRecoveryStatus() });
+    return;
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/settings/recovery') {
+    assertSafeWriteRequest(request, { capability: 'settings:admin' });
+    const body = await readBody(request);
+    const status = updateAutoRecoverySettings(body.autoRecovery ?? body);
+    recordEvent('portal.settings.auto-recovery', {
+      enabled: status.enabled,
+      intervalMs: status.intervalMs,
+      startDelayMs: status.startDelayMs,
+      source: status.source,
+    }, request);
+    sendJson(response, 200, { autoRecovery: status });
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/recovery') {
+    sendJson(response, 200, recoveryPlanPayload());
+    return;
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/recovery') {
+    assertSafeWriteRequest(request, { capability: 'project:operate' });
+    const body = await readBody(request);
+    const startedAt = Date.now();
+    const payload = recoverWorkspace({ dryRun: body.dryRun === true || body.dryRun === 'true' });
+    recordEvent('workspace.recover', {
+      dryRun: payload.dryRun,
+      status: payload.status ?? null,
+      actionCount: payload.actions?.length ?? 0,
+      durationMs: Date.now() - startedAt,
+    }, request);
+    sendJson(response, 200, { ...payload, autoRecovery: autoRecoveryStatus() });
+    return;
+  }
+
   if (request.method === 'POST' && url.pathname === '/api/http/verify') {
     assertSafeWriteRequest(request, { capability: 'project:operate' });
     const body = await readBody(request);
+    const startedAt = Date.now();
     const checks = verifyUrls(body.urls ?? body, {
       cwd: ROOT_DIR,
       skipUnexpected: body.skipUnexpected !== false,
     });
-    recordEvent('http.verify', summarizeChecks(checks));
+    recordEvent('http.verify', {
+      ...summarizeChecks(checks),
+      durationMs: Date.now() - startedAt,
+    }, request);
     sendJson(response, 200, { checks, summary: summarizeChecks(checks) });
     return;
   }
 
   if (request.method === 'POST' && url.pathname === '/api/infra/start') {
     assertSafeWriteRequest(request, { capability: 'infra:operate' });
+    const startedAt = Date.now();
     const payload = infraUp();
-    recordEvent('infra.start', { status: payload.status });
+    recordEvent('infra.start', { status: payload.status, durationMs: Date.now() - startedAt }, request);
     sendJson(response, 200, payload);
     return;
   }
 
   if (request.method === 'GET' && url.pathname === '/api/projects') {
+    const filters = projectListFilters(url);
     sendJson(response, 200, url.searchParams.get('compact') === '1'
-      ? listCompactProjectStatuses()
-      : listProjectsWithStatus());
+      ? listCompactProjectStatuses(filters)
+      : listProjectsWithStatus(filters));
     return;
   }
 
   if (request.method === 'GET' && url.pathname === '/api/projects/compact') {
-    sendJson(response, 200, listCompactProjectStatuses());
+    sendJson(response, 200, listCompactProjectStatuses(projectListFilters(url)));
     return;
   }
 
@@ -1381,7 +1897,7 @@ async function handleApi(request, response, url) {
       path: payload.path,
       needsReview: payload.needsReview,
       warningCount: payload.warnings?.length ?? 0,
-    });
+    }, request);
     sendJson(response, 200, payload);
     return;
   }
@@ -1395,7 +1911,7 @@ async function handleApi(request, response, url) {
       path: payload.path,
       needsReview: payload.needsReview,
       warningCount: payload.warnings?.length ?? 0,
-    });
+    }, request);
     sendJson(response, 200, payload);
     return;
   }
@@ -1416,7 +1932,7 @@ async function handleApi(request, response, url) {
       riskCount: payload.risks?.length ?? 0,
       provider: payload.provider,
       remoteOk: payload.remote?.ok ?? null,
-    });
+    }, request);
     sendJson(response, 200, payload);
     return;
   }
@@ -1429,7 +1945,7 @@ async function handleApi(request, response, url) {
       ready: payload.ready,
       writeCount: payload.summary?.writeCount,
       commandCount: payload.summary?.commandCount,
-    });
+    }, request);
     sendJson(response, 200, payload);
     return;
   }
@@ -1447,7 +1963,7 @@ async function handleApi(request, response, url) {
       https: payload.https,
       start: options.start,
       previewDigest: body.previewDigest ?? body.planDigest,
-    });
+    }, request);
     sendJson(response, 201, sanitizeProjectOutput(payload));
     return;
   }
@@ -1462,7 +1978,7 @@ async function handleApi(request, response, url) {
       throw error;
     }
     const payload = addProject(body.path, addProjectOptions(body));
-    recordEvent('project.add', { id: payload.id, path: payload.path });
+    recordEvent('project.add', { id: payload.id, path: payload.path }, request);
     sendJson(response, 201, sanitizeProjectOutput(payload));
     return;
   }
@@ -1491,13 +2007,25 @@ async function handleApi(request, response, url) {
         path: payload.project?.path,
         registryProjectCount: payload.registryProjectCount,
         previewDigest: body.previewDigest ?? body.planDigest,
-      });
+      }, request);
       sendJson(response, 200, payload);
       return;
     }
 
     if (request.method === 'GET' && action === 'logs') {
       sendJson(response, 200, logsProject(projectId, url.searchParams.get('service'), url.searchParams.get('tail') ?? 200));
+      return;
+    }
+
+    if (request.method === 'GET' && action === 'activity') {
+      sendJson(response, 200, projectActivity(projectId, url.searchParams.get('limit') ?? 30));
+      return;
+    }
+
+    if (request.method === 'GET' && action === 'verification') {
+      sendJson(response, 200, listProjectVerificationHistory(projectId, {
+        limit: url.searchParams.get('limit') ?? 20,
+      }));
       return;
     }
 
@@ -1520,7 +2048,7 @@ async function handleApi(request, response, url) {
         backupId: payload.backup?.id,
         label: payload.backup?.label ?? body.label ?? 'manual',
         fileCount: payload.backup?.fileCount,
-      });
+      }, request);
       sendJson(response, 201, payload);
       return;
     }
@@ -1542,7 +2070,7 @@ async function handleApi(request, response, url) {
         backupId,
         restoredFiles: payload.restoredFiles?.length ?? 0,
         preRestoreBackupId: payload.preRestoreBackup?.id,
-      });
+      }, request);
       sendJson(response, 200, payload);
       return;
     }
@@ -1559,7 +2087,7 @@ async function handleApi(request, response, url) {
         start: previewOptions.start,
         writeCount: payload.summary?.writeCount,
         commandCount: payload.summary?.commandCount,
-      });
+      }, request);
       sendJson(response, 200, payload);
       return;
     }
@@ -1569,15 +2097,63 @@ async function handleApi(request, response, url) {
       recordEvent('project.remove-preview', {
         id: projectId,
         writeCount: payload.summary?.writeCount,
-      });
+      }, request);
       sendJson(response, 200, payload);
       return;
     }
 
     if (request.method === 'GET' && action === 'verify') {
-      const checks = verifyProject(projectId);
-      recordEvent('project.verify', { id: projectId, ...summarizeChecks(checks) });
+      const checks = verifyProject(projectId, { persist: true, source: 'portal' });
+      recordEvent('project.verify', { id: projectId, ...summarizeChecks(checks) }, request);
       sendJson(response, 200, checks);
+      return;
+    }
+
+    if (request.method === 'GET' && action === 'metadata-preview') {
+      const updates = JSON.parse(url.searchParams.get('updates') ?? '{}');
+      sendJson(response, 200, previewProjectMetadataUpdate(projectId, updates));
+      return;
+    }
+
+    if (request.method === 'POST' && action === 'metadata-preview') {
+      assertSafeWriteRequest(request, { capability: 'project:configure' });
+      const body = await readBody(request);
+      const payload = previewProjectMetadataUpdate(projectId, body);
+      recordEvent('project.metadata-preview', {
+        id: projectId,
+        writeCount: payload.summary?.writeCount,
+      }, request);
+      sendJson(response, 200, payload);
+      return;
+    }
+
+    if (request.method === 'POST' && action === 'metadata') {
+      assertSafeWriteRequest(request, { capability: 'project:configure' });
+      const body = await readBody(request);
+      const startedAt = Date.now();
+      const payload = await withProjectLock(projectId, async () => updateProjectMetadata(projectId, body));
+      recordEvent('project.metadata', {
+        id: projectId,
+        durationMs: Date.now() - startedAt,
+      }, request);
+      sendJson(response, 200, sanitizeProjectOutput(payload));
+      return;
+    }
+
+    if (request.method === 'POST' && action === 'recover') {
+      assertSafeWriteRequest(request, { capability: 'project:operate' });
+      const body = await readBody(request);
+      const startedAt = Date.now();
+      const payload = await withProjectLock(projectId, async () => recoverProject(projectId, {
+        dryRun: body.dryRun === true || body.dryRun === 'true',
+      }));
+      recordEvent('project.recover', {
+        id: projectId,
+        dryRun: payload.dryRun,
+        status: payload.status ?? null,
+        durationMs: Date.now() - startedAt,
+      }, request);
+      sendJson(response, 200, { ...payload, autoRecovery: autoRecoveryStatus() });
       return;
     }
 
@@ -1589,7 +2165,7 @@ async function handleApi(request, response, url) {
         users: payload.users.length,
         passwordCount: payload.users.filter((user) => user.hasPassword).length,
         scope: payload.scope,
-      });
+      }, request);
       sendJson(response, 200, payload);
       return;
     }
@@ -1597,6 +2173,7 @@ async function handleApi(request, response, url) {
     if (request.method === 'POST') {
       const body = await readBody(request);
       assertSafeWriteRequest(request, { capability: projectActionCapability(action) });
+      const startedAt = Date.now();
       const payload = await withProjectLock(projectId, async () => {
         if (action === 'prepare') {
           return prepareProject(projectId, body);
@@ -1626,7 +2203,8 @@ async function handleApi(request, response, url) {
         http: body.http,
         start: body.start,
         status: payload.status,
-      });
+        durationMs: Date.now() - startedAt,
+      }, request);
       sendJson(response, 200, sanitizeProjectActionPayload(action, payload));
       return;
     }
@@ -1723,7 +2301,7 @@ function serveStatic(response, pathname) {
 }
 
 export function createStackDeskServer() {
-  return http.createServer(async (request, response) => {
+  const createdServer = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? `${HOST}:${PORT}`}`);
       if (url.pathname.startsWith('/api/')) {
@@ -1738,12 +2316,19 @@ export function createStackDeskServer() {
         path: request.url,
         status: error.status ?? 500,
         message: error.message,
-      });
+      }, request);
       sendJson(response, error.status ?? 500, {
         error: error.message,
       });
     }
   });
+  createdServer.on('listening', startAutoRecoveryLoop);
+  createdServer.on('close', stopAutoRecoveryLoop);
+  return createdServer;
+}
+
+export async function runAutoRecoveryOnceForTests(trigger = 'test') {
+  return runAutoRecoveryTick(trigger);
 }
 
 const server = createStackDeskServer();

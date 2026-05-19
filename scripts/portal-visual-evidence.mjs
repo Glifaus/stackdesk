@@ -85,12 +85,12 @@ for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 
 }
 
 const styles = readText('dev-portal/public/styles.css');
-for (const selector of ['.empty-workspace', '.attention-panel', '.doctor-panel', '.docker-port-panel', '.folder-browser', '.glossary-grid', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.switch-preview', '.switch-command-card', '.ai-panel', '.project-card', '.detail-dialog', '.environment-grid', '@media (max-width: 760px)']) {
+for (const selector of ['.empty-workspace', '.attention-panel', '.action-center-list', '.doctor-panel', '.docker-port-panel', '.folder-browser', '.glossary-grid', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.activity-list', '.logs-viewer', '.switch-preview', '.switch-command-card', '.ai-panel', '.project-card', '.project-action-group', '.filter-summary', '.list-insight', '.detail-dialog', '.environment-grid', '@media (max-width: 980px)', '@media (max-width: 760px)']) {
   check(`css contract ${selector}`, styles.includes(selector), { selector });
 }
 
 const app = readText('dev-portal/public/app.js');
-for (const renderer of ['renderEmptyState', 'renderAttentionList', 'renderExternalDockerPorts', 'renderExternalDockerPortsDetail', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderFolderBrowser', 'showGlossary', 'renderBackupHistory', 'renderSwitchPreview', 'renderRemovePreview', 'renderAiAnalysis', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
+for (const renderer of ['renderEmptyState', 'renderAttentionList', 'showActionCenter', 'renderExternalDockerPorts', 'renderExternalDockerPortsDetail', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderFolderBrowser', 'showGlossary', 'renderBackupHistory', 'renderProjectActivity', 'renderLogsViewer', 'renderSwitchPreview', 'renderRemovePreview', 'renderAiAnalysis', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
   check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
 }
 check('ui localization contract is present', app.includes('LANGUAGE_STORAGE_KEY') && app.includes('function applyLanguage') && app.includes('function translateCopy'), {
@@ -101,6 +101,9 @@ check('ui doctor warnings require attention', app.includes('function doctorNeeds
 });
 check('ui accessibility affordances are present', app.includes('aria-labelledby="${escapeHtml(titleId)}"') && app.includes('Logs de ${project.name') && styles.includes('outline: 3px solid var(--primary)'), {
   renderer: 'renderProjectCard',
+});
+check('project list has table semantics', app.includes('role="columnheader"') && app.includes('role="cell"'), {
+  renderer: 'renderProjectListRow',
 });
 check('environment view redacts sensitive external paths', app.includes('function compactSensitivePath') && app.includes('function isPathWithinRoot') && app.includes('Ruta externa oculta'), {
   renderer: 'showEnvironmentDetail',

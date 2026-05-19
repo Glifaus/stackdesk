@@ -2334,6 +2334,144 @@ test('project lifecycle commands use operation-specific Docker compose timeouts'
   }
 });
 
+test('recovery plan uses docker compose up for partial registered projects', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'generic-compose',
+      name: 'Generic Compose',
+      type: 'docker-compose',
+      path: projectPath,
+      composeProject: 'generic-compose',
+      appService: 'web',
+      activeMode: 'traefik',
+      webPort: 80,
+      urls: { traefik: 'http://generic-compose.test' },
+    }],
+  }));
+
+  const core = await importCoreForWorkspace(workspace, stateDir);
+  const runner = core.createRecordingCommandRunner([
+    {
+      command: 'docker',
+      args: ['compose', 'ps', '--format', 'json'],
+      status: 0,
+      stdout: `${JSON.stringify({ Service: 'web', State: 'running', Status: 'Up 1 minute', Publishers: [] })}\n${JSON.stringify({ Service: 'db', State: 'exited', Status: 'Exited', Publishers: [] })}\n`,
+    },
+    { command: 'docker', args: ['ps', '--format', 'json'], status: 0, stdout: '' },
+    { command: 'docker', args: ['network', 'inspect', 'web'], status: 0 },
+    {
+      command: 'docker',
+      args: ['compose', '-p', 'stackdesk-traefik', '-f', path.join(repoRoot, '_infra', 'traefik', 'compose.yaml'), 'ps', '--format', 'json'],
+      status: 0,
+      stdout: `${JSON.stringify({ Service: 'traefik', State: 'running', Status: 'Up 1 minute' })}\n`,
+    },
+  ]);
+
+  core.setCommandRunnerForTests(runner);
+  try {
+    const plan = core.getRecoveryPlan({ projectId: 'generic-compose' });
+
+    assert.equal(plan.ready, true);
+    assert.equal(plan.actions.length, 1);
+    assert.equal(plan.actions[0].kind, 'project');
+    assert.equal(plan.actions[0].recoverable, true);
+    assert.deepEqual(plan.actions[0].commands[0], ['docker', 'compose', 'up', '-d']);
+  } finally {
+    core.resetCommandRunnerForTests();
+  }
+});
+
+test('recovery plan does not propose infra writes when Docker is unreadable', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [],
+  }));
+
+  const core = await importCoreForWorkspace(workspace, stateDir);
+  const runner = core.createRecordingCommandRunner([
+    {
+      command: 'docker',
+      args: ['network', 'inspect', 'web'],
+      status: 1,
+      stderr: 'permission denied while trying to connect to the docker API',
+    },
+    {
+      command: 'docker',
+      args: ['compose', '-p', 'stackdesk-traefik', '-f', path.join(repoRoot, '_infra', 'traefik', 'compose.yaml'), 'ps', '--format', 'json'],
+      status: 1,
+      stderr: 'permission denied while trying to connect to the docker API',
+    },
+  ]);
+
+  core.setCommandRunnerForTests(runner);
+  try {
+    const plan = core.getRecoveryPlan();
+
+    assert.equal(plan.ready, false);
+    assert.equal(plan.actions.length, 1);
+    assert.equal(plan.actions[0].kind, 'infra');
+    assert.equal(plan.actions[0].recoverable, false);
+    assert.deepEqual(plan.actions[0].commands, []);
+    assert.match(plan.warnings[0], /could not be inspected/u);
+  } finally {
+    core.resetCommandRunnerForTests();
+  }
+});
+
+test('verify can persist sanitized HTTP evidence history', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const projectPath = copyGenericFixture(workspace);
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'projects.yaml'), YAML.stringify({
+    schemaVersion: 1,
+    root: workspace,
+    projects: [{
+      id: 'generic-compose',
+      name: 'Generic Compose',
+      type: 'docker-compose',
+      path: projectPath,
+      composeProject: 'generic-compose',
+      appService: 'web',
+      activeMode: 'traefik',
+      webPort: 80,
+      urls: { traefik: 'http://generic-compose.test' },
+    }],
+  }));
+
+  const core = await importCoreForWorkspace(workspace, stateDir);
+  const runner = core.createRecordingCommandRunner([{
+    command: 'curl',
+    argsPrefix: ['-L', '-sS', '-o', '/dev/null'],
+    status: 0,
+    stdout: '200\thttp://generic-compose.test/\t0.012',
+  }]);
+
+  core.setCommandRunnerForTests(runner);
+  try {
+    const checks = core.verifyProject('generic-compose', { persist: true, source: 'test' });
+    const history = core.listProjectVerificationHistory('generic-compose');
+
+    assert.equal(checks[0].ok, true);
+    assert.equal(history.count, 1);
+    assert.equal(history.latest.summary.ok, 1);
+    assert.equal(history.latest.checks[0].url, 'http://generic-compose.test/');
+    assert.equal(fs.existsSync(path.join(stateDir, 'http-verification.jsonl')), true);
+  } finally {
+    core.resetCommandRunnerForTests();
+  }
+});
+
 test('misconfigured fixture scans with review warnings and add does not write', () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');

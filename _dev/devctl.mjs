@@ -4,6 +4,7 @@ import {
   analyzeProjectWithAi,
   createProjectBackup,
   doctorWorkspace,
+  getRecoveryPlan,
   initTraefikTls,
   infraDown,
   infraUp,
@@ -20,6 +21,8 @@ import {
   previewProjectOnboarding,
   readRegistry,
   removeProject,
+  recoverProject,
+  recoverWorkspace,
   restartProject,
   restoreProjectBackup,
   scanProject,
@@ -186,6 +189,15 @@ const COMMAND_HELP = new Map([
     options: ['--json    Print command status, stdout and stderr as JSON.'],
     examples: ['./devctl restart my-app'],
   }],
+  ['recover', {
+    summary: 'Plan or run safe recovery for stopped or partial registered stacks.',
+    usage: ['./devctl recover [id] [--dry-run] [--json]'],
+    options: [
+      '--dry-run    Show recovery actions and Docker commands without running them.',
+      '--json       Print command status, stdout and stderr as JSON for real recovery.',
+    ],
+    examples: ['./devctl recover --dry-run', './devctl recover my-app --dry-run', './devctl recover my-app --json'],
+  }],
   ['up', {
     summary: 'Start StackDesk Traefik infrastructure and the containerized portal.',
     usage: ['./devctl up [--dry-run] [--json]'],
@@ -246,8 +258,9 @@ const COMMAND_HELP = new Map([
   }],
   ['verify', {
     summary: 'Verify configured project URLs.',
-    usage: ['./devctl verify [id]'],
-    examples: ['./devctl verify', './devctl verify my-app'],
+    usage: ['./devctl verify [id] [--persist]'],
+    options: ['--persist    Store sanitized HTTP evidence in .dev-workspace/http-verification.jsonl.'],
+    examples: ['./devctl verify', './devctl verify my-app --persist'],
   }],
   ['infra-up', {
     summary: 'Start StackDesk Traefik infrastructure.',
@@ -523,6 +536,19 @@ async function main() {
     case 'restart':
       printCommandResult(restartProject(positional[0]), options.json);
       break;
+    case 'recover':
+      if (options.dryRun) {
+        print(getRecoveryPlan({ ...options, projectId: positional[0] }));
+      } else if (positional[0]) {
+        const result = recoverProject(positional[0], options);
+        print(result);
+        process.exitCode = result.status;
+      } else {
+        const result = recoverWorkspace(options);
+        print(result);
+        process.exitCode = result.status;
+      }
+      break;
     case 'up':
       printCommandResult(stackdeskUp(options), options.json);
       break;
@@ -545,9 +571,9 @@ async function main() {
       print(restoreProjectBackup(positional[0], positional[1], options));
       break;
     case 'verify':
-      print(positional[0] ? verifyProject(positional[0]) : readRegistry().projects.map((project) => ({
+      print(positional[0] ? verifyProject(positional[0], options) : readRegistry().projects.map((project) => ({
         id: project.id,
-        checks: verifyProject(project.id),
+        checks: verifyProject(project.id, options),
       })));
       break;
     case 'infra-up':

@@ -138,6 +138,21 @@ const logsPayload = {
   stderr: '',
 };
 
+const activityPayload = {
+  projectId: 'demo-api',
+  events: [{
+    id: 1,
+    at: '2026-05-16T10:12:00.000Z',
+    type: 'project.verify',
+    label: 'Verificacion HTTP',
+    actor: { username: 'admin', role: 'admin' },
+    result: '2/2 ok',
+    durationMs: 38,
+    details: {},
+  }],
+  truncated: 0,
+};
+
 const mimeTypes = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
@@ -180,6 +195,10 @@ const server = http.createServer(async (request, response) => {
     }
     if (url.pathname === '/api/projects/demo-api/logs') {
       sendJson(response, logsPayload);
+      return;
+    }
+    if (url.pathname === '/api/projects/demo-api/activity') {
+      sendJson(response, activityPayload);
       return;
     }
 
@@ -235,6 +254,46 @@ async function ensureSafe(page, label) {
   }
 }
 
+async function assertNoHorizontalOverflow(page, label) {
+  const result = await page.evaluate(() => {
+    const viewportWidth = document.documentElement.clientWidth;
+    const overflow = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - viewportWidth;
+    const offenders = Array.from(document.body.querySelectorAll('*'))
+      .filter((node) => {
+        const style = window.getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden') {
+          return false;
+        }
+        const rect = node.getBoundingClientRect();
+        if (rect.width < 1 || rect.height < 1) {
+          return false;
+        }
+        if (style.overflowX === 'auto' || style.overflowX === 'scroll') {
+          return false;
+        }
+        return rect.right > viewportWidth + 2 || rect.left < -2;
+      })
+      .slice(0, 5)
+      .map((node) => {
+        const rect = node.getBoundingClientRect();
+        const classes = typeof node.className === 'string' && node.className.trim()
+          ? `.${node.className.trim().split(/\s+/u).slice(0, 3).join('.')}`
+          : '';
+        return {
+          selector: `${node.tagName.toLowerCase()}${classes}`,
+          left: Math.round(rect.left),
+          right: Math.round(rect.right),
+          width: Math.round(rect.width),
+        };
+      });
+    return { overflow: Math.round(overflow), offenders };
+  });
+
+  if (result.overflow > 2 && result.offenders.length) {
+    throw new Error(`${label} has horizontal overflow: ${JSON.stringify(result)}`);
+  }
+}
+
 async function capture(page, baseUrl, name, viewport, action, options = {}) {
   await page.setViewportSize(viewport);
   const url = new URL(baseUrl);
@@ -247,6 +306,7 @@ async function capture(page, baseUrl, name, viewport, action, options = {}) {
     await action(page);
   }
   await ensureSafe(page, name);
+  await assertNoHorizontalOverflow(page, name);
   const targetPath = path.join(outDir, options.subdir ?? '', name);
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
   await page.screenshot({ path: targetPath, fullPage: false });

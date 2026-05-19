@@ -98,6 +98,9 @@ test('MCP server exposes StackDesk tools and workspace metadata over stdio', asy
     assert.ok(names.includes('stackdesk_workspace_info'));
     assert.ok(names.includes('stackdesk_onboard_folder'));
     assert.ok(names.includes('stackdesk_start_project'));
+    assert.ok(names.includes('stackdesk_recovery_plan'));
+    assert.ok(names.includes('stackdesk_recover_project'));
+    assert.ok(names.includes('stackdesk_verification_history'));
     assert.ok(names.includes('stackdesk_stop_stackdesk'));
 
     const info = await client.request('tools/call', {

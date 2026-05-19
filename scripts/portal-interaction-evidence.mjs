@@ -128,6 +128,13 @@ class FakeElement {
     this.children.push(child);
   }
 
+  querySelector(selector) {
+    if (!this.registry || !selector.startsWith('#')) {
+      return null;
+    }
+    return this.registry.get(selector.slice(1)) ?? null;
+  }
+
   remove() {
     this.removed = true;
   }
@@ -257,6 +264,11 @@ function createDocument() {
     'summary',
     'system-panel',
     'project-count',
+    'project-search',
+    'project-state-filter',
+    'project-recipe-filter',
+    'project-attention-filter',
+    'project-view-toggle',
     'status-line',
     'refresh-meter',
     'scan-form',
@@ -405,6 +417,15 @@ const overviewPayload = {
         writeTokenFile: '/workspace/.dev-workspace/portal-write-token',
         writeTokenHeader: 'X-StackDesk-Write-Token',
       },
+      operations: {
+        autoRecovery: {
+          enabled: false,
+          readOnlyBlocked: false,
+          intervalMs: 60000,
+          startDelayMs: 15000,
+          started: false,
+        },
+      },
       auth: {
         enabled: true,
         hasUsers: true,
@@ -489,8 +510,32 @@ const logsPayload = {
   projectId: 'demo-api',
   service: null,
   tail: 220,
-  stdout: 'demo-api | listening on :3000\n',
+  stdout: 'demo-api | listening on :3000\ndemo-api | warn cache warmup skipped\ndemo-api | error sample handled\n',
   stderr: '',
+};
+
+const activityPayload = {
+  projectId: 'demo-api',
+  events: [{
+    id: 101,
+    at: '2026-05-16T10:15:00.000Z',
+    type: 'project.verify',
+    label: 'Verificacion HTTP',
+    actor: { type: 'session', username: 'admin', role: 'admin' },
+    result: '1/1 ok',
+    durationMs: 42,
+    details: { ok: 1, total: 1 },
+  }, {
+    id: 100,
+    at: '2026-05-16T10:12:00.000Z',
+    type: 'project.backup',
+    label: 'Backup',
+    actor: { type: 'token', username: 'local-token', role: 'admin' },
+    result: 'aplicado',
+    durationMs: 12,
+    details: { label: 'onboard' },
+  }],
+  truncated: 0,
 };
 
 const switchPreviewPayload = {
@@ -633,6 +678,43 @@ const failedVerifyPayload = [
 ];
 let verifyCallCount = 0;
 
+const recoveryPayload = {
+  schemaVersion: 1,
+  dryRun: true,
+  command: 'recover',
+  summary: {
+    actionCount: 1,
+    recoverableCount: 1,
+    projectCount: 1,
+    commandCount: 1,
+    ready: true,
+  },
+  risk: 'low',
+  ready: true,
+  traefik: { state: 'running' },
+  projects: [],
+  actions: [{
+    id: 'recover-project-demo-api',
+    type: 'project',
+    projectId: 'demo-api',
+    title: 'Recover Demo API',
+    summary: 'Project has missing services.',
+    reason: 'missing-services',
+    command: ['docker', 'compose', '-p', 'demo-api', '-f', '/workspace/demo-api/compose.yaml', 'up', '-d'],
+  }],
+  commands: [{
+    command: ['docker', 'compose', '-p', 'demo-api', '-f', '/workspace/demo-api/compose.yaml', 'up', '-d'],
+  }],
+  warnings: [],
+  autoRecovery: {
+    enabled: false,
+    readOnlyBlocked: false,
+    intervalMs: 60000,
+    startDelayMs: 15000,
+    started: false,
+  },
+};
+
 function createResponse(body, status = 200) {
   return {
     ok: status >= 200 && status < 300,
@@ -650,6 +732,18 @@ async function fakeFetch(rawPath, options = {}) {
   if (requestPath === '/api/overview') {
     return createResponse(overviewPayload);
   }
+  if (requestPath === '/api/recovery') {
+    return createResponse(recoveryPayload);
+  }
+  if (requestPath === '/api/settings/recovery') {
+    return createResponse({
+      autoRecovery: {
+        ...recoveryPayload.autoRecovery,
+        enabled: options.method === 'POST',
+        source: options.method === 'POST' ? 'settings' : 'default',
+      },
+    });
+  }
   if (requestPath.startsWith('/api/fs/directories')) {
     const parsed = new URL(requestPath, 'http://stackdesk.test');
     const requestedPath = parsed.searchParams.get('path');
@@ -663,6 +757,9 @@ async function fakeFetch(rawPath, options = {}) {
   }
   if (requestPath === '/api/projects/demo-api/logs?tail=220') {
     return createResponse(logsPayload);
+  }
+  if (requestPath === '/api/projects/demo-api/activity?limit=30') {
+    return createResponse(activityPayload);
   }
   if (requestPath === '/api/projects/demo-api/switch-preview?mode=localhost&start=0') {
     return createResponse(switchPreviewPayload);
@@ -772,14 +869,38 @@ function closeDetailIfOpen() {
 check('portal boot loads overview', fetchCalls.includes('/api/overview'), { calls: [...fetchCalls] });
 check('workspace health is lazy on boot', !fetchCalls.includes('/api/doctor'), { calls: [...fetchCalls] });
 check('workspace health starts idle', systemPanel.innerHTML.includes('Diagnostico') && systemPanel.innerHTML.includes('Sin ejecutar'));
+check('recovery center shows manual auto-recovery default', systemPanel.innerHTML.includes('Auto manual') && systemPanel.innerHTML.includes('Autorecuperacion desactivada'));
 check('external Docker published ports are visible', systemPanel.innerHTML.includes('Puertos Docker externos') && systemPanel.innerHTML.includes(':8088') && systemPanel.innerHTML.includes('legacy-web/web'));
 check('project card renders backup summary', projectsEl.innerHTML.includes('Demo API') && projectsEl.innerHTML.includes('1 copias'));
 check('project card renders actionable insights', projectsEl.innerHTML.includes('project-insights') && projectsEl.innerHTML.includes('Parado') && projectsEl.innerHTML.includes('copias'));
 check('project card actions expose contextual accessible names', projectsEl.innerHTML.includes('aria-label="Logs de Demo API"') && projectsEl.innerHTML.includes('aria-label="Detalle de Demo API"') && projectsEl.innerHTML.includes('aria-label="Verificar URLs de Demo API"') && projectsEl.innerHTML.includes('aria-labelledby="project-title-demo-api"'));
+document.elements.get('project-search').value = 'demo';
+await document.elements.get('project-search').dispatch('input');
+check('project filters render an active summary chip', document.elements.get('project-count').innerHTML.includes('filter-summary') && document.elements.get('project-count').innerHTML.includes('Busqueda: demo'));
+document.elements.get('project-search').value = '';
+await document.elements.get('project-search').dispatch('input');
+await document.elements.get('project-view-toggle').dispatch('click');
+check('compact project list keeps table semantics and inline insights', projectsEl.innerHTML.includes('role="table"') && projectsEl.innerHTML.includes('role="columnheader"') && projectsEl.innerHTML.includes('role="cell"') && projectsEl.innerHTML.includes('list-insight'));
+await document.elements.get('project-view-toggle').dispatch('click');
+check('project card groups separate operation from inspection actions', projectsEl.innerHTML.includes('project-action-group') && projectsEl.innerHTML.includes('Operar') && projectsEl.innerHTML.includes('Inspeccionar'));
+
+const autoRecoveryConfigButton = renderedSystemButton(systemPanel, 'recovery-config', 'Configurar auto');
+check('recovery center exposes UI auto-recovery configuration', Boolean(autoRecoveryConfigButton), {
+  action: 'recovery-config',
+});
+check('action center exposes a full attention view', Boolean(renderedSystemButton(systemPanel, 'action-center', 'Ver todo')) && systemPanel.innerHTML.includes('Recovery') && systemPanel.innerHTML.includes('Recuperar'));
+if (autoRecoveryConfigButton) {
+  await systemPanel.dispatch('click', {
+    target: autoRecoveryConfigButton,
+  });
+  await settle();
+}
+check('auto-recovery configuration opens from Recovery Center', detailDialog.open === true && detailTitle.textContent === 'Autorecuperacion' && detailSubtitle.textContent.includes('Modo manual') && detailBody.innerHTML.includes('data-system-form="auto-recovery"') && detailBody.innerHTML.includes('Intervalo (segundos)'));
+closeDetailIfOpen();
 
 await scanPathInput.dispatch('click');
 await settle();
-check('folder picker opens from empty path input', folderDialog.open === true && fetchCalls.includes('/api/fs/directories?path='), { calls: [...fetchCalls] });
+check('folder picker opens from empty path input', folderDialog.open === true && fetchCalls.some((call) => call.startsWith('/api/fs/directories?path=')), { calls: [...fetchCalls] });
 check('folder picker highlights Compose candidates', folderBody.innerHTML.includes('demo-api') && folderBody.innerHTML.includes('compose') && folderBody.innerHTML.includes('.env') && folderBody.innerHTML.includes('data-candidate="true"'));
 await folderBody.dispatch('click', {
   target: createFakeFolderButton('choose', '/workspace/demo-api'),
@@ -818,7 +939,7 @@ if (environmentButton) {
 }
 
 check('environment detail dialog opens', detailDialog.open === true && detailTitle.textContent === 'Entorno local');
-check('environment detail shows runtime configuration', detailBody.innerHTML.includes('Workspace') && detailBody.innerHTML.includes('Portal') && detailBody.innerHTML.includes('Traefik') && detailBody.innerHTML.includes('Puertos Docker externos') && detailBody.innerHTML.includes(':8088') && detailBody.innerHTML.includes('Seguridad') && detailBody.innerHTML.includes('StackDesk') && detailBody.innerHTML.includes('http://127.0.0.1:7777'));
+check('environment detail shows runtime configuration', detailBody.innerHTML.includes('Workspace') && detailBody.innerHTML.includes('Portal') && detailBody.innerHTML.includes('Traefik') && detailBody.innerHTML.includes('Puertos Docker externos') && detailBody.innerHTML.includes(':8088') && detailBody.innerHTML.includes('Seguridad') && detailBody.innerHTML.includes('Operaciones') && detailBody.innerHTML.includes('Autorecuperacion') && detailBody.innerHTML.includes('StackDesk') && detailBody.innerHTML.includes('http://127.0.0.1:7777'));
 check('environment detail explains local HTTPS trust command', detailBody.innerHTML.includes('HTTPS local') && detailBody.innerHTML.includes('./devctl tls trust') && detailBody.innerHTML.includes('macOS login keychain'));
 check('environment detail marks diagnostic probes as pending before doctor runs', detailBody.innerHTML.includes('Sin ejecutar'));
 check('environment detail keeps token value private and compacts token path', detailBody.innerHTML.includes('./.dev-workspace/portal-write-token') && !detailBody.innerHTML.includes('/workspace/.dev-workspace/portal-write-token') && !detailBody.innerHTML.includes('STACKDESK_SECRET_SENTINEL') && !detailBody.innerHTML.includes('super-secret'));
@@ -989,6 +1110,10 @@ check('backup history endpoint is called on detail open', Boolean(backupRequest)
 check('backup history fetch is read-only', Boolean(backupRequest) && backupRequest.options?.method === 'GET' && !hasHeader(backupRequest.options?.headers, 'X-StackDesk-Write-Token') && !hasHeader(backupRequest.options?.headers, 'Authorization'), {
   request: backupRequest,
 });
+const activityEl = document.elements.get('project-activity');
+const activityRequest = fetchRequests.find((request) => request.path === '/api/projects/demo-api/activity?limit=30');
+check('project activity endpoint is called on detail open', Boolean(activityRequest), { calls: [...fetchCalls] });
+check('project activity renders audit timeline', Boolean(activityEl) && activityEl.innerHTML.includes('Verificacion HTTP') && activityEl.innerHTML.includes('admin') && activityEl.innerHTML.includes('Backup'));
 check('project detail renders expanded insights', detailBody.innerHTML.includes('project-insights') && detailBody.innerHTML.includes('Sin contenedores'));
 check('project detail compacts workspace paths', detailSubtitle.textContent.includes('./demo-api') && detailBody.innerHTML.includes('./demo-api') && !detailSubtitle.textContent.includes('/workspace/demo-api') && !detailBody.innerHTML.includes('/workspace/demo-api'));
 check('project detail exposes safe unregister preview', detailBody.innerHTML.includes('Preview desregistrar') && detailBody.innerHTML.includes('No para contenedores') && detailBody.innerHTML.includes('no elimina volumenes Docker'));
@@ -1039,6 +1164,7 @@ check('logs endpoint is read-only', Boolean(logsRequest) && logsRequest.options?
   request: logsRequest,
 });
 check('logs dialog has a task-specific accessible title', detailTitle.textContent === 'Logs: Demo API' && detailBody.innerHTML.includes('listening on :3000'));
+check('logs dialog exposes filtering controls', detailBody.innerHTML.includes('data-log-viewer="demo-api"') && detailBody.innerHTML.includes('data-log-control="service"') && detailBody.innerHTML.includes('data-log-control="level"') && detailBody.innerHTML.includes('data-log-control="q"') && detailBody.innerHTML.includes('error sample handled'));
 
 const switchPreviewButton = renderedProjectButton(detailBody, 'switch-localhost', 'demo-api', 'Preview Localhost');
 check('mode switch preview button is rendered in project detail', Boolean(switchPreviewButton), {

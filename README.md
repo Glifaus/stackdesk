@@ -53,6 +53,9 @@ StackDesk is for developers and small teams who run many Docker Compose projects
 - Switches projects between Traefik routing and direct localhost ports.
 - Shows published Docker ports outside the StackDesk registry so collisions are explainable.
 - Starts, stops, restarts, verifies and tails logs for registered projects.
+- Plans and runs safe recovery for stopped or partial stacks with `docker compose up -d`, useful after Docker daemon restarts.
+- Persists sanitized HTTP verification evidence in the workspace so health checks survive portal reloads.
+- Adds dashboard search, filters and compact list mode for larger workspaces.
 - Provides backup history and manual restore for StackDesk-managed config files.
 - Flags risky setup scripts with a local AI analysis pass before an admin runs them.
 - Exposes the same safe core through CLI, portal and MCP tools for AI clients/TUIs.
@@ -66,6 +69,8 @@ StackDesk is not a deployment platform, a SaaS control plane or a replacement fo
 ## Status
 
 StackDesk `v1.0.0` is the first stable public release. It is ready for local machines and private admin hosts that manage development stacks, with a tested CLI/portal harness, safe previews, rollback, local HTTPS, a Docker socket proxy, bilingual UI and a sanitized audit log. It is not meant to be exposed directly to the public internet.
+
+Current `main` also includes v1.1/v1.2 operational reliability improvements: Recovery Center, persisted HTTP evidence, compact project filters, safer metadata editing, MCP recovery tools, an actionable attention center, project activity timelines and a richer logs viewer.
 
 ## Requirements
 
@@ -206,6 +211,8 @@ Useful checks and safe snapshots:
 ./devctl preview examples/fixtures/node-api
 ./devctl backups <project-id>
 ./devctl backup <project-id>
+./devctl recover --dry-run
+./devctl recover <project-id> --dry-run
 ./devctl recipes
 ```
 
@@ -248,9 +255,10 @@ The MCP server exposes the same guarded flow as the CLI and portal:
 - folder scan and onboarding preview
 - add/onboard/prepare/switch/remove with dry-run defaults for writes
 - start/stop/restart/logs/verify for registered projects
+- recovery plan/recover tools and persisted HTTP verification history
 - Traefik, portal and full StackDesk start/stop controls
 
-File-writing tools default to `dryRun: true`; container start/stop tools run immediately and never delete Docker volumes.
+File-writing and recovery tools default to `dryRun: true` where review matters; container start/stop tools run immediately and never delete Docker volumes.
 
 For a VPS or private admin host, keep MCP on stdio over SSH instead of opening an HTTP endpoint:
 
@@ -384,13 +392,60 @@ After a project is registered:
 ./devctl restart <project-id>
 ./devctl logs <project-id> --tail 100
 ./devctl logs <project-id> --service web --tail 100
-./devctl verify <project-id>
+./devctl verify <project-id> --persist
+./devctl recover --dry-run
+./devctl recover <project-id>
 ./devctl backups <project-id>
 ./devctl backup <project-id> --label before-change
 ./devctl restore <project-id> <backup-id> --dry-run
 ```
 
 Use `stackdesk devctl ...` for the same commands when you installed the friendly wrapper.
+
+## Recovery And Evidence
+
+Recovery is explicit and reviewable. StackDesk detects stopped or partial projects, missing expected services, Traefik/network drift and mode mismatch, then proposes a plan before running anything. Recovery uses `docker compose up -d` so missing dependencies can come back after a Docker restart without deleting volumes.
+
+```sh
+./devctl recover --dry-run --json
+./devctl recover <project-id> --dry-run --json
+./devctl recover <project-id>
+./devctl verify <project-id> --persist
+```
+
+The portal shows the same Recovery Center and exposes these local/private APIs for dashboard and client integrations:
+
+- `GET /api/recovery`
+- `POST /api/recovery`
+- `POST /api/projects/:id/recover`
+- `GET /api/projects/:id/activity`
+- `GET /api/projects/:id/verification`
+- `GET /api/projects?compact=1&q=&state=&recipe=&attention=`
+
+HTTP checks persisted with `--persist`, the portal verify action, or MCP are stored as sanitized JSON Lines in `.dev-workspace/http-verification.jsonl`. URLs are stripped of embedded credentials before storage, and summaries survive portal reloads.
+
+The dashboard also includes an **Atencion** center that groups recovery actions, project drift, HTTP failures, Docker port conflicts and doctor findings into one actionable list. Project detail pages include an activity timeline built from `.dev-workspace/portal-audit.jsonl`, plus a logs viewer with service, tail, level and text filters.
+
+Auto-recovery is available, but disabled by default. The recommended path is the portal: open **Recovery Center -> Configurar auto**, enable it, choose the check interval and save. The portal persists that choice in `.dev-workspace/portal-settings.json`, so it survives container restarts without editing shell files.
+
+Use environment variables only when you want deployment-time defaults on a trusted local/private admin host where StackDesk is allowed to start missing containers without a click:
+
+```sh
+DEV_PORTAL_AUTO_RECOVERY=1 stackdesk up
+DEV_PORTAL_AUTO_RECOVERY=1 DEV_PORTAL_AUTO_RECOVERY_INTERVAL_MS=60000 stackdesk up
+```
+
+Configuration:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DEV_PORTAL_AUTO_RECOVERY` or `STACKDESK_AUTO_RECOVERY` | `0` | Enables automatic workspace recovery from the portal process. |
+| `DEV_PORTAL_AUTO_RECOVERY_INTERVAL_MS` or `STACKDESK_AUTO_RECOVERY_INTERVAL_MS` | `60000` | Interval between recovery checks, clamped between 10 seconds and 1 hour. |
+| `DEV_PORTAL_AUTO_RECOVERY_START_DELAY_MS` or `STACKDESK_AUTO_RECOVERY_START_DELAY_MS` | `15000` | Delay before the first automatic check after portal startup. |
+
+If a saved UI setting exists, it wins over the environment defaults. Switching it off from the portal returns StackDesk to manual recovery without changing any project.
+
+When `DEV_PORTAL_READ_ONLY=1`, auto-recovery is reported as blocked and does not execute actions. Auto-recovery still uses the same safe recovery plan as manual recovery and never runs `down -v` or deletes volumes.
 
 ## Supported Project Types
 
@@ -410,6 +465,8 @@ Use `stackdesk devctl ...` for the same commands when you installed the friendly
 - Mode files: `compose.modes/compose.traefik.yaml` and `compose.modes/compose.localhost.yaml`
 - Backups: `.dev-workspace/backups`
 - Audit log: `.dev-workspace/portal-audit.jsonl`
+- Portal settings: `.dev-workspace/portal-settings.json`
+- HTTP verification evidence: `.dev-workspace/http-verification.jsonl`
 - Backup history is visible through `./devctl backups <project-id>` and the project detail view. Manual snapshots can be created with `./devctl backup <project-id>` or the portal `Backup` action; restore copies only StackDesk-managed config files and first creates a `pre-restore-*` snapshot.
 - Mode switch:
   - `legacy-override` copies the active mode into `docker-compose.override.yml`
@@ -437,6 +494,8 @@ Current safeguards:
 - shared/admin hosts can set `DEV_PORTAL_REQUIRE_READ_AUTH=1` to require login/token auth for read APIs too
 - the containerized portal talks to Docker through a local `docker-socket-proxy` sidecar instead of mounting the Docker socket directly
 - portal events are persisted to `.dev-workspace/portal-audit.jsonl` after sanitization
+- shared/admin hosts can set `DEV_PORTAL_READ_ONLY=1` to disable portal write actions while keeping monitoring available
+- auto-recovery is disabled by default and must be enabled explicitly from the portal or with `DEV_PORTAL_AUTO_RECOVERY=1` / `STACKDESK_AUTO_RECOVERY=1`
 - demo users are declared StackDesk metadata, not database users discovered from the app
 - demo user passwords are redacted from API/status output; prefer `passwordRef` or `credentialRef` over raw local passwords
 

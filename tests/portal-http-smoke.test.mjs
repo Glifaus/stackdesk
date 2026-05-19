@@ -13,12 +13,34 @@ async function importPortalForWorkspace(workspace, stateDir = path.join(workspac
   const previousRoot = process.env.DEV_WORKSPACE_ROOT;
   const previousState = process.env.DEV_WORKSPACE_STATE_DIR;
   const previousTokenFile = process.env.DEV_PORTAL_WRITE_TOKEN_FILE;
+  const previousAuditLogFile = process.env.DEV_PORTAL_AUDIT_LOG_FILE;
+  const previousUsersFile = process.env.DEV_PORTAL_USERS_FILE;
+  const previousSettingsFile = process.env.DEV_PORTAL_SETTINGS_FILE;
   const previousRequireReadAuth = process.env.DEV_PORTAL_REQUIRE_READ_AUTH;
+  const previousAutoRecovery = process.env.DEV_PORTAL_AUTO_RECOVERY;
+  const previousAutoRecoveryInterval = process.env.DEV_PORTAL_AUTO_RECOVERY_INTERVAL_MS;
+  const previousAutoRecoveryDelay = process.env.DEV_PORTAL_AUTO_RECOVERY_START_DELAY_MS;
+  const previousStackAutoRecovery = process.env.STACKDESK_AUTO_RECOVERY;
   process.env.DEV_WORKSPACE_ROOT = workspace;
   process.env.DEV_WORKSPACE_STATE_DIR = stateDir;
   process.env.DEV_PORTAL_WRITE_TOKEN_FILE = path.join(stateDir, 'portal-write-token');
+  process.env.DEV_PORTAL_AUDIT_LOG_FILE = path.join(stateDir, 'portal-audit.jsonl');
+  process.env.DEV_PORTAL_USERS_FILE = path.join(stateDir, 'portal-users.json');
+  process.env.DEV_PORTAL_SETTINGS_FILE = path.join(stateDir, 'portal-settings.json');
   if (options.requireReadAuth !== undefined) {
     process.env.DEV_PORTAL_REQUIRE_READ_AUTH = options.requireReadAuth ? '1' : '0';
+  }
+  if (options.autoRecovery !== undefined) {
+    process.env.DEV_PORTAL_AUTO_RECOVERY = options.autoRecovery ? '1' : '0';
+  }
+  if (options.stackAutoRecovery !== undefined) {
+    process.env.STACKDESK_AUTO_RECOVERY = options.stackAutoRecovery ? '1' : '0';
+  }
+  if (options.autoRecoveryIntervalMs !== undefined) {
+    process.env.DEV_PORTAL_AUTO_RECOVERY_INTERVAL_MS = String(options.autoRecoveryIntervalMs);
+  }
+  if (options.autoRecoveryStartDelayMs !== undefined) {
+    process.env.DEV_PORTAL_AUTO_RECOVERY_START_DELAY_MS = String(options.autoRecoveryStartDelayMs);
   }
   try {
     return await import(`../dev-portal/server.mjs?workspace=${Date.now()}-${Math.random()}`);
@@ -26,7 +48,14 @@ async function importPortalForWorkspace(workspace, stateDir = path.join(workspac
     restoreEnv('DEV_WORKSPACE_ROOT', previousRoot);
     restoreEnv('DEV_WORKSPACE_STATE_DIR', previousState);
     restoreEnv('DEV_PORTAL_WRITE_TOKEN_FILE', previousTokenFile);
+    restoreEnv('DEV_PORTAL_AUDIT_LOG_FILE', previousAuditLogFile);
+    restoreEnv('DEV_PORTAL_USERS_FILE', previousUsersFile);
+    restoreEnv('DEV_PORTAL_SETTINGS_FILE', previousSettingsFile);
     restoreEnv('DEV_PORTAL_REQUIRE_READ_AUTH', previousRequireReadAuth);
+    restoreEnv('DEV_PORTAL_AUTO_RECOVERY', previousAutoRecovery);
+    restoreEnv('DEV_PORTAL_AUTO_RECOVERY_INTERVAL_MS', previousAutoRecoveryInterval);
+    restoreEnv('DEV_PORTAL_AUTO_RECOVERY_START_DELAY_MS', previousAutoRecoveryDelay);
+    restoreEnv('STACKDESK_AUTO_RECOVERY', previousStackAutoRecovery);
   }
 }
 
@@ -138,7 +167,15 @@ test('portal HTTP server serves shell assets and empty overview', async () => {
   assert.equal(payload.system.portal.security.writeTokenRequired, true);
   assert.equal(path.isAbsolute(payload.system.portal.security.writeTokenFile), false);
   assert.equal(payload.system.portal.security.writeTokenFile, './.state/portal-write-token');
+  assert.equal(payload.system.portal.operations.autoRecovery.enabled, false);
+  assert.equal(payload.system.portal.operations.autoRecovery.intervalMs, 60000);
   assert.equal(fs.existsSync(path.join(stateDir, 'portal-write-token')), true);
+
+  const recovery = await requestServer(server, 'GET', '/api/recovery');
+  assert.equal(recovery.status, 200);
+  const recoveryPayload = JSON.parse(recovery.body);
+  assert.equal(recoveryPayload.actions[0].kind, 'infra');
+  assert.equal(recoveryPayload.autoRecovery.enabled, false);
 
   const {
     createRecordingCommandRunner,
@@ -204,4 +241,127 @@ test('portal can require auth for read APIs on shared admin hosts', async () => 
   assert.equal(authenticated.status, 200);
   const payload = JSON.parse(authenticated.body);
   assert.equal(payload.system.portal.security.readAuthRequired, true);
+});
+
+test('portal exposes explicit auto-recovery configuration without starting it in tests', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir, {
+    autoRecovery: true,
+    autoRecoveryIntervalMs: 120000,
+    autoRecoveryStartDelayMs: 5000,
+  });
+  const server = createStackDeskServer();
+
+  const overview = await requestServer(server, 'GET', '/api/overview');
+  assert.equal(overview.status, 200);
+  const payload = JSON.parse(overview.body);
+  assert.equal(payload.system.portal.operations.autoRecovery.enabled, true);
+  assert.equal(payload.system.portal.operations.autoRecovery.intervalMs, 120000);
+  assert.equal(payload.system.portal.operations.autoRecovery.startDelayMs, 5000);
+  assert.equal(payload.system.portal.operations.autoRecovery.started, false);
+
+  const recovery = await requestServer(server, 'GET', '/api/recovery');
+  assert.equal(recovery.status, 200);
+  const recoveryPayload = JSON.parse(recovery.body);
+  assert.equal(recoveryPayload.autoRecovery.enabled, true);
+  assert.equal(recoveryPayload.autoRecovery.started, false);
+});
+
+test('portal accepts stackdesk-prefixed auto-recovery enable flag', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir, {
+    stackAutoRecovery: true,
+  });
+  const server = createStackDeskServer();
+
+  const overview = await requestServer(server, 'GET', '/api/overview');
+  assert.equal(overview.status, 200);
+  const payload = JSON.parse(overview.body);
+  assert.equal(payload.system.portal.operations.autoRecovery.enabled, true);
+  assert.equal(payload.system.portal.operations.autoRecovery.intervalMs, 60000);
+});
+
+test('portal persists auto-recovery settings from the admin API', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createPortalSessionForTests, createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir);
+  const server = createStackDeskServer();
+  const session = createPortalSessionForTests({ username: 'admin', role: 'admin' });
+
+  const save = await requestServer(server, 'POST', '/api/settings/recovery', {
+    cookie: `stackdesk_session=${session}`,
+  }, {
+    enabled: true,
+    intervalMs: 120000,
+    startDelayMs: 600000,
+  });
+  assert.equal(save.status, 200);
+  const saved = JSON.parse(save.body);
+  assert.equal(saved.autoRecovery.enabled, true);
+  assert.equal(saved.autoRecovery.intervalMs, 120000);
+  assert.equal(saved.autoRecovery.startDelayMs, 600000);
+  assert.equal(saved.autoRecovery.source, 'settings');
+  assert.equal(path.isAbsolute(saved.autoRecovery.settingsFile), false);
+
+  const settingsPath = path.join(stateDir, 'portal-settings.json');
+  assert.equal(fs.existsSync(settingsPath), true);
+  const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  assert.deepEqual(settings.autoRecovery, {
+    enabled: true,
+    intervalMs: 120000,
+    startDelayMs: 600000,
+  });
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(settingsPath).mode & 0o777, 0o600);
+  }
+
+  const current = await requestServer(server, 'GET', '/api/settings/recovery');
+  assert.equal(current.status, 200);
+  const currentPayload = JSON.parse(current.body);
+  assert.equal(currentPayload.autoRecovery.enabled, true);
+  assert.equal(currentPayload.autoRecovery.source, 'settings');
+
+  const overview = await requestServer(server, 'GET', '/api/overview');
+  assert.equal(overview.status, 200);
+  const overviewPayload = JSON.parse(overview.body);
+  assert.equal(overviewPayload.system.portal.operations.autoRecovery.enabled, true);
+  assert.equal(overviewPayload.system.portal.operations.autoRecovery.source, 'settings');
+
+  const auditPath = path.join(stateDir, 'portal-audit.jsonl');
+  assert.equal(fs.existsSync(auditPath), true);
+  assert.match(fs.readFileSync(auditPath, 'utf8'), /portal\.settings\.auto-recovery/);
+});
+
+test('portal exposes sanitized project activity from audit history', async () => {
+  const workspace = tempWorkspace();
+  const stateDir = path.join(workspace, '.state');
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, stateDir);
+  const server = createStackDeskServer();
+  const auditPath = path.join(stateDir, 'portal-audit.jsonl');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(auditPath, `${JSON.stringify({
+    id: 10,
+    at: '2026-05-16T10:12:00.000Z',
+    type: 'project.verify',
+    actor: { type: 'session', username: 'admin', role: 'admin' },
+    details: {
+      id: 'demo-api',
+      ok: 1,
+      total: 1,
+      durationMs: 34,
+      password: 'should-not-appear',
+    },
+  })}\n`, { mode: 0o600 });
+
+  const response = await requestServer(server, 'GET', '/api/projects/demo-api/activity?limit=5');
+  assert.equal(response.status, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.projectId, 'demo-api');
+  assert.equal(payload.events.length, 1);
+  assert.equal(payload.events[0].label, 'Verificacion HTTP');
+  assert.equal(payload.events[0].actor.username, 'admin');
+  assert.equal(payload.events[0].durationMs, 34);
+  assert.equal(JSON.stringify(payload).includes('should-not-appear'), false);
 });

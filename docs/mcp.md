@@ -130,6 +130,8 @@ Read-only tools:
 | `stackdesk_preview_onboarding` | Preview add, prepare and mode-switch writes. |
 | `stackdesk_project_logs` | Read Compose logs for a registered project. |
 | `stackdesk_verify_project` | Check configured project URLs. |
+| `stackdesk_verification_history` | Read persisted sanitized HTTP verification evidence. |
+| `stackdesk_recovery_plan` | Plan safe recovery for stopped or partial stacks. |
 
 Write or control tools:
 
@@ -140,6 +142,8 @@ Write or control tools:
 | `stackdesk_prepare_project` | Create or refresh StackDesk-managed files. Defaults to `dryRun: true`. |
 | `stackdesk_switch_project_mode` | Switch between `traefik` and `localhost`. Defaults to `dryRun: true`. |
 | `stackdesk_remove_project` | Unregister a project without deleting files or volumes. Defaults to `dryRun: true`. |
+| `stackdesk_recover_project` | Recover one project with `docker compose up -d`. Defaults to `dryRun: true`. |
+| `stackdesk_recover_workspace` | Recover StackDesk infrastructure and recoverable projects. Defaults to `dryRun: true`. |
 | `stackdesk_start_project` | Start a registered project. |
 | `stackdesk_stop_project` | Stop a registered project without deleting volumes. |
 | `stackdesk_restart_project` | Restart a registered project. |
@@ -161,6 +165,8 @@ Write or control tools:
 7. `stackdesk_start_project`
 8. `stackdesk_project_status`
 9. `stackdesk_project_logs` or `stackdesk_verify_project`
+10. `stackdesk_recovery_plan` after Docker restarts or when a project is partial
+11. `stackdesk_recover_project` with `dryRun: false` after reviewing the plan
 
 ## Safety Notes
 
@@ -169,5 +175,7 @@ Write or control tools:
 - StackDesk control tools do not delete Docker volumes.
 - Registry and project file write tools default to dry-run mode in MCP.
 - Start, stop and restart tools execute immediately because they only control Compose state.
+- Recovery tools default to dry-run and use `docker compose up -d`; they never delete volumes.
+- `stackdesk_verify_project` can persist sanitized evidence, and `stackdesk_verification_history` returns that local history.
 - Secrets in planned diffs and project output are redacted by the shared StackDesk core.
 - For VPS usage, keep SSH, Docker and project permissions restricted to the smallest user/workspace that can do the job.

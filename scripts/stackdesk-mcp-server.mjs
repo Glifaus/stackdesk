@@ -18,6 +18,7 @@ const {
   addProject,
   compactProjectStatus,
   doctorWorkspace,
+  getRecoveryPlan,
   getGlobalSummary,
   getTraefikStatus,
   infraDown,
@@ -31,6 +32,8 @@ const {
   prepareProject,
   previewProjectOnboarding,
   readRegistry,
+  recoverProject,
+  recoverWorkspace,
   removeProject,
   restartProject,
   scanProject,
@@ -41,6 +44,7 @@ const {
   stopProject,
   switchProject,
   verifyProject,
+  listProjectVerificationHistory,
   REPO_DIR: CORE_REPO_DIR,
   ROOT_DIR,
   STATE_DIR,
@@ -181,7 +185,33 @@ const TOOLS = [
   }, async (args) => logsProject(requireString(args, 'id'), optionalString(args, 'service'), getInteger(args, 'tail', 200)), ['id']),
   tool('stackdesk_verify_project', 'Verify configured project URLs with curl.', {
     id: stringSchema('Registered StackDesk project id.'),
-  }, async (args) => verifyProject(requireString(args, 'id')), ['id']),
+    persist: booleanSchema('Persist sanitized HTTP evidence. Defaults to false.'),
+  }, async (args) => verifyProject(requireString(args, 'id'), {
+    persist: getBoolean(args, 'persist', false),
+    source: 'mcp',
+  }), ['id']),
+  tool('stackdesk_verification_history', 'Read sanitized persisted HTTP verification evidence for a registered project.', {
+    id: stringSchema('Registered StackDesk project id.'),
+    limit: integerSchema('Maximum entries to return. Defaults to 20.', 1, 200),
+  }, async (args) => listProjectVerificationHistory(requireString(args, 'id'), {
+    limit: getInteger(args, 'limit', 20),
+  }), ['id']),
+  tool('stackdesk_recovery_plan', 'Plan safe recovery for stopped or partial StackDesk stacks without running Docker commands.', {
+    id: stringSchema('Optional registered StackDesk project id. Omit it to plan workspace recovery.'),
+  }, async (args) => getRecoveryPlan({
+    projectId: optionalString(args, 'id'),
+  })),
+  tool('stackdesk_recover_project', 'Recover one registered project with docker compose up -d. Defaults to dryRun=true.', {
+    id: stringSchema('Registered StackDesk project id.'),
+    dryRun: booleanSchema('Preview recovery commands instead of running them. Defaults to true.'),
+  }, async (args) => recoverProject(requireString(args, 'id'), {
+    dryRun: getBoolean(args, 'dryRun', true),
+  }), ['id']),
+  tool('stackdesk_recover_workspace', 'Recover StackDesk infrastructure and stopped or partial registered projects. Defaults to dryRun=true.', {
+    dryRun: booleanSchema('Preview recovery commands instead of running them. Defaults to true.'),
+  }, async (args) => recoverWorkspace({
+    dryRun: getBoolean(args, 'dryRun', true),
+  })),
   tool('stackdesk_start_infra', 'Start StackDesk Traefik infrastructure.', {
     dryRun: booleanSchema('Show Docker commands instead of running them. Defaults to false.'),
   }, async (args) => infraUp({ dryRun: getBoolean(args, 'dryRun', false) })),
