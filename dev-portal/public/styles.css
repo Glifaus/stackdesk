@@ -505,7 +505,7 @@ input {
 .scan-actions {
   display: grid;
   gap: 12px;
-  max-height: 360px;
+  max-height: min(680px, 72vh);
   overflow: auto;
   padding-right: 3px;
 }
@@ -697,6 +697,96 @@ input {
 
 .scan-action-bar {
   align-items: center;
+}
+
+.onboarding-wizard {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  display: grid;
+  gap: 12px;
+  padding: 13px;
+}
+
+.wizard-steps {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.wizard-step {
+  align-items: center;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+}
+
+.wizard-step span {
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  display: inline-flex;
+  flex: 0 0 24px;
+  font-size: 12px;
+  font-weight: 850;
+  height: 24px;
+  justify-content: center;
+}
+
+.wizard-step strong {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.wizard-step[data-state="done"] {
+  background: var(--running-bg);
+  border-color: rgba(16, 102, 86, 0.25);
+}
+
+.wizard-step[data-state="active"] {
+  background: var(--partial-bg);
+  border-color: rgba(196, 117, 20, 0.35);
+}
+
+.wizard-choice-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1.1fr 1fr 1fr;
+}
+
+.wizard-choice {
+  background: #fbfcfb;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+}
+
+.wizard-choice.primary {
+  border-color: rgba(16, 102, 86, 0.32);
+  box-shadow: inset 3px 0 0 var(--running);
+}
+
+.wizard-choice strong {
+  font-size: 15px;
+}
+
+.wizard-choice p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.wizard-choice .button {
+  justify-self: start;
 }
 
 .scan-summary {
@@ -2231,9 +2321,26 @@ input {
   white-space: pre-wrap;
 }
 
+.recovery-preview,
 .switch-preview {
   display: grid;
   gap: 12px;
+}
+
+.recovery-action-list {
+  display: grid;
+  gap: 8px;
+}
+
+.recovery-command-list {
+  background: #101820;
+  border-radius: 7px;
+  color: #e8f2f0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  padding: 10px;
+  white-space: pre-wrap;
 }
 
 .switch-preview-copy {
@@ -2613,6 +2720,26 @@ dialog {
   font-size: 15px;
 }
 
+.focused-task {
+  border-left: 4px solid var(--accent);
+}
+
+.focused-task-head {
+  display: grid;
+  gap: 4px;
+}
+
+.focused-task .result-table,
+.focused-task .logs-viewer,
+.focused-task .switch-preview,
+.focused-task .recovery-preview {
+  min-width: 0;
+}
+
+.focused-summary {
+  background: #fbfcfb;
+}
+
 .danger-zone {
   border-color: #efc4bd;
   background: #fffafa;
@@ -2970,6 +3097,7 @@ pre {
   }
 
   .port-grid,
+  .wizard-choice-grid,
   .plan-timeline {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -3048,6 +3176,8 @@ pre {
   .plan-metrics,
   .doctor-metrics,
   .port-grid,
+  .wizard-steps,
+  .wizard-choice-grid,
   .switch-command-grid,
   .plan-timeline,
   .write-grid,

@@ -1373,7 +1373,7 @@ function renderRecoveryCenter() {
   }
 
   const actions = recovery.actions ?? [];
-  const recoverable = actions.filter((action) => action.recoverable);
+  const recoverable = recoverableRecoveryActions(recovery);
   const tone = recoverable.length ? 'partial' : 'running';
   return `
     <div class="ops-card recovery-panel" data-state="${escapeHtml(tone)}">
@@ -1385,7 +1385,7 @@ function renderRecoveryCenter() {
       ${actions.length ? `
         <div class="attention-list compact">
           ${actions.slice(0, 4).map((action) => `
-            <div class="attention-item" data-tone="${escapeHtml(action.recoverable ? 'partial' : 'stopped')}">
+            <div class="attention-item" data-tone="${escapeHtml(action.recoverable === false ? 'stopped' : 'partial')}">
               <strong>${escapeHtml(action.name ?? action.id)}</strong>
               <span>${escapeHtml((action.issues ?? [action.title]).join(' '))}</span>
             </div>
@@ -1787,7 +1787,7 @@ function renderProjectInsights(project, options = {}) {
 function attentionItems() {
   const items = [];
   const traefikState = state.system?.traefik?.state ?? 'unknown';
-  const recoveryActions = (state.recovery?.actions ?? []).filter((action) => action.recoverable);
+  const recoveryActions = recoverableRecoveryActions(state.recovery);
 
   for (const action of recoveryActions) {
     const project = action.projectId ? projectById(action.projectId) : null;
@@ -2562,6 +2562,12 @@ function projectById(id) {
   return state.allProjects.find((project) => project.id === id) ?? state.projects.find((project) => project.id === id);
 }
 
+function recoverableRecoveryActions(recovery, projectId = null) {
+  return (recovery?.actions ?? [])
+    .filter((action) => action.recoverable !== false)
+    .filter((action) => !projectId || action.projectId === projectId);
+}
+
 async function handleProjectAction(action, id, button) {
   const project = projectById(id);
 
@@ -2631,6 +2637,7 @@ async function handleProjectAction(action, id, button) {
     showProjectDetail(project, {
       title: 'Logs',
       content: renderLogsViewer(project, state.projectLogs.get(id)),
+      focused: true,
     });
     return { keepDetail: true };
   }
@@ -2646,6 +2653,7 @@ async function handleProjectAction(action, id, button) {
     showProjectDetail(project, {
       title: 'Logs',
       content: renderLogsViewer(project, state.projectLogs.get(id)),
+      focused: true,
     });
     return { keepDetail: true };
   }
@@ -2661,16 +2669,18 @@ async function handleProjectAction(action, id, button) {
     showProjectDetail(project, {
       title: 'Verificacion HTTP',
       content: renderChecks(result),
+      focused: true,
     });
     showToast('Verificacion completada', `${id}: ${evidence.ok}/${evidence.total} ok`);
     return;
   }
 
   if (action === 'recover') {
-    const ok = window.confirm(`Recuperar ${project?.name ?? id} ejecutara las acciones pendientes de recovery para este proyecto. No borra volumenes ni usa down -v. Continuar?`);
-    if (!ok) {
-      return;
-    }
+    await showRecoveryPreview({ projectId: id });
+    return { keepDetail: true };
+  }
+
+  if (action === 'recover-execute') {
     button?.classList.add('is-loading');
     const payload = await api(`/api/projects/${encodeURIComponent(id)}/recover`, {
       method: 'POST',
@@ -2679,7 +2689,12 @@ async function handleProjectAction(action, id, button) {
     const failed = (payload.results ?? []).filter((result) => !result.ok).length;
     showToast(failed ? 'Recuperacion con avisos' : 'Recuperacion completada', `${id}: ${payload.results?.length ?? 0} acciones`);
     await refresh({ silent: true });
-    return;
+    showProjectDetail(projectById(id) ?? project, {
+      title: 'Recovery ejecutado',
+      content: renderRecoveryExecutionResult(payload),
+      focused: true,
+    });
+    return { keepDetail: true };
   }
 
   if (action === 'create-backup') {
@@ -2737,6 +2752,7 @@ async function handleProjectAction(action, id, button) {
     showProjectDetail(project, {
       title: tlsOption === null ? `Preview cambio a ${mode}` : `Preview ${tlsOption ? 'HTTPS' : 'HTTP'} en Traefik`,
       content: renderSwitchPreview(project, mode, plan, startPlan, { https: tlsOption }),
+      focused: true,
     });
     return { keepDetail: true };
   }
@@ -2746,6 +2762,7 @@ async function handleProjectAction(action, id, button) {
     showProjectDetail(project, {
       title: 'Preview desregistrar',
       content: renderRemovePreview(project, plan),
+      focused: true,
     });
     return { keepDetail: true };
   }
@@ -2813,6 +2830,15 @@ function showProjectDetail(project, extra = null) {
   detailTitle.textContent = extra?.title ? `${extra.title}: ${project.name ?? project.id}` : project.name ?? project.id;
   detailSubtitle.textContent = `${compactOptionalPath(project.path)} · ${stateLabel(project.state)}`;
   const projectDom = domId('project-detail', project.id);
+
+  if (extra?.focused) {
+    detailBody.innerHTML = renderFocusedProjectDetail(project, extra, projectDom);
+    if (!detailDialog.open) {
+      detailDialog.showModal();
+    }
+    applyLanguage(detailDialog);
+    return;
+  }
 
   detailBody.innerHTML = `
     <nav class="detail-nav" aria-label="Secciones del proyecto">
@@ -2922,6 +2948,46 @@ function showProjectDetail(project, extra = null) {
   loadProjectActivity(project.id);
 }
 
+function renderFocusedProjectDetail(project, extra, projectDom) {
+  return `
+    <nav class="detail-nav" aria-label="Secciones del proyecto">
+      <a href="#${projectDom}-task">Tarea</a>
+      <a href="#${projectDom}-summary">Resumen</a>
+      <a href="#${projectDom}-health">Salud</a>
+    </nav>
+    <section class="detail-section focused-task" id="${projectDom}-task">
+      <div class="focused-task-head">
+        <span class="eyebrow">Flujo enfocado</span>
+        <h3>${escapeHtml(extra.title ?? 'Tarea')}</h3>
+      </div>
+      ${extra.content}
+    </section>
+    <section class="detail-section focused-summary" id="${projectDom}-summary">
+      <h3>Contexto del proyecto</h3>
+      <div class="detail-grid">
+        ${field('Estado', stateLabel(project.state))}
+        ${field('Modo', project.activeMode)}
+        ${field('Receta', project.recipe ?? project.type)}
+        ${field('URL principal', primaryUrl(project) ?? 'Sin URL')}
+        ${field('Compose project', project.composeProject)}
+        ${field('Ruta', compactOptionalPath(project.path))}
+      </div>
+      <div class="dialog-action-row">
+        ${primaryProjectAction(project, primaryUrl(project))}
+        <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Detalle completo</button>
+        <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verificar</button>
+        <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button">Logs</button>
+        ${project.state === 'partial' || project.state === 'stopped' ? `<button class="button primary" data-action="recover" data-id="${escapeHtml(project.id)}" type="button">Recuperar</button>` : ''}
+      </div>
+    </section>
+    <section class="detail-section focused-summary" id="${projectDom}-health">
+      <h3>Salud reciente</h3>
+      ${renderProjectInsights(project, { limit: 4, density: 'detail' })}
+      ${renderVerificationEvidence(verificationEvidenceFor(project))}
+    </section>
+  `;
+}
+
 function field(label, value) {
   return `
     <div class="field">
@@ -3018,6 +3084,113 @@ function renderChecks(checks) {
           <span class="${check.ok ? 'result-ok' : 'result-fail'}">${check.skipped ? 'skip' : check.statusCode ?? 'fail'}</span>
         </div>
       `).join('')}
+    </div>
+  `;
+}
+
+async function showRecoveryPreview(options = {}) {
+  const projectId = options.projectId ?? null;
+  const project = projectId ? projectById(projectId) : null;
+  if (!state.recovery || state.recovery.error) {
+    state.recovery = await api('/api/recovery');
+    renderSystem();
+  }
+
+  const actions = recoverableRecoveryActions(state.recovery, projectId);
+  const commands = recoveryCommandsFor(state.recovery, actions);
+  detailKicker.textContent = projectId ? 'Recovery proyecto' : 'Recovery workspace';
+  detailTitle.textContent = project ? `Preview recovery: ${project.name ?? project.id}` : 'Preview recovery workspace';
+  detailSubtitle.textContent = `${actions.length} acciones · ${commands.length} comandos · ejecucion manual`;
+  detailBody.innerHTML = renderRecoveryPreview(state.recovery, { projectId, project });
+  if (!detailDialog.open) {
+    detailDialog.showModal();
+  }
+  applyLanguage(detailDialog);
+}
+
+function renderRecoveryPreview(recovery, options = {}) {
+  const projectId = options.projectId ?? null;
+  const project = options.project ?? null;
+  const actions = recoverableRecoveryActions(recovery, projectId);
+  const commands = recoveryCommandsFor(recovery, actions);
+  const warnings = recovery?.warnings ?? [];
+  const ready = recovery?.ready !== false && actions.length > 0;
+  const target = project ? (project.name ?? project.id) : 'workspace';
+  const executeButton = projectId
+    ? `<button class="button primary" data-action="recover-execute" data-id="${escapeHtml(projectId)}" type="button" ${ready ? '' : 'disabled aria-disabled="true"'}>Ejecutar recovery</button>`
+    : `<button class="button primary" data-system-action="recovery-execute" type="button" ${ready ? '' : 'disabled aria-disabled="true"'}>Ejecutar recovery</button>`;
+  const secondaryButton = projectId
+    ? `<button class="button ghost" data-action="detail" data-id="${escapeHtml(projectId)}" type="button">Detalle completo</button>`
+    : '<button class="button secondary" data-system-action="recovery-refresh" type="button">Reanalizar</button>';
+
+  return `
+    <div class="recovery-preview">
+      <div class="switch-preview-copy">
+        <span class="eyebrow">Preview sin cambios</span>
+        <p>StackDesk recuperara ${escapeHtml(target)} con las acciones pendientes del plan actual. Usa docker compose up -d para servicios faltantes y no borra volumenes ni ejecuta down -v.</p>
+      </div>
+      <div class="plan-metrics">
+        ${planMetric('Acciones', actions.length, projectId ? 'del proyecto' : 'del workspace')}
+        ${planMetric('Comandos', commands.length, 'docker compose up -d')}
+        ${planMetric('Riesgo', recovery?.risk ?? recovery?.summary?.risk ?? 'bajo', 'sin borrar datos')}
+        ${planMetric('Modo', recovery?.dryRun === false ? 'Ejecucion' : 'Manual', 'requiere confirmar')}
+      </div>
+      <div class="recovery-action-list">
+        ${actions.length ? actions.map((action) => `
+          <div class="attention-item" data-tone="partial">
+            <strong>${escapeHtml(action.name ?? action.title ?? action.id)}</strong>
+            <span>${escapeHtml([action.projectId, action.summary, action.reason].filter(Boolean).join(' · '))}</span>
+          </div>
+        `).join('') : '<p class="users-note">No hay acciones recuperables para este alcance.</p>'}
+      </div>
+      ${commands.length ? `<pre class="recovery-command-list">${escapeHtml(commands.join('\n'))}</pre>` : ''}
+      ${warnings.length ? `<div class="warning-list">${warnings.map((warning) => `<span class="notice">${escapeHtml(warning)}</span>`).join('')}</div>` : ''}
+      <div class="switch-preview-actions">
+        ${executeButton}
+        ${secondaryButton}
+      </div>
+    </div>
+  `;
+}
+
+function recoveryCommandsFor(recovery, actions) {
+  const scopedCommands = actions.map((action) => recoveryCommandText(action.command)).filter(Boolean);
+  const fallbackCommands = (recovery?.commands ?? []).map(recoveryCommandText).filter(Boolean);
+  return [...new Set((scopedCommands.length ? scopedCommands : fallbackCommands))];
+}
+
+function recoveryCommandText(entry) {
+  const command = Array.isArray(entry) ? entry : entry?.command;
+  if (Array.isArray(command)) {
+    return command.join(' ');
+  }
+  return typeof command === 'string' ? command : '';
+}
+
+function renderRecoveryExecutionResult(payload = {}) {
+  const results = payload.results ?? [];
+  const actions = payload.actions ?? [];
+  const rows = results.length
+    ? results.map((result) => ({
+      label: result.projectId ?? result.id ?? result.actionId ?? 'workspace',
+      detail: recoveryCommandText(result.command) || result.summary || result.error || result.output || 'Accion ejecutada',
+      ok: result.ok !== false,
+    }))
+    : actions.map((action) => ({
+      label: action.projectId ?? action.id ?? 'workspace',
+      detail: action.summary || action.reason || recoveryCommandText(action.command) || 'Accion ejecutada',
+      ok: true,
+    }));
+
+  return `
+    <div class="result-table">
+      ${rows.length ? rows.map((row) => `
+        <div class="result-row">
+          <strong>${escapeHtml(row.label)}</strong>
+          <span>${escapeHtml(row.detail)}</span>
+          <span class="${row.ok ? 'result-ok' : 'result-fail'}">${row.ok ? 'ok' : 'fail'}</span>
+        </div>
+      `).join('') : '<p class="users-note">Recovery ejecutado sin resultados detallados.</p>'}
     </div>
   `;
 }
@@ -3744,27 +3917,74 @@ function renderScan(result, preview = null, analysis = state.lastAiAnalysis) {
     return;
   }
 
-  const planPreview = preview ? renderPlanPreview(preview) : '';
-
   scanActions.innerHTML = `
     ${scanSummary}
     ${assistantPanel}
     ${renderScanWarnings(result)}
-    ${planPreview}
-    <div class="scan-action-bar">
-      ${aiButton}
-      <button class="button secondary" data-scan-action="register" type="button">Registrar sin preparar</button>
-      <button class="button primary" data-scan-action="prepare-start" type="button">Preparar y arrancar en Traefik</button>
-      <button class="button secondary" data-scan-action="prepare-start-https" type="button">Traefik HTTPS</button>
-      <button class="button ghost" data-scan-action="toggle-json" type="button">Ver JSON</button>
-      ${scanClearButton()}
-    </div>
+    ${renderOnboardingWizard(result, preview, aiButton)}
   `;
   applyLanguage(scanActions);
 }
 
 function scanClearButton() {
   return '<button class="button ghost" data-scan-action="clear" type="button">Limpiar</button>';
+}
+
+function renderOnboardingWizard(result, preview, aiButton) {
+  const planPreview = preview ? renderPlanPreview(preview) : `
+    <section class="plan-panel" data-risk="none">
+      <div class="plan-head">
+        <strong>Preview pendiente</strong>
+        <span>El plan se calculara antes de aplicar cambios.</span>
+      </div>
+    </section>
+  `;
+
+  return `
+    <section class="onboarding-wizard" aria-label="Alta guiada de proyecto">
+      <div class="wizard-steps" aria-label="Progreso de alta">
+        ${wizardStep('1', 'Carpeta', 'done')}
+        ${wizardStep('2', 'Scan', 'done')}
+        ${wizardStep('3', 'Preview', preview ? 'done' : 'active')}
+        ${wizardStep('4', 'Aplicar', 'pending')}
+      </div>
+      ${planPreview}
+      <div class="wizard-choice-grid">
+        <article class="wizard-choice primary">
+          <span class="eyebrow">Recomendado</span>
+          <strong>Traefik HTTP</strong>
+          <p>Registra, prepara labels y arranca el stack con URL .test local.</p>
+          <button class="button primary" data-scan-action="prepare-start" type="button">Preparar y arrancar en Traefik</button>
+        </article>
+        <article class="wizard-choice">
+          <span class="eyebrow">TLS local</span>
+          <strong>Traefik HTTPS</strong>
+          <p>Usa HTTPS cuando el proxy local y certificados ya estan listos.</p>
+          <button class="button secondary" data-scan-action="prepare-start-https" type="button">Traefik HTTPS</button>
+        </article>
+        <article class="wizard-choice">
+          <span class="eyebrow">Inventario</span>
+          <strong>Solo registrar</strong>
+          <p>Anade el proyecto al registro sin tocar archivos ni arrancar contenedores.</p>
+          <button class="button secondary" data-scan-action="register" type="button">Registrar sin preparar</button>
+        </article>
+      </div>
+      <div class="scan-action-bar">
+        ${aiButton}
+        <button class="button ghost" data-scan-action="toggle-json" type="button">Ver JSON</button>
+        ${scanClearButton()}
+      </div>
+    </section>
+  `;
+}
+
+function wizardStep(index, label, stateName) {
+  return `
+    <div class="wizard-step" data-state="${escapeHtml(stateName)}">
+      <span>${escapeHtml(index)}</span>
+      <strong>${escapeHtml(label)}</strong>
+    </div>
+  `;
 }
 
 function renderScanOverview(result, preview, existing) {
@@ -4829,11 +5049,11 @@ async function handleSystemAction(action, button = null) {
   }
 
   if (action === 'recovery-run') {
-    const recoverableCount = state.recovery?.summary?.recoverableCount ?? (state.recovery?.actions ?? []).filter((item) => item.recoverable).length;
-    const ok = window.confirm(`Recuperar workspace ejecutara ${recoverableCount} acciones pendientes con docker compose up -d. No borra volumenes ni usa down -v. Continuar?`);
-    if (!ok) {
-      return;
-    }
+    await showRecoveryPreview();
+    return;
+  }
+
+  if (action === 'recovery-execute') {
     if (button) {
       button.disabled = true;
       button.classList.add('is-loading');
@@ -4846,6 +5066,14 @@ async function handleSystemAction(action, button = null) {
       const failed = (payload.results ?? []).filter((result) => !result.ok).length;
       showToast(failed ? 'Recovery con avisos' : 'Recovery completado', `${payload.results?.length ?? 0} acciones ejecutadas`, failed ? 'warning' : 'success');
       await refresh({ silent: true });
+      detailKicker.textContent = 'Recovery';
+      detailTitle.textContent = 'Recovery ejecutado';
+      detailSubtitle.textContent = failed ? 'Completado con avisos' : 'Workspace recuperado';
+      detailBody.innerHTML = renderRecoveryExecutionResult(payload);
+      if (!detailDialog.open) {
+        detailDialog.showModal();
+      }
+      applyLanguage(detailDialog);
     } catch (error) {
       showToast('Recovery fallido', error.message, 'error');
     } finally {

@@ -70,7 +70,7 @@ StackDesk is not a deployment platform, a SaaS control plane or a replacement fo
 
 StackDesk `v1.0.0` is the first stable public release. It is ready for local machines and private admin hosts that manage development stacks, with a tested CLI/portal harness, safe previews, rollback, local HTTPS, a Docker socket proxy, bilingual UI and a sanitized audit log. It is not meant to be exposed directly to the public internet.
 
-Current `main` also includes v1.1/v1.2 operational reliability improvements: Recovery Center, persisted HTTP evidence, compact project filters, safer metadata editing, MCP recovery tools, an actionable attention center, project activity timelines and a richer logs viewer.
+Current `main` also includes v1.1/v1.2 operational reliability improvements: Recovery Center with explicit preview before execution, persisted HTTP evidence, compact project filters, safer metadata editing, MCP recovery tools, an actionable attention center, project activity timelines, focused task views for logs/verification/recovery and a guided onboarding wizard.
 
 ## Requirements
 
@@ -428,7 +428,11 @@ The portal shows the same Recovery Center and exposes these local/private APIs f
 
 HTTP checks persisted with `--persist`, the portal verify action, or MCP are stored as sanitized JSON Lines in `.dev-workspace/http-verification.jsonl`. URLs are stripped of embedded credentials before storage, and summaries survive portal reloads.
 
-The dashboard also includes an **Atencion** center that groups recovery actions, project drift, HTTP failures, Docker port conflicts and doctor findings into one actionable list. Project detail pages include an activity timeline built from `.dev-workspace/portal-audit.jsonl`, plus a logs viewer with service, tail, level and text filters.
+The dashboard also includes an **Atencion** center that groups recovery actions, project drift, HTTP failures, Docker port conflicts and doctor findings into one actionable list. Project detail pages include an activity timeline built from `.dev-workspace/portal-audit.jsonl`, plus focused task views for logs, verification, mode previews and recovery so daily actions do not bury the user in the full project detail view.
+
+Recovery from the portal is intentionally two-step: **Recuperar workspace** or **Recuperar proyecto** opens a preview that lists scoped actions and the `docker compose up -d` commands first. Nothing is executed until the admin presses **Ejecutar recovery** in that preview.
+
+The **Anadir** flow uses a guided onboarding wizard after a folder scan. It keeps the recommended Traefik start path visible, but also offers **Traefik HTTPS** and **Registrar sin preparar** for safer incremental adoption.
 
 Auto-recovery is available, but disabled by default. The recommended path is the portal: open **Recovery Center -> Configurar auto**, enable it, choose the check interval and save. The portal persists that choice in `.dev-workspace/portal-settings.json`, so it survives container restarts without editing shell files.
 
@@ -519,6 +523,7 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 - `doctor` reports pnpm mismatch: run `corepack prepare pnpm@11.0.8 --activate`.
 - Docker does not respond: open Docker Desktop and run `docker compose version`.
 - A project start shows an error but containers keep appearing: check `.dev-workspace/portal-audit.jsonl` and the project logs. StackDesk waits longer for lifecycle commands now; for very slow pulls/builds you can raise `STACKDESK_START_TIMEOUT_MS`, `STACKDESK_STOP_TIMEOUT_MS` or `STACKDESK_RESTART_TIMEOUT_MS` before starting the portal.
+- Recovery shows pending actions: open the Recovery Center preview first, review the listed project/actions/commands, then press **Ejecutar recovery** only if the plan matches what you want.
 - Network `web` is missing: run `./devctl infra-up`.
 - `scan` rejects a path: set `DEV_WORKSPACE_ROOT` to the parent workspace folder.
 - `scan` returns `needsReview`: the project is missing a compose file, `.env`, or a detectable app service.

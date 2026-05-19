@@ -710,6 +710,65 @@ const failedVerifyPayload = [
 ];
 let verifyCallCount = 0;
 
+const scanPayload = {
+  id: 'new-api',
+  name: 'New API',
+  type: 'node-api',
+  recipe: 'node-api',
+  path: '/workspace/new-api',
+  confidence: 0.94,
+  needsReview: false,
+  composeFile: 'compose.yaml',
+  composeServices: ['api', 'db'],
+  appService: 'api',
+  hasTraefikOverride: false,
+  detectedPorts: {
+    app: { host: 3002, container: 3000, source: 'compose' },
+  },
+  capabilities: ['compose'],
+  warnings: [],
+};
+
+const onboardingPreviewPayload = {
+  schemaVersion: 1,
+  dryRun: true,
+  command: 'onboard',
+  ready: true,
+  planDigest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  summary: {
+    risk: 'low',
+    writeCount: 2,
+    commandCount: 1,
+    rollbackReady: true,
+    localhostPortConflicts: 0,
+  },
+  project: {
+    urls: {
+      traefik: 'http://new-api.test',
+      localhost: 'http://localhost:3002',
+    },
+  },
+  plans: [{
+    command: 'onboard',
+    risk: 'low',
+    summary: { writeCount: 2, commandCount: 1 },
+    writes: [{
+      action: 'create',
+      path: '/workspace/new-api/dev.project.yaml',
+      relativePath: 'new-api/dev.project.yaml',
+      rollback: { strategy: 'delete-created' },
+      diff: { available: false },
+    }, {
+      action: 'upsert',
+      path: '/workspace/.dev-workspace/projects.yaml',
+      relativePath: '.dev-workspace/projects.yaml',
+      rollback: { strategy: 'restore-existing' },
+      diff: { available: false },
+    }],
+    commands: [['docker', 'compose', '-p', 'new-api', 'up', '-d']],
+  }],
+};
+
 const recoveryPayload = {
   schemaVersion: 1,
   dryRun: true,
@@ -732,6 +791,7 @@ const recoveryPayload = {
     title: 'Recover Demo API',
     summary: 'Project has missing services.',
     reason: 'missing-services',
+    recoverable: true,
     command: ['docker', 'compose', '-p', 'demo-api', '-f', '/workspace/demo-api/compose.yaml', 'up', '-d'],
   }],
   commands: [{
@@ -773,6 +833,18 @@ async function fakeFetch(rawPath, options = {}) {
   if (requestPath === '/api/overview') {
     return createResponse(overviewPayload);
   }
+  if (requestPath === '/api/recovery' && options.method === 'POST') {
+    return createResponse({
+      ...recoveryPayload,
+      dryRun: false,
+      results: [{
+        id: 'recover-project-demo-api',
+        projectId: 'demo-api',
+        ok: true,
+        command: ['docker', 'compose', '-p', 'demo-api', '-f', '/workspace/demo-api/compose.yaml', 'up', '-d'],
+      }],
+    });
+  }
   if (requestPath === '/api/recovery') {
     return createResponse(recoveryPayload);
   }
@@ -790,8 +862,29 @@ async function fakeFetch(rawPath, options = {}) {
     const requestedPath = parsed.searchParams.get('path');
     return createResponse(requestedPath === '/workspace/demo-api' ? directoriesDemoPayload : directoriesRootPayload);
   }
+  if (requestPath === '/api/projects/scan?path=%2Fworkspace%2Fnew-api') {
+    return createResponse(scanPayload);
+  }
+  if (requestPath === '/api/projects/preview?path=%2Fworkspace%2Fnew-api&mode=traefik&start=1') {
+    return createResponse(onboardingPreviewPayload);
+  }
   if (requestPath === '/api/doctor') {
     return createResponse(doctorPayload);
+  }
+  if (requestPath === '/api/projects/demo-api/recover') {
+    if ((options.method ?? 'GET') !== 'POST') {
+      return createResponse({ error: 'Recovery must use POST' }, 405);
+    }
+    return createResponse({
+      ...recoveryPayload,
+      dryRun: false,
+      results: [{
+        id: 'recover-project-demo-api',
+        projectId: 'demo-api',
+        ok: true,
+        command: ['docker', 'compose', '-p', 'demo-api', '-f', '/workspace/demo-api/compose.yaml', 'up', '-d'],
+      }],
+    });
   }
   if (requestPath === '/api/projects/demo-api/backups?limit=8') {
     return createResponse(backupPayload);
@@ -1205,6 +1298,60 @@ if (autoRecoveryConfigButton) {
 check('auto-recovery configuration opens from Recovery Center', detailDialog.open === true && detailTitle.textContent === 'Autorecuperacion' && detailSubtitle.textContent.includes('Modo manual') && detailBody.innerHTML.includes('data-system-form="auto-recovery"') && detailBody.innerHTML.includes('Intervalo (segundos)'));
 closeDetailIfOpen();
 
+const workspaceRecoveryButton = renderedSystemButton(systemPanel, 'recovery-run', 'Recuperar workspace');
+check('workspace recovery opens through explicit preview action', Boolean(workspaceRecoveryButton), {
+  action: 'recovery-run',
+});
+const recoveryPostsBeforePreview = fetchRequests.filter((request) => request.path === '/api/recovery' && request.options?.method === 'POST').length;
+if (workspaceRecoveryButton) {
+  await systemPanel.dispatch('click', {
+    target: workspaceRecoveryButton,
+  });
+  await settle();
+}
+check('workspace recovery preview does not execute automatically', detailDialog.open === true && detailTitle.textContent === 'Preview recovery workspace' && detailBody.innerHTML.includes('Preview sin cambios') && detailBody.innerHTML.includes('docker compose -p demo-api') && fetchRequests.filter((request) => request.path === '/api/recovery' && request.options?.method === 'POST').length === recoveryPostsBeforePreview);
+const workspaceRecoveryExecuteButton = renderedSystemButton(detailBody, 'recovery-execute', 'Ejecutar recovery');
+check('workspace recovery preview exposes a clear execute button', Boolean(workspaceRecoveryExecuteButton), {
+  action: 'recovery-execute',
+});
+if (workspaceRecoveryExecuteButton) {
+  await detailBody.dispatch('click', {
+    target: workspaceRecoveryExecuteButton,
+  });
+  await settle();
+}
+const workspaceRecoveryPost = fetchRequests.find((request) => request.path === '/api/recovery' && request.options?.method === 'POST');
+check('workspace recovery execution uses explicit operational POST', Boolean(workspaceRecoveryPost) && detailTitle.textContent === 'Recovery ejecutado' && detailBody.innerHTML.includes('result-ok'), {
+  request: workspaceRecoveryPost,
+});
+closeDetailIfOpen();
+
+const projectRecoveryButton = renderedProjectButton(projectsEl, 'recover', 'demo-api', 'Recuperar');
+check('project recovery also opens through preview action', Boolean(projectRecoveryButton), {
+  action: 'recover',
+  projectId: 'demo-api',
+});
+const projectRecoveryPostsBeforePreview = fetchRequests.filter((request) => request.path === '/api/projects/demo-api/recover').length;
+if (projectRecoveryButton) {
+  await projectsEl.dispatch('click', {
+    target: projectRecoveryButton,
+  });
+  await settle();
+}
+check('project recovery preview is scoped and non-executing', detailDialog.open === true && detailTitle.textContent === 'Preview recovery: Demo API' && detailBody.innerHTML.includes('Recover Demo API') && fetchRequests.filter((request) => request.path === '/api/projects/demo-api/recover').length === projectRecoveryPostsBeforePreview);
+const projectRecoveryExecuteButton = renderedProjectButton(detailBody, 'recover-execute', 'demo-api', 'Ejecutar recovery');
+if (projectRecoveryExecuteButton) {
+  await detailBody.dispatch('click', {
+    target: projectRecoveryExecuteButton,
+  });
+  await settle();
+}
+const projectRecoveryPost = fetchRequests.find((request) => request.path === '/api/projects/demo-api/recover');
+check('project recovery execution uses explicit project POST', Boolean(projectRecoveryPost) && projectRecoveryPost.options?.method === 'POST' && detailTitle.textContent === 'Recovery ejecutado: Demo API', {
+  request: projectRecoveryPost,
+});
+closeDetailIfOpen();
+
 await scanPathInput.dispatch('click');
 await settle();
 check('folder picker opens from empty path input', folderDialog.open === true && fetchCalls.some((call) => call.startsWith('/api/fs/directories?path=')), { calls: [...fetchCalls] });
@@ -1215,6 +1362,12 @@ await folderBody.dispatch('click', {
 check('folder picker selection fills scan path', scanPathInput.value === '/workspace/demo-api' && folderDialog.open === false, {
   value: scanPathInput.value,
 });
+
+scanPathInput.value = '/workspace/new-api';
+await document.elements.get('scan-form').dispatch('submit');
+await settle();
+check('scan renders guided onboarding wizard with preview', document.elements.get('scan-actions').innerHTML.includes('onboarding-wizard') && document.elements.get('scan-actions').innerHTML.includes('Plan de onboarding') && document.elements.get('scan-actions').innerHTML.includes('Preparar y arrancar en Traefik'));
+check('scan wizard keeps safe alternatives visible', document.elements.get('scan-actions').innerHTML.includes('Traefik HTTPS') && document.elements.get('scan-actions').innerHTML.includes('Registrar sin preparar') && document.elements.get('scan-actions').innerHTML.includes('Ver JSON'));
 
 scanPathInput.value = '/workspace/demo-api';
 document.elements.get('scan-actions').innerHTML = '<section class="scan-shell">Preview</section>';
@@ -1470,9 +1623,17 @@ const logsRequest = fetchRequests.find((request) => request.path === '/api/proje
 check('logs endpoint is read-only', Boolean(logsRequest) && logsRequest.options?.method === 'GET' && !hasHeader(logsRequest.options?.headers, 'X-StackDesk-Write-Token'), {
   request: logsRequest,
 });
-check('logs dialog has a task-specific accessible title', detailTitle.textContent === 'Logs: Demo API' && detailBody.innerHTML.includes('listening on :3000'));
+check('logs dialog has a task-specific accessible title', detailTitle.textContent === 'Logs: Demo API' && detailBody.innerHTML.includes('focused-task') && detailBody.innerHTML.includes('listening on :3000'));
 check('logs dialog exposes filtering controls', detailBody.innerHTML.includes('data-log-viewer="demo-api"') && detailBody.innerHTML.includes('data-log-control="service"') && detailBody.innerHTML.includes('data-log-control="level"') && detailBody.innerHTML.includes('data-log-control="q"') && detailBody.innerHTML.includes('error sample handled'));
+closeDetailIfOpen();
 
+const detailForSwitchButton = renderedProjectButton(projectsEl, 'detail', 'demo-api', 'Detalle');
+if (detailForSwitchButton) {
+  await projectsEl.dispatch('click', {
+    target: detailForSwitchButton,
+  });
+  await settle();
+}
 const switchPreviewButton = renderedProjectButton(detailBody, 'switch-localhost', 'demo-api', 'Preview Localhost');
 check('mode switch preview button is rendered in project detail', Boolean(switchPreviewButton), {
   action: 'switch-localhost',
@@ -1529,7 +1690,7 @@ if (failedVerifyButton) {
 
 check('failed verification updates project insights', projectsEl.innerHTML.includes('HTTP con fallos') && projectsEl.innerHTML.includes('1/2 HTTP ok'));
 check('failed verification updates attention inbox', systemPanel.innerHTML.includes('HTTP con fallos') && systemPanel.innerHTML.includes('Atencion'));
-check('failed verification detail shows checks', detailTitle.textContent === 'Verificacion HTTP: Demo API' && detailBody.innerHTML.includes('Verificacion HTTP') && detailBody.innerHTML.includes('traefik') && detailBody.innerHTML.includes('503'));
+check('failed verification detail shows checks', detailTitle.textContent === 'Verificacion HTTP: Demo API' && detailBody.innerHTML.includes('focused-task') && detailBody.innerHTML.includes('Verificacion HTTP') && detailBody.innerHTML.includes('traefik') && detailBody.innerHTML.includes('503'));
 closeDetailIfOpen();
 
 overviewPayload.projects[0].activeMode = 'localhost';
