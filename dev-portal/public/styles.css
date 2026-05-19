@@ -2478,18 +2478,21 @@ dialog {
   background: rgba(24, 33, 43, 0.34);
 }
 
-.auth-dialog {
+.auth-dialog,
+.session-dialog {
   background: transparent;
   max-width: min(420px, calc(100vw - 28px));
   width: 100%;
 }
 
-.auth-dialog::backdrop {
+.auth-dialog::backdrop,
+.session-dialog::backdrop {
   backdrop-filter: blur(8px);
   background: rgba(247, 250, 249, 0.97);
 }
 
-.auth-card {
+.auth-card,
+.session-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -2499,7 +2502,8 @@ dialog {
   padding: 20px;
 }
 
-.auth-card h2 {
+.auth-card h2,
+.session-card h2 {
   font-size: 24px;
 }
 
@@ -2515,11 +2519,34 @@ dialog {
   text-transform: uppercase;
 }
 
-.auth-card p {
+.auth-card p,
+.session-card p {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.45;
   margin-top: 5px;
+}
+
+.session-meta {
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+}
+
+.session-meta span {
+  align-items: center;
+  display: flex;
+  font-size: 13px;
+  justify-content: space-between;
+}
+
+.session-meta strong {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
 }
 
 .auth-actions {

@@ -33,7 +33,7 @@
             <button class="language-button" data-language="en" type="button" aria-pressed="false">EN</button>
             <button class="language-button" data-language="es" type="button" aria-pressed="true">ES</button>
           </div>
-          <button class="button secondary session-button" id="session-lock" type="button" aria-pressed="false">Entrar</button>
+          <button class="button secondary session-button" id="session-lock" type="button" aria-haspopup="dialog" aria-pressed="false">Entrar</button>
           <button class="button secondary" id="pause-refresh" type="button" aria-pressed="false">Pausar</button>
           <button class="button primary" id="refresh" type="button">Actualizar</button>
         </div>
@@ -174,6 +174,21 @@
           <button class="button primary" id="auth-submit" type="submit">Entrar</button>
           <button class="button secondary" id="auth-token" type="button">Token emergencia</button>
           <button class="button ghost" id="auth-cancel" type="button">Cancelar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="session-dialog" class="session-dialog" aria-labelledby="session-title" aria-describedby="session-copy">
+      <form method="dialog" class="session-card">
+        <div>
+          <span class="eyebrow">Sesión</span>
+          <h2 id="session-title">Sesión local</h2>
+          <p id="session-copy">Usuario local activo.</p>
+        </div>
+        <div id="session-meta" class="session-meta"></div>
+        <div class="auth-actions">
+          <button class="button secondary" id="session-close" value="close" type="submit">Cerrar</button>
+          <button class="button danger" id="session-logout" type="button">Cerrar sesión</button>
         </div>
       </form>
     </dialog>

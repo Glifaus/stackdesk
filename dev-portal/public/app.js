@@ -26,6 +26,11 @@ const detailSubtitle = $('#detail-subtitle');
 const detailBody = $('#detail-body');
 const toastsEl = $('#toasts');
 const sessionButton = $('#session-lock');
+const sessionDialog = $('#session-dialog');
+const sessionTitle = $('#session-title');
+const sessionCopy = $('#session-copy');
+const sessionMeta = $('#session-meta');
+const sessionLogoutButton = $('#session-logout');
 const authDialog = $('#auth-dialog');
 const authForm = $('#auth-form');
 const authTitle = $('#auth-title');
@@ -69,6 +74,15 @@ const COPY = {
     'Detalle': 'Detail',
     'Proyecto': 'Project',
     'Cerrar': 'Close',
+    'Sesión': 'Session',
+    'Sesión local': 'Local session',
+    'Usuario local activo.': 'Local user active.',
+    'Cuenta local': 'Local account',
+    'Token local': 'Local token',
+    'Token activo en esta pestaña.': 'Token active in this tab.',
+    'Cerrar sesión': 'Sign out',
+    'Bloquear token': 'Lock token',
+    'Tipo': 'Type',
     'Login local': 'Local login',
     'Entrar en StackDesk': 'Sign in to StackDesk',
     'Crear admin local': 'Create local admin',
@@ -797,14 +811,15 @@ async function api(path, options = {}, retryAuth = true) {
     'Content-Type': 'application/json',
     ...(options.headers ?? {}),
   };
+  let token = storedWriteToken();
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    const token = storedWriteToken();
     if (!token && !state.auth?.session) {
       await requestAuth();
     }
-    if (storedWriteToken()) {
-      headers['X-StackDesk-Write-Token'] = storedWriteToken();
-    }
+    token = storedWriteToken();
+  }
+  if (token) {
+    headers['X-StackDesk-Write-Token'] = token;
   }
 
   const response = await fetch(path, {
@@ -882,8 +897,9 @@ function updateWriteSessionState() {
   sessionButton.title = session
     ? sessionButtonTitle(session)
     : (unlocked
-      ? 'Token admin activo. Pulsa para bloquear el acceso local.'
+      ? 'Token admin activo. Pulsa para ver opciones.'
       : 'Entra con usuario local para arrancar, parar, crear backups o aplicar cambios.');
+  sessionButton.setAttribute('aria-expanded', String(sessionDialog.open));
   localizeDom(sessionButton);
 }
 
@@ -898,9 +914,7 @@ function sessionButtonTitle(session) {
   const username = String(session?.username ?? 'usuario');
   const role = String(session?.role ?? '').trim();
   const roleLabel = currentLanguage === 'en' ? 'role' : 'rol';
-  return role && role !== username
-    ? `Sesion activa: ${username} (${role}). Pulsa para cerrar sesion.`
-    : `Sesion activa: ${username}${role ? `, ${roleLabel} ${role}` : ''}. Pulsa para cerrar sesion.`;
+  return `Sesion activa: ${username}${role ? `, ${roleLabel} ${role}` : ''}. Pulsa para ver opciones.`;
 }
 
 function updateAuthCancelVisibility() {
@@ -911,6 +925,88 @@ function updateAuthCancelVisibility() {
 function openLoginAfterLock() {
   updateAuthCancelVisibility();
   requestAuthAndRefresh();
+}
+
+function renderSessionMeta(rows) {
+  sessionMeta.innerHTML = rows
+    .map(([label, value]) => `<span><strong>${escapeHtml(label)}</strong>${escapeHtml(value)}</span>`)
+    .join('');
+}
+
+function showSessionDialog() {
+  const session = state.auth?.session;
+  if (session) {
+    sessionTitle.textContent = 'Cuenta local';
+    sessionCopy.textContent = 'Usuario local activo.';
+    sessionLogoutButton.textContent = 'Cerrar sesión';
+    sessionLogoutButton.dataset.sessionAction = 'logout';
+    renderSessionMeta([
+      ['Usuario', session.username],
+      ['Rol', session.role],
+    ]);
+  } else if (hasWriteToken()) {
+    sessionTitle.textContent = 'Token local';
+    sessionCopy.textContent = 'Token activo en esta pestaña.';
+    sessionLogoutButton.textContent = 'Bloquear token';
+    sessionLogoutButton.dataset.sessionAction = 'lock-token';
+    renderSessionMeta([
+      ['Tipo', 'Token admin'],
+    ]);
+  } else {
+    requestAuthAndRefresh();
+    return;
+  }
+
+  if (!sessionDialog.open) {
+    sessionDialog.showModal();
+  }
+  sessionButton.setAttribute('aria-expanded', 'true');
+  applyLanguage(sessionDialog);
+}
+
+function closeSessionDialog() {
+  if (sessionDialog.open) {
+    sessionDialog.close();
+  }
+  sessionButton.setAttribute('aria-expanded', 'false');
+}
+
+async function endCurrentAccess() {
+  if (state.auth?.session) {
+    try {
+      await authApi('/api/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      closeSessionDialog();
+      await refreshAuth();
+      renderLockedState('Sesion cerrada. No se muestran proyectos ni servicios hasta autenticar.');
+      openLoginAfterLock();
+      showToast('Sesion cerrada', 'Las acciones de escritura volveran a pedir acceso.', 'warning');
+    } catch (error) {
+      await refreshAuth();
+      if (!hasReadAccess()) {
+        closeSessionDialog();
+        renderLockedState('Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.');
+        openLoginAfterLock();
+        return;
+      }
+      showToast('No se pudo cerrar sesion', error.message, 'error');
+    }
+    return;
+  }
+
+  if (hasWriteToken()) {
+    sessionStorage.removeItem(WRITE_TOKEN_STORAGE_KEY);
+    closeSessionDialog();
+    await refreshAuth();
+    updateWriteSessionState();
+    if (!hasReadAccess()) {
+      renderLockedState('Token local bloqueado. Inicia sesion para ver el inventario.');
+      openLoginAfterLock();
+    }
+    showToast('Sesion bloqueada', 'Las acciones de escritura volveran a pedir el token.', 'warning');
+  }
 }
 
 function requestAuth() {
@@ -4826,37 +4922,27 @@ $('#auth-token').addEventListener('click', () => {
   }
 });
 
-$('#auth-cancel').addEventListener('click', () => {
+authCancel.addEventListener('click', () => {
   pendingAuth?.reject(new Error('Acceso cancelado.'));
   closeAuthDialog();
 });
 
-sessionButton.addEventListener('click', async () => {
-  if (state.auth?.session) {
-    try {
-      await authApi('/api/auth/logout', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-    } catch (error) {
-      showToast('No se pudo cerrar sesion', error.message, 'error');
-    }
-    await refreshAuth();
-    renderLockedState('Sesion cerrada. No se muestran proyectos ni servicios hasta autenticar.');
-    openLoginAfterLock();
-    showToast('Sesion cerrada', 'Las acciones de escritura volveran a pedir acceso.', 'warning');
-    return;
-  }
+sessionDialog.addEventListener('close', () => {
+  sessionButton.setAttribute('aria-expanded', 'false');
+});
 
-  if (hasWriteToken()) {
-    sessionStorage.removeItem(WRITE_TOKEN_STORAGE_KEY);
-    await refreshAuth();
-    updateWriteSessionState();
-    if (!hasReadAccess()) {
-      renderLockedState('Token local bloqueado. Inicia sesion para ver el inventario.');
-      openLoginAfterLock();
-    }
-    showToast('Sesion bloqueada', 'Las acciones de escritura volveran a pedir el token.', 'warning');
+sessionLogoutButton.addEventListener('click', async () => {
+  sessionLogoutButton.disabled = true;
+  try {
+    await endCurrentAccess();
+  } finally {
+    sessionLogoutButton.disabled = false;
+  }
+});
+
+sessionButton.addEventListener('click', async () => {
+  if (state.auth?.session || hasWriteToken()) {
+    showSessionDialog();
     return;
   }
 

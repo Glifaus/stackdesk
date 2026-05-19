@@ -290,6 +290,12 @@ function createDocument() {
     'auth-submit',
     'auth-token',
     'auth-cancel',
+    'session-dialog',
+    'session-title',
+    'session-copy',
+    'session-meta',
+    'session-close',
+    'session-logout',
     'folder-dialog',
     'folder-body',
     'folder-subtitle',
@@ -1039,8 +1045,19 @@ async function runLogoutEvidence() {
   });
   await sessionButton.dispatch('click');
   await settle();
+  const sessionDialog = logoutDocument.elements.get('session-dialog');
+  check('session chip opens account options without logging out', sessionDialog.open === true
+    && logoutDocument.elements.get('session-title').textContent === 'Cuenta local'
+    && logoutDocument.elements.get('session-meta').innerHTML.includes('admin')
+    && !logoutFetchCalls.includes('/api/auth/logout')
+    && logoutDocument.elements.get('projects').innerHTML.includes('Demo API'), {
+    calls: [...logoutFetchCalls],
+    title: logoutDocument.elements.get('session-title').textContent,
+  });
+  await logoutDocument.elements.get('session-logout').dispatch('click');
+  await settle();
   const lockedProjects = logoutDocument.elements.get('projects').innerHTML;
-  check('logout returns to required login and hides inventory', logoutDocument.elements.get('auth-dialog').open === true
+  check('explicit logout returns to required login and hides inventory', logoutDocument.elements.get('auth-dialog').open === true
     && logoutDocument.elements.get('auth-cancel').hidden === true
     && lockedProjects.includes('Inventario protegido')
     && !lockedProjects.includes('Demo API')
@@ -1051,6 +1068,88 @@ async function runLogoutEvidence() {
 }
 
 await runLogoutEvidence();
+
+async function runTokenReadEvidence() {
+  const tokenFetchRequests = [];
+  const tokenDocument = createDocument();
+  const tokenWindow = {
+    clearInterval() {},
+    location: { href: 'http://stackdesk.test/', pathname: '/', search: '', hash: '' },
+    history: {
+      replaceState(_state, _title, nextPath) {
+        const nextUrl = new URL(nextPath, 'http://stackdesk.test');
+        tokenWindow.location.href = nextUrl.href;
+        tokenWindow.location.pathname = nextUrl.pathname;
+        tokenWindow.location.search = nextUrl.search;
+        tokenWindow.location.hash = nextUrl.hash;
+      },
+    },
+    prompt() {
+      throw new Error('Stored token read flow should not prompt.');
+    },
+    setInterval() {
+      return 1;
+    },
+    setTimeout() {
+      return 1;
+    },
+  };
+  async function tokenFetch(rawPath, options = {}) {
+    const requestPath = String(rawPath);
+    tokenFetchRequests.push({ path: requestPath, options });
+    if (requestPath === '/api/auth/status') {
+      return createResponse({
+        enabled: true,
+        hasUsers: true,
+        readAuthRequired: true,
+        bootstrapTokenRequired: true,
+        session: null,
+      });
+    }
+    if (requestPath === '/api/overview') {
+      return options.headers?.['X-StackDesk-Write-Token'] === 'local-token'
+        ? createResponse(overviewPayload)
+        : createResponse({ error: 'Portal login or local token is required' }, 401);
+    }
+    if (requestPath === '/api/recovery') {
+      return options.headers?.['X-StackDesk-Write-Token'] === 'local-token'
+        ? createResponse(recoveryPayload)
+        : createResponse({ error: 'Portal login or local token is required' }, 401);
+    }
+    return createResponse({ error: `Unexpected token request: ${requestPath}` }, 404);
+  }
+  const tokenContext = vm.createContext({
+    console,
+    document: tokenDocument,
+    fetch: tokenFetch,
+    window: tokenWindow,
+    URL,
+    URLSearchParams,
+    clearInterval: tokenWindow.clearInterval,
+    setInterval: tokenWindow.setInterval,
+    setTimeout: tokenWindow.setTimeout,
+    sessionStorage: {
+      getItem(name) { return name === 'stackdesk.writeToken' ? 'local-token' : null; },
+      removeItem() {},
+      setItem() {},
+    },
+  });
+  vm.runInContext(fs.readFileSync(appPath, 'utf8'), tokenContext, {
+    filename: 'dev-portal/public/app.js',
+  });
+  await settle();
+  const overviewRequest = tokenFetchRequests.find((request) => request.path === '/api/overview');
+  check('stored emergency token is sent on protected read APIs', overviewRequest?.options?.headers?.['X-StackDesk-Write-Token'] === 'local-token'
+    && tokenDocument.elements.get('auth-dialog').open === false
+    && tokenDocument.elements.get('projects').innerHTML.includes('Demo API'), {
+    requests: tokenFetchRequests.map((request) => ({
+      path: request.path,
+      hasToken: Boolean(request.options?.headers?.['X-StackDesk-Write-Token']),
+    })),
+  });
+}
+
+await runTokenReadEvidence();
 
 const systemPanel = document.elements.get('system-panel');
 const projectsEl = document.elements.get('projects');
