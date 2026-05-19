@@ -8,6 +8,7 @@ const portalPort = process.env.DEV_PORTAL_PORT ?? '7777';
 const portalBase = new URL(process.env.STACKDESK_PORTAL_URL ?? `http://127.0.0.1:${portalPort}`);
 const allowExternalPortal = process.env.STACKDESK_PORTAL_SMOKE_ALLOW_EXTERNAL === '1';
 const attempts = parsePositiveInteger(process.env.STACKDESK_PORTAL_SMOKE_ATTEMPTS, 30);
+const portalToken = process.env.STACKDESK_PORTAL_SMOKE_TOKEN ?? process.env.DEV_PORTAL_WRITE_TOKEN ?? '';
 
 try {
   const overviewUrl = new URL('/api/overview', portalBase);
@@ -61,9 +62,14 @@ async function fetchJson(url) {
   const response = await fetchOk(url, {
     headers: {
       accept: 'application/json',
+      ...portalAuthHeaders(),
     },
   });
   return response.json();
+}
+
+function portalAuthHeaders() {
+  return portalToken ? { Authorization: `Bearer ${portalToken}` } : {};
 }
 
 async function fetchOk(url, options = {}) {

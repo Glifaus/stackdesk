@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +40,7 @@ const portalPort = process.env.STACKDESK_REHEARSAL_PORT ?? '17777';
 const timestamp = new Date().toISOString().replaceAll(':', '').replace(/\.\d{3}Z$/u, 'Z');
 const runtimeName = `stackdesk-rehearsal-${slugTimestamp(timestamp)}`;
 const runtimeImage = `${runtimeName}:local`;
+const runtimePortalToken = crypto.randomBytes(32).toString('base64url');
 const evidenceDir = path.resolve(process.env.STACKDESK_REHEARSAL_EVIDENCE_DIR ?? path.join(repoRoot, '.stackdesk-rehearsal', timestamp));
 const tempParent = fs.mkdtempSync(path.join(os.tmpdir(), 'stackdesk-clean-install-'));
 const checkoutRoot = path.join(tempParent, 'stackdesk');
@@ -86,8 +88,12 @@ try {
     const runtimeEnv = {
       DEV_PORTAL_PORT: portalPort,
       DEV_PORTAL_CONTAINER_NAME: runtimeName,
+      DEV_PORTAL_SOCKET_PROXY_CONTAINER_NAME: `${runtimeName}-docker-proxy`,
       DEV_PORTAL_IMAGE: runtimeImage,
+      DEV_PORTAL_WRITE_TOKEN: runtimePortalToken,
+      DEV_GID: dockerSocketGroupId(),
       STACKDESK_PORTAL_URL: `http://127.0.0.1:${portalPort}`,
+      STACKDESK_PORTAL_SMOKE_TOKEN: runtimePortalToken,
       STACKDESK_PORTAL_SMOKE_ATTEMPTS: '30',
       STACKDESK_PORTAL_SMOKE_NO_FALLBACK: '1',
       PORTAL_PROJECT: runtimeName,
@@ -232,6 +238,14 @@ function commandVersion(command, commandArgs) {
   };
 }
 
+function dockerSocketGroupId() {
+  try {
+    return String(fs.statSync('/var/run/docker.sock').gid);
+  } catch {
+    return typeof process.getgid === 'function' ? String(process.getgid()) : '0';
+  }
+}
+
 function readPackageManager() {
   const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
   return packageJson.packageManager;
@@ -299,8 +313,10 @@ function cleanupRuntimePortal() {
     cwd: checkoutRoot,
     env: commandEnv({
       DEV_PORTAL_CONTAINER_NAME: runtimeName,
+      DEV_PORTAL_SOCKET_PROXY_CONTAINER_NAME: `${runtimeName}-docker-proxy`,
       DEV_PORTAL_PORT: portalPort,
       DEV_PORTAL_IMAGE: runtimeImage,
+      DEV_GID: dockerSocketGroupId(),
       PORTAL_PROJECT: runtimeName,
     }),
     encoding: 'utf8',

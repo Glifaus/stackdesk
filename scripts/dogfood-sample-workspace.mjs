@@ -11,6 +11,7 @@ const keepWorkspace = process.argv.includes('--keep-workspace');
 const requirePortal = process.argv.includes('--require-portal') || process.env.STACKDESK_DOGFOOD_REQUIRE_PORTAL === '1';
 const portalPort = process.env.DEV_PORTAL_PORT ?? '7777';
 const portalBase = new URL(process.env.STACKDESK_PORTAL_URL ?? `http://127.0.0.1:${portalPort}`);
+const portalToken = process.env.STACKDESK_PORTAL_SMOKE_TOKEN ?? process.env.DEV_PORTAL_WRITE_TOKEN ?? '';
 const allowExternalPortal = process.env.STACKDESK_PORTAL_SMOKE_ALLOW_EXTERNAL === '1'
   || process.env.STACKDESK_DOGFOOD_ALLOW_EXTERNAL_PORTAL === '1';
 const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -185,7 +186,7 @@ async function assertHttp(project) {
 
 async function checkPortal() {
   const overviewUrl = new URL('/api/overview', portalBase).href;
-  const result = run('curl', ['-fsS', '--max-time', '5', overviewUrl], { allowFailure: true });
+  const result = run('curl', ['-fsS', '--max-time', '5', ...portalCurlAuthArgs(), overviewUrl], { allowFailure: true });
   if (result.status !== 0) {
     return {
       ok: false,
@@ -242,6 +243,10 @@ async function checkPortal() {
       error: error.message,
     };
   }
+}
+
+function portalCurlAuthArgs() {
+  return portalToken ? ['-H', `Authorization: Bearer ${portalToken}`] : [];
 }
 
 async function retry(label, check, attempts = 30) {
