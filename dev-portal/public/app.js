@@ -1427,6 +1427,7 @@ function renderSystem() {
   const traefik = system.traefik ?? {};
   const portal = system.portal ?? {};
   const externalPorts = system.docker?.externalPublishedPorts;
+  const externalPortsCard = renderExternalDockerPorts(externalPorts);
   const attentionCount = attentionItems().length;
 
   systemPanel.innerHTML = `
@@ -1449,11 +1450,15 @@ function renderSystem() {
       <span class="status-badge ${escapeHtml((externalPorts?.count ?? 0) ? 'partial' : 'running')}">${escapeHtml(externalPorts?.count ?? 0)} puertos externos</span>
       <span class="status-badge ${escapeHtml(attentionCount ? 'partial' : 'running')}">${escapeHtml(attentionCount)} avisos</span>
     </div>
-    <div class="infra-grid">
-      ${renderRecoveryCenter()}
-      ${renderExternalDockerPorts(externalPorts)}
-      ${renderAttentionList()}
-      ${renderWorkspaceHealth()}
+    <div class="infra-grid ${externalPortsCard ? 'has-ports' : 'no-ports'}">
+      <div class="infra-stack">
+        ${renderRecoveryCenter()}
+        ${renderWorkspaceHealth()}
+      </div>
+      ${externalPortsCard ? `<div class="infra-stack">${externalPortsCard}</div>` : ''}
+      <div class="infra-stack">
+        ${renderAttentionList()}
+      </div>
     </div>
   `;
 }

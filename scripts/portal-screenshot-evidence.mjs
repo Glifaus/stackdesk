@@ -133,6 +133,50 @@ const overviewPayload = {
         },
       },
     },
+    docker: {
+      externalPublishedPorts: {
+        ok: true,
+        count: 6,
+        ports: [{
+          host: '0.0.0.0',
+          publishedPort: 19080,
+          targetPort: 80,
+          protocol: 'tcp',
+          container: 'autocobros-app-1',
+          composeProject: 'autocobros',
+          service: 'app',
+          image: 'autocobros:local',
+        }, {
+          host: '127.0.0.1',
+          publishedPort: 7777,
+          targetPort: 7777,
+          protocol: 'tcp',
+          container: 'stackdesk',
+          composeProject: 'stackdesk',
+          service: 'dev-portal',
+          image: 'stackdesk:local',
+        }, {
+          host: '0.0.0.0',
+          publishedPort: 8091,
+          targetPort: 80,
+          protocol: 'tcp',
+          container: 'aiditor-app-1',
+          composeProject: 'aiditor',
+          service: 'app',
+          image: 'aiditor:local',
+        }, {
+          host: '0.0.0.0',
+          publishedPort: 55432,
+          targetPort: 5432,
+          protocol: 'tcp',
+          container: 'aiditor-postgres-1',
+          composeProject: 'aiditor',
+          service: 'postgres',
+          image: 'postgres:16',
+        }],
+        truncated: 2,
+      },
+    },
     recipes: [
       { id: 'generic-compose', name: 'Generic Docker Compose' },
       { id: 'node-api', name: 'Node API' },
@@ -375,7 +419,13 @@ async function capture(page, baseUrl, name, viewport, action, options = {}) {
     url.searchParams.set('lang', options.language);
   }
   await page.goto(url.href, { waitUntil: 'networkidle' });
-  await page.getByText('Demo API').waitFor({ timeout: 5000 });
+  if (options.initialView !== false) {
+    const view = options.initialView ?? 'projects';
+    await page.locator(`.app-nav button[data-view-target="${view}"]`).click();
+  }
+  if (options.waitForProject !== false) {
+    await page.getByText('Demo API').waitFor({ timeout: 5000 });
+  }
   if (action) {
     await action(page);
   }
@@ -420,13 +470,26 @@ try {
   await capture(page, baseUrl, 'mobile-dashboard.png', mobile, null, { language: 'es' });
   await capture(page, baseUrl, 'mobile-narrow-dashboard.png', narrowMobile, null, { language: 'es' });
   await capture(page, baseUrl, 'tablet-dashboard.png', tablet, null, { language: 'es' });
+  await capture(page, baseUrl, 'attention-infrastructure.png', desktop, async (target) => {
+    await target.locator('.app-nav button[data-view-target="actions"]').click();
+    await target.locator('#system-panel .recovery-panel').waitFor();
+    await target.locator('#system-panel .doctor-panel').waitFor();
+    const gap = await target.evaluate(() => {
+      const recovery = document.querySelector('#system-panel .recovery-panel')?.getBoundingClientRect();
+      const doctor = document.querySelector('#system-panel .doctor-panel')?.getBoundingClientRect();
+      return recovery && doctor ? Math.round(doctor.top - recovery.bottom) : null;
+    });
+    if (gap === null || gap > 18) {
+      throw new Error(`Operations layout leaves too much vertical gap between Recovery and Diagnostics: ${gap}`);
+    }
+  }, { language: 'es' });
   await capture(page, baseUrl, 'environment-desktop.png', environmentDesktop, async (target) => {
-    await target.locator('#attention-rail button[data-system-action="environment-detail"]').click();
+    await target.locator('#attention-rail .rail-card button[data-system-action="environment-detail"]').click();
     await target.locator('#detail-title').waitFor();
     await target.locator('#detail-body').getByText('Token escritura').waitFor();
   }, { language: 'es' });
   await capture(page, baseUrl, 'environment-mobile.png', mobile, async (target) => {
-    await target.locator('#attention-rail button[data-system-action="environment-detail"]').click();
+    await target.locator('#attention-rail .rail-card button[data-system-action="environment-detail"]').click();
     await target.locator('#detail-title').waitFor();
     await target.locator('#detail-body').getByText('Token escritura').waitFor();
     await target.locator('#detail-body').evaluate((node) => { node.scrollTop = node.scrollHeight; });
@@ -462,7 +525,7 @@ try {
       await target.locator('#detail-body').getByText(language === 'en' ? 'Backups available' : 'Backups disponibles').waitFor();
     }, { language, subdir: language });
     await capture(page, baseUrl, 'environment.png', readmeDesktop, async (target) => {
-      await target.locator('#attention-rail button[data-system-action="environment-detail"]').click();
+      await target.locator('#attention-rail .rail-card button[data-system-action="environment-detail"]').click();
       await target.locator('#detail-title').waitFor();
       await target.locator('#detail-body').getByText(language === 'en' ? 'Write token' : 'Token escritura').waitFor();
     }, { language, subdir: language });

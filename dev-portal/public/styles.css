@@ -390,6 +390,7 @@ main {
 .view-panel {
   display: none;
   margin-top: 14px;
+  scroll-margin-top: 92px;
 }
 
 .view-panel.is-active {
@@ -1158,6 +1159,18 @@ input {
   display: grid;
   gap: 10px;
   grid-template-columns: minmax(240px, 1.2fr) minmax(210px, 0.95fr) minmax(176px, 0.65fr);
+}
+
+.infra-grid.no-ports {
+  grid-template-columns: minmax(320px, 520px) minmax(240px, 320px);
+  justify-content: start;
+}
+
+.infra-stack {
+  align-content: start;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
 }
 
 .ops-card {
@@ -3105,6 +3118,11 @@ pre {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .infra-grid.no-ports {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-content: stretch;
+  }
+
   .port-grid,
   .wizard-choice-grid,
   .plan-timeline {
@@ -3195,6 +3213,10 @@ pre {
   .portal-user-form,
   .logs-toolbar,
   .diff-list {
+    grid-template-columns: 1fr;
+  }
+
+  .infra-grid.no-ports {
     grid-template-columns: 1fr;
   }
 

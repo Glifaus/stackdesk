@@ -8,6 +8,7 @@ const screenshotFiles = [
   { filePath: path.join(screenshotDir, 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'empty-workspace.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'onboarding-preview.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'attention-infrastructure.png'), minWidth: 1000, minHeight: 600, minSize: 45000 },
   { filePath: path.join(screenshotDir, 'environment-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'environment-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
   { filePath: path.join(screenshotDir, 'project-detail-desktop.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
@@ -87,7 +88,7 @@ for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 
 }
 
 const styles = readText('dev-portal/public/styles.css');
-for (const selector of ['.app-nav', '.view-panel', '.workspace-grid', '.attention-rail', '.settings-grid', '.empty-workspace', '.attention-panel', '.action-center-list', '.doctor-panel', '.docker-port-panel', '.folder-browser', '.glossary-grid', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.activity-list', '.logs-viewer', '.switch-preview', '.switch-command-card', '.ai-panel', '.project-card', '.project-card-summary', '.filter-summary', '.list-insight', '.detail-nav', '.detail-dialog', '.environment-grid', '@media (max-width: 980px)', '@media (max-width: 760px)']) {
+for (const selector of ['.app-nav', '.view-panel', '.workspace-grid', '.attention-rail', '.settings-grid', '.empty-workspace', '.infra-stack', '.attention-panel', '.action-center-list', '.doctor-panel', '.docker-port-panel', '.folder-browser', '.glossary-grid', '.verify-evidence', '.project-insights', '.insight-item', '.credential-state', '.backup-list', '.activity-list', '.logs-viewer', '.switch-preview', '.switch-command-card', '.ai-panel', '.project-card', '.project-card-summary', '.filter-summary', '.list-insight', '.detail-nav', '.detail-dialog', '.environment-grid', '@media (max-width: 980px)', '@media (max-width: 760px)']) {
   check(`css contract ${selector}`, styles.includes(selector), { selector });
 }
 check('scan preview uses page scroll instead of clipping inside an inner panel', !/\.scan-actions\s*\{[^}]*max-height/su.test(styles) && !/\.scan-actions\s*\{[^}]*overflow:\s*auto/su.test(styles), {
@@ -101,6 +102,12 @@ check('project list actions column is bounded and can wrap', /\.project-list-row
 });
 
 const app = readText('dev-portal/public/app.js');
+check('operations view groups recovery and diagnostics in one column', app.includes('<div class="infra-stack">') && app.indexOf('${renderRecoveryCenter()}') < app.indexOf('${renderWorkspaceHealth()}'), {
+  renderer: 'renderSystemPanel',
+});
+check('operations view collapses missing docker port column', app.includes("externalPortsCard ? 'has-ports' : 'no-ports'") && styles.includes('.infra-grid.no-ports'), {
+  renderer: 'renderSystemPanel',
+});
 for (const renderer of ['renderEmptyState', 'renderAttentionList', 'showActionCenter', 'renderExternalDockerPorts', 'renderExternalDockerPortsDetail', 'renderWorkspaceHealth', 'renderVerificationEvidence', 'renderProjectInsights', 'renderHostPortExposure', 'showEnvironmentDetail', 'renderFolderBrowser', 'showGlossary', 'renderBackupHistory', 'renderProjectActivity', 'renderLogsViewer', 'renderSwitchPreview', 'renderRemovePreview', 'renderAiAnalysis', 'renderDemoUsers', 'renderPortConflicts', 'primaryProjectAction']) {
   check(`ui renderer ${renderer}`, app.includes(`function ${renderer}`), { renderer });
 }
