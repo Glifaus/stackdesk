@@ -520,6 +520,7 @@ Read [Security](SECURITY.md) before using the dashboard on a shared machine.
 - `doctor` reports missing runtime dependencies: run `pnpm install --frozen-lockfile` from the repository.
 - `doctor` reports pnpm mismatch: run `corepack prepare pnpm@11.0.8 --activate`.
 - Docker does not respond: open Docker Desktop and run `docker compose version`.
+- A portal button reports `Unknown project action`: restart the portal after updating StackDesk with `stackdesk restart` or `docker compose -p stackdesk -f dev-portal/compose.yaml restart dev-portal` so the running Node process reloads the current routes.
 - A project start shows an error but containers keep appearing: check `.dev-workspace/portal-audit.jsonl` and the project logs. StackDesk waits longer for lifecycle commands now; for very slow pulls/builds you can raise `STACKDESK_START_TIMEOUT_MS`, `STACKDESK_STOP_TIMEOUT_MS` or `STACKDESK_RESTART_TIMEOUT_MS` before starting the portal.
 - Recovery shows pending actions: open the Recovery Center preview first, review the listed project/actions/commands, then press **Ejecutar recovery** only if the plan matches what you want.
 - Network `web` is missing: run `./devctl infra-up`.

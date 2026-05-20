@@ -419,6 +419,9 @@ const COPY = {
     'Un proyecto en modo Traefik sigue publicando puertos directos. Puede ser intencional o legacy.': 'A project in Traefik mode is still publishing direct ports. It may be intentional or legacy.',
     'El proyecto esta arriba, pero aun no has pulsado Verificar para guardar evidencia.': 'The project is up, but you have not clicked Verify yet to save evidence.',
     'Accion fallida': 'Action failed',
+    'Accion no disponible': 'Action unavailable',
+    'El portal esta en modo solo lectura.': 'The portal is running in read-only mode.',
+    'Tu rol no tiene permiso para esta accion.': 'Your role cannot perform this action.',
     'Scan fallido': 'Scan failed',
     'Analizando...': 'Analyzing...',
     'Analisis fallido': 'Analysis failed',
@@ -2393,7 +2396,7 @@ function renderProjectListRow(project) {
       <span role="cell" class="row-actions compact-actions">
         <span class="cell-label">Acciones</span>
         ${activeUrl ? `<a class="button primary tiny" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer" aria-label="${escapeHtml(`Abrir ${projectName}`)}">Abrir</a>` : actionButton(project, 'start', 'Arrancar', 'primary tiny')}
-        <button class="button secondary tiny" data-action="verify" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Verificar URLs de ${projectName}`)}">Verificar</button>
+        ${actionButton(project, 'verify', 'Verificar', 'secondary tiny')}
         <button class="button secondary tiny" data-action="logs" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Logs de ${projectName}`)}">Logs</button>
         <button class="button secondary tiny" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle de ${projectName}`)}">Detalle</button>
       </span>
@@ -2516,10 +2519,10 @@ function renderProjectCard(project) {
       <div class="project-footer">
         <div class="row-actions primary-actions">
           ${primaryProjectAction(project, activeUrl)}
-          ${project.state === 'partial' || project.state === 'stopped' ? `<button class="button primary" data-action="recover" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Recuperar ${project.name ?? project.id}`)}">Recuperar</button>` : ''}
+          ${project.state === 'partial' || project.state === 'stopped' ? actionButton(project, 'recover', 'Recuperar', 'primary') : ''}
         </div>
         <div class="row-actions secondary-actions">
-          <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Verificar URLs de ${project.name ?? project.id}`)}">Verificar</button>
+          ${actionButton(project, 'verify', 'Verificar', 'secondary')}
           <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Logs de ${project.name ?? project.id}`)}">Logs</button>
           <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle y acciones de ${project.name ?? project.id}`)}">Detalle</button>
         </div>
@@ -2625,8 +2628,9 @@ function renderDemoCredentialButton(project) {
     return '';
   }
   const revealed = state.demoCredentials.has(project.id);
+  const disabledReason = revealed ? '' : projectWriteActionBlockReason('reveal-demo-credentials');
   return `
-    <button class="button ghost tiny" data-action="${revealed ? 'hide-demo-credentials' : 'reveal-demo-credentials'}" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`${revealed ? 'Ocultar' : 'Revelar'} passwords demo de ${project.name ?? project.id}`)}">
+    <button class="button ghost tiny" data-action="${revealed ? 'hide-demo-credentials' : 'reveal-demo-credentials'}" data-id="${escapeHtml(project.id)}" type="button" ${disabledReason ? 'disabled aria-disabled="true"' : ''} title="${escapeHtml(disabledReason)}" aria-label="${escapeHtml(`${revealed ? 'Ocultar' : 'Revelar'} passwords demo de ${project.name ?? project.id}`)}">
       ${revealed ? 'Ocultar passwords' : 'Revelar passwords'}
     </button>
   `;
@@ -2678,7 +2682,8 @@ function primaryProjectAction(project, activeUrl) {
 }
 
 function actionButton(project, action, label, tone = 'secondary') {
-  const disabled = isActionDisabled(project, action);
+  const disabledReason = projectActionDisabledReason(project, action);
+  const disabled = Boolean(disabledReason);
   return `
     <button
       class="button ${escapeHtml(tone)}"
@@ -2687,48 +2692,44 @@ function actionButton(project, action, label, tone = 'secondary') {
       type="button"
       ${disabled ? 'disabled aria-disabled="true"' : ''}
       aria-label="${escapeHtml(`${label} ${project.name ?? project.id}`)}"
-      title="${escapeHtml(actionHint(project, action))}"
+      title="${escapeHtml(disabledReason || actionHint(project, action))}"
     >${escapeHtml(label)}</button>
   `;
 }
 
 function isActionDisabled(project, action) {
+  return Boolean(projectActionDisabledReason(project, action));
+}
+
+function projectActionDisabledReason(project, action) {
+  const permissionBlock = projectWriteActionBlockReason(action);
+  if (permissionBlock) {
+    return permissionBlock;
+  }
   const currentState = project?.state;
   if (currentState === 'misconfigured') {
-    return ['start', 'restart', 'stop'].includes(action);
+    return ['start', 'restart', 'stop'].includes(action) ? 'No disponible con el estado actual.' : '';
   }
   if (action === 'start') {
-    return currentState === 'running';
+    return currentState === 'running' ? 'El proyecto ya esta activo.' : '';
   }
   if (action === 'restart') {
-    return currentState === 'stopped';
+    return currentState === 'stopped' ? 'El proyecto esta parado; usa Arrancar.' : '';
   }
   if (action === 'stop') {
-    return currentState === 'stopped';
+    return currentState === 'stopped' ? 'El proyecto no esta arrancado.' : '';
   }
   if (action === 'switch-traefik' || action === 'switch-localhost' || action === 'switch-traefik-https' || action === 'switch-traefik-http') {
-    return false;
+    return '';
   }
-  return false;
+  return '';
 }
 
 function actionHint(project, action) {
-  if (!isActionDisabled(project, action)) {
-    return '';
-  }
-  if (action === 'start') {
-    return 'El proyecto ya esta activo.';
-  }
-  if (action === 'restart') {
-    return project?.state === 'stopped' ? 'El proyecto esta parado; usa Arrancar.' : 'No disponible con el estado actual.';
-  }
-  if (action === 'stop') {
-    return 'El proyecto no esta arrancado.';
-  }
   if (action === 'switch-traefik' || action === 'switch-localhost' || action === 'switch-traefik-https' || action === 'switch-traefik-http') {
     return 'Abre un preview para cambiar o reaplicar el modo.';
   }
-  return 'No disponible con el estado actual.';
+  return '';
 }
 
 function switchModeFromAction(action) {
@@ -2842,6 +2843,75 @@ function projectById(id) {
   return state.allProjects.find((project) => project.id === id) ?? state.projects.find((project) => project.id === id);
 }
 
+const PROJECT_WRITE_ACTION_CAPABILITIES = {
+  start: 'project:operate',
+  stop: 'project:operate',
+  restart: 'project:operate',
+  verify: 'project:operate',
+  recover: 'project:operate',
+  'recover-execute': 'project:operate',
+  'switch-traefik': 'project:configure',
+  'switch-traefik-http': 'project:configure',
+  'switch-traefik-https': 'project:configure',
+  'switch-localhost': 'project:configure',
+  'apply-switch': 'project:configure',
+  'edit-metadata': 'project:configure',
+  'apply-remove': 'project:configure',
+  'remove-preview': 'project:configure',
+  'create-backup': 'project:configure',
+  'restore-backup': 'project:configure',
+  'apply-metadata': 'project:configure',
+  'reveal-demo-credentials': 'credentials:read',
+};
+
+const SYSTEM_WRITE_ACTION_CAPABILITIES = {
+  'infra-start': 'infra:operate',
+  'recovery-execute': 'project:operate',
+};
+
+function portalIsReadOnly() {
+  return Boolean(state.system?.portal?.security?.readOnly);
+}
+
+function currentSessionRole() {
+  return state.auth?.session?.role ?? (hasWriteToken() ? 'admin' : null);
+}
+
+function hasCapability(capability) {
+  if (!capability || capability === 'read') {
+    return hasReadAccess();
+  }
+  const role = currentSessionRole();
+  if (role === 'admin') {
+    return true;
+  }
+  const capabilities = state.auth?.capabilities?.[role] ?? [];
+  return capabilities.includes(capability);
+}
+
+function projectWriteActionBlockReason(action) {
+  const capability = PROJECT_WRITE_ACTION_CAPABILITIES[action];
+  return writeActionBlockReason(capability);
+}
+
+function systemWriteActionBlockReason(action) {
+  const capability = SYSTEM_WRITE_ACTION_CAPABILITIES[action];
+  return writeActionBlockReason(capability);
+}
+
+function writeActionBlockReason(capability) {
+  if (!capability) {
+    return '';
+  }
+  if (portalIsReadOnly()) {
+    return 'El portal esta en modo solo lectura.';
+  }
+  if (!hasCapability(capability)) {
+    return 'Tu rol no tiene permiso para esta accion.';
+  }
+  return '';
+}
+
 function recoverableRecoveryActions(recovery, projectId = null) {
   return (recovery?.actions ?? [])
     .filter((action) => action.recoverable !== false)
@@ -2850,6 +2920,11 @@ function recoverableRecoveryActions(recovery, projectId = null) {
 
 async function handleProjectAction(action, id, button) {
   const project = projectById(id);
+  const permissionBlock = projectWriteActionBlockReason(action);
+  if (permissionBlock) {
+    showToast('Accion no disponible', permissionBlock, 'warning');
+    return { keepDetail: true };
+  }
 
   if (action === 'reveal-demo-credentials') {
     const payload = await api(`/api/projects/${encodeURIComponent(id)}/demo-credentials`, {
@@ -3146,9 +3221,9 @@ function showProjectDetail(project, extra = null) {
       </div>
       <div class="dialog-action-row">
         ${primaryProjectAction(project, primaryUrl(project))}
-        <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verificar</button>
+        ${actionButton(project, 'verify', 'Verificar', 'secondary')}
         <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button">Logs</button>
-        ${project.state === 'partial' || project.state === 'stopped' ? `<button class="button primary" data-action="recover" data-id="${escapeHtml(project.id)}" type="button">Recuperar</button>` : ''}
+        ${project.state === 'partial' || project.state === 'stopped' ? actionButton(project, 'recover', 'Recuperar', 'primary') : ''}
         ${actionButton(project, 'restart', 'Reiniciar', 'secondary')}
         ${actionButton(project, 'stop', 'Parar', 'danger')}
       </div>
@@ -3157,7 +3232,7 @@ function showProjectDetail(project, extra = null) {
       <h3>Salud y modo</h3>
       <p class="section-copy">La verificacion HTTP ejecuta comprobaciones seguras contra las URLs configuradas del proyecto. No modifica contenedores ni archivos; guarda evidencia persistente sanitizada en el workspace.</p>
       <div class="dialog-action-row">
-        <button class="button secondary" data-action="edit-metadata" data-id="${escapeHtml(project.id)}" type="button">Editar metadata</button>
+        ${actionButton(project, 'edit-metadata', 'Editar metadata', 'secondary')}
         ${actionButton(project, 'switch-traefik', 'Preview Traefik', 'secondary')}
         ${project.https ? actionButton(project, 'switch-traefik-http', 'Preview HTTP', 'secondary') : actionButton(project, 'switch-traefik-https', 'Preview HTTPS', 'secondary')}
         ${actionButton(project, 'switch-localhost', 'Preview Localhost', 'secondary')}
@@ -3171,7 +3246,7 @@ function showProjectDetail(project, extra = null) {
       <h3>Backups</h3>
       <p class="section-copy">Los backups son snapshots de archivos de configuracion que StackDesk puede tocar: .env, Compose, override, Vite config y dev.project.yaml. No incluyen bases de datos ni volumenes Docker.</p>
       <div class="dialog-action-row">
-        <button class="button primary" data-action="create-backup" data-id="${escapeHtml(project.id)}" type="button">Crear backup ahora</button>
+        ${actionButton(project, 'create-backup', 'Crear backup ahora', 'primary')}
       </div>
       <div id="backup-history" data-project-id="${escapeHtml(project.id)}">
         ${renderBackupHistory(project, state.backupHistory.get(project.id))}
@@ -3215,7 +3290,7 @@ function showProjectDetail(project, extra = null) {
       <h3>Registro</h3>
       <p class="users-note">Desregistrar solo quita este proyecto del inventario de StackDesk. No para contenedores, no borra archivos y no elimina volumenes Docker.</p>
       <div class="dialog-action-row">
-        <button class="button danger" data-action="remove-preview" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Preview para desregistrar ${project.name ?? project.id}`)}">Preview desregistrar</button>
+        ${actionButton(project, 'remove-preview', 'Preview desregistrar', 'danger')}
       </div>
     </section>
     ${extra ? `<section class="detail-section"><h3>${escapeHtml(extra.title)}</h3>${extra.content}</section>` : ''}
@@ -3255,9 +3330,9 @@ function renderFocusedProjectDetail(project, extra, projectDom) {
       <div class="dialog-action-row">
         ${primaryProjectAction(project, primaryUrl(project))}
         <button class="button secondary" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Detalle completo</button>
-        <button class="button secondary" data-action="verify" data-id="${escapeHtml(project.id)}" type="button">Verificar</button>
+        ${actionButton(project, 'verify', 'Verificar', 'secondary')}
         <button class="button secondary" data-action="logs" data-id="${escapeHtml(project.id)}" type="button">Logs</button>
-        ${project.state === 'partial' || project.state === 'stopped' ? `<button class="button primary" data-action="recover" data-id="${escapeHtml(project.id)}" type="button">Recuperar</button>` : ''}
+        ${project.state === 'partial' || project.state === 'stopped' ? actionButton(project, 'recover', 'Recuperar', 'primary') : ''}
       </div>
     </section>
     <section class="detail-section focused-summary" id="${projectDom}-health">
@@ -3305,7 +3380,7 @@ function renderMetadataEditor(project) {
       </label>
       <p class="users-note">Formato usuarios: email | rol | referencia. No se aceptan passwords crudos desde este editor.</p>
       <div class="dialog-action-row">
-        <button class="button primary" data-action="apply-metadata" data-id="${escapeHtml(project.id)}" type="button">Previsualizar y guardar</button>
+        ${actionButton(project, 'apply-metadata', 'Previsualizar y guardar', 'primary')}
         <button class="button ghost" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Cancelar</button>
       </div>
     </form>
@@ -3396,9 +3471,11 @@ function renderRecoveryPreview(recovery, options = {}) {
   const warnings = recovery?.warnings ?? [];
   const ready = recovery?.ready !== false && actions.length > 0;
   const target = project ? (project.name ?? project.id) : 'workspace';
+  const projectExecuteBlock = project ? projectWriteActionBlockReason('recover-execute') : '';
+  const workspaceExecuteBlock = project ? '' : systemWriteActionBlockReason('recovery-execute');
   const executeButton = projectId
-    ? `<button class="button primary" data-action="recover-execute" data-id="${escapeHtml(projectId)}" type="button" ${ready ? '' : 'disabled aria-disabled="true"'}>Ejecutar recovery</button>`
-    : `<button class="button primary" data-system-action="recovery-execute" type="button" ${ready ? '' : 'disabled aria-disabled="true"'}>Ejecutar recovery</button>`;
+    ? `<button class="button primary" data-action="recover-execute" data-id="${escapeHtml(projectId)}" type="button" ${ready && !projectExecuteBlock ? '' : 'disabled aria-disabled="true"'} title="${escapeHtml(projectExecuteBlock)}">Ejecutar recovery</button>`
+    : `<button class="button primary" data-system-action="recovery-execute" type="button" ${ready && !workspaceExecuteBlock ? '' : 'disabled aria-disabled="true"'} title="${escapeHtml(workspaceExecuteBlock)}">Ejecutar recovery</button>`;
   const secondaryButton = projectId
     ? `<button class="button ghost" data-action="detail" data-id="${escapeHtml(projectId)}" type="button">Detalle completo</button>`
     : '<button class="button secondary" data-system-action="recovery-refresh" type="button">Reanalizar</button>';
@@ -5273,6 +5350,12 @@ languageSwitch?.addEventListener('click', (event) => {
 });
 
 async function handleSystemAction(action, button = null) {
+  const permissionBlock = systemWriteActionBlockReason(action);
+  if (permissionBlock) {
+    showToast('Accion no disponible', permissionBlock, 'warning');
+    return;
+  }
+
   if (action === 'doctor-detail') {
     showDoctorDetail();
     return;

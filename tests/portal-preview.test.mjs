@@ -295,6 +295,43 @@ test('portal project verification is an operator-only POST', async () => {
     assert.equal(legacyGet.status, 405);
     assert.equal(legacyGet.headers.Allow, 'POST');
 
+    const {
+      createRecordingCommandRunner,
+      resetCommandRunnerForTests,
+      setCommandRunnerForTests,
+    } = await import('../_dev/lib/devctl-core.mjs');
+    const operatorSession = createPortalSessionForTests({ username: 'operator-verify', role: 'operator' });
+    const runner = createRecordingCommandRunner([{
+      command: 'curl',
+      argsPrefix: ['-L', '-sS', '-o', '/dev/null'],
+      status: 0,
+      stdout: '204\thttp://node-api-verify-post.test/\t0.015',
+    }]);
+
+    setCommandRunnerForTests(runner);
+    try {
+      const verified = await handleApiForTests(
+        'POST',
+        '/api/projects/node-api-verify-post/verify',
+        { origin: 'http://127.0.0.1:7777', cookie: `stackdesk_session=${operatorSession}` },
+        {},
+      );
+      assert.equal(verified.status, 200);
+      assert.equal(Array.isArray(verified.body), true);
+      assert.equal(verified.body[0].ok, true);
+      assert.equal(verified.body[0].statusCode, 204);
+      assert.equal(runner.calls.filter((call) => call.command === 'curl').length, 1);
+
+      const events = await handleApiForTests('GET', '/api/events?limit=50');
+      assert.equal(events.body.some((event) => (
+        event.type === 'project.verify'
+          && event.details?.id === 'node-api-verify-post'
+          && event.details?.total >= 1
+      )), true);
+    } finally {
+      resetCommandRunnerForTests();
+    }
+
     const viewerSession = createPortalSessionForTests({ username: 'viewer-verify', role: 'viewer' });
     await assert.rejects(
       () => handleApiForTests(
