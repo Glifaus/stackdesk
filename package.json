@@ -1,6 +1,6 @@
 {
   "name": "stackdesk",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": false,
   "description": "Run, route and manage local Docker Compose stacks from one dashboard.",
   "type": "module",

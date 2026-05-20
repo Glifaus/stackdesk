@@ -7,7 +7,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_DIR = path.resolve(SCRIPT_DIR, '..');
 const LOCAL_ENV_FILE = process.env.STACKDESK_LOCAL_ENV || path.join(REPO_DIR, '.stackdesk.env');
 const SERVER_NAME = 'stackdesk-mcp';
-const SERVER_VERSION = '1.1.0';
+const SERVER_VERSION = '1.1.1';
 const MCP_PROTOCOL_VERSION = '2024-11-05';
 
 bootstrapRuntimeEnv();

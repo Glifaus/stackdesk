@@ -37,7 +37,7 @@ Use immutable tags first:
 ```text
 ghcr.io/glifaus/stackdesk:sha-<short-sha>
 ghcr.io/glifaus/stackdesk:1.0.0
-ghcr.io/glifaus/stackdesk:1.1.0
+ghcr.io/glifaus/stackdesk:1.1.1
 ```
 
 Do not use `latest` until the maintainer intentionally opts into a rolling stable channel. If a rolling channel is needed before then, use:
@@ -107,7 +107,7 @@ gh workflow run "Publish Image" --field publish=false
 Publish a release image intentionally:
 
 ```sh
-gh workflow run "Publish Image" --field publish=true --field release_tag=1.1.0
+gh workflow run "Publish Image" --field publish=true --field release_tag=1.1.1
 ```
 
 ## Runtime Model

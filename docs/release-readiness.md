@@ -6,7 +6,7 @@ Last reviewed: 2026-05-20.
 
 ## Current Verdict
 
-StackDesk `v1.1.0` is public-ready for its intended scope: local machines and private admin hosts that manage multiple Docker Compose development stacks.
+StackDesk `v1.1.1` is public-ready for its intended scope: local machines and private admin hosts that manage multiple Docker Compose development stacks.
 
 It is useful, tested and dogfooded. The release is not positioned as a public-internet service or a replacement for Docker Desktop, Portainer or production deployment tooling. The remaining adoption work is about broader platform proof, published image proof, accessibility depth and community workflow polish.
 
@@ -78,7 +78,7 @@ Complete these before tagging or announcing a public release:
 
 ## Non-Blocking Adoption Gaps
 
-These are not blockers for `v1.1.0`, but they matter before wider adoption:
+These are not blockers for `v1.1.1`, but they matter before wider adoption:
 
 - First GHCR image publish and pull/run proof are still pending.
 - Manual fresh-machine walkthrough should be repeated on at least one clean macOS host and one Linux host.
@@ -94,17 +94,17 @@ These are not blockers for `v1.1.0`, but they matter before wider adoption:
 1. Run the release verification lanes on the release commit.
 2. Push the release branch.
 3. Open a pull request or merge after CI is green.
-4. Tag `v1.1.0` with `docs/releases/v1.1.0.md`.
+4. Tag `v1.1.1` with `docs/releases/v1.1.1.md`.
 5. Optionally publish the GHCR image after image smoke and release checklist review.
 6. Change repository visibility only after the owner explicitly approves it.
 
 ## Latest Install Rehearsal Evidence
 
-On 2026-05-20, `STACKDESK_REHEARSAL_ALLOW_DIRTY=1 make install-rehearsal` passed in 30.1 seconds from an isolated copy of the v1.1.0 release candidate on macOS Darwin arm64 with Node.js v24.13.1, pnpm 11.0.8, Docker 29.4.3 and Docker Compose v5.1.3.
+On 2026-05-20, `STACKDESK_REHEARSAL_ALLOW_DIRTY=1 STACKDESK_REHEARSAL_RUNTIME=1 STACKDESK_REHEARSAL_PORT=17778 make install-rehearsal` passed in 51.7 seconds from an isolated copy of the v1.1.1 release candidate on macOS Darwin arm64 with Node.js v24.13.1, pnpm 11.0.8, Docker 29.4.3 and Docker Compose v5.1.3.
 
-The run validated install from an isolated checkout, `./devctl init`, `doctor`, local CLI smoke and `make release-check`, including regenerated portal screenshots and the full automated suite.
+The run validated install from an isolated checkout, `./devctl init`, `doctor`, local CLI smoke, `make release-check`, a temporary authenticated portal, authenticated runtime smoke and sample workspace dogfooding.
 
-Known limits: this was not a blank VM clone and the default rehearsal lane did not start runtime services. The GitHub Actions `Rehearsal` workflow provides a repeatable Ubuntu clean-runner signal, but a manual fresh-machine walkthrough remains valuable before a broad announcement.
+Known limits: this was not a blank VM clone. The GitHub Actions `Rehearsal` workflow provides a repeatable Ubuntu clean-runner signal, but a manual fresh-machine walkthrough remains valuable before a broad announcement.
 
 ## Latest Image Evidence
 

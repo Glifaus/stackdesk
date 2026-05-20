@@ -436,7 +436,7 @@ const overviewPayload = {
     },
     portal: {
       name: 'StackDesk',
-      version: '1.1.0',
+      version: '1.1.1',
       state: 'running',
       uptimeSeconds: 42,
       urls: {

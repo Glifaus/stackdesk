@@ -110,7 +110,7 @@ const overviewPayload = {
       id: 'dev-portal',
       name: 'StackDesk',
       packageName: 'stackdesk',
-      version: '1.1.0',
+      version: '1.1.1',
       state: 'running',
       uptimeSeconds: 42,
       urls: { traefik: 'http://stackdesk.test', fallback: 'http://127.0.0.1:7777' },
