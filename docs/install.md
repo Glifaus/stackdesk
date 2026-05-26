@@ -26,6 +26,36 @@ StackDesk `v1.1.2` supports macOS, Linux and Windows through WSL2:
 
 The v1.1 container runtime expects a Linux Docker socket at `/var/run/docker.sock` because Traefik and the Docker socket proxy both watch Docker events from that socket. On Windows, clone the repository inside WSL2, install dependencies there, keep project paths under a WSL-visible workspace, and use Docker Desktop's WSL integration for the distro.
 
+## Fast Start
+
+The easiest path is the quick-start wrapper:
+
+```sh
+git clone https://github.com/Glifaus/stackdesk.git
+cd stackdesk
+./start.sh
+```
+
+It runs the guided installer checks, starts the right StackDesk services and prints the portal URL. It can also register and start one project:
+
+```sh
+./start.sh --project /Users/you/Code/my-app --mode traefik
+./start.sh --project /Users/you/Code/my-app --mode traefik-https
+./start.sh --project /Users/you/Code/my-app --mode localhost --yes
+./start.sh --workspace /Users/you/Code/workspace --mode portal
+```
+
+Modes:
+
+| Mode | Starts | Notes |
+| --- | --- | --- |
+| `traefik` | StackDesk Traefik, portal and optional project | Recommended for `.test` URLs and avoiding host-port collisions. |
+| `traefik-https` | Same as Traefik, with HTTPS project labels | Run `./devctl tls trust` later if you want browsers to trust the local root CA. |
+| `localhost` | Portal and optional project | Skips StackDesk Traefik; useful when you want direct localhost ports. |
+| `portal` | Portal only | Good for inspecting an existing workspace without changing projects. |
+
+Without `--yes`, project onboarding shows the preview and asks before applying it. With `--dry-run`, nothing is written or started.
+
 ## Guided Install
 
 After cloning the repository, use the guided installer for the first run:

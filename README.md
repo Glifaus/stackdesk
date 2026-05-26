@@ -1,11 +1,15 @@
 # StackDesk
 
 [![Release](https://img.shields.io/badge/release-v1.1.2-145f56)](docs/releases/v1.1.2.md)
+[![Verify](https://github.com/Glifaus/stackdesk/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/Glifaus/stackdesk/actions/workflows/verify.yml)
+[![Image](https://github.com/Glifaus/stackdesk/actions/workflows/image.yml/badge.svg?branch=main)](https://github.com/Glifaus/stackdesk/actions/workflows/image.yml)
+[![Rehearsal](https://github.com/Glifaus/stackdesk/actions/workflows/rehearsal.yml/badge.svg?branch=main)](https://github.com/Glifaus/stackdesk/actions/workflows/rehearsal.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Node.js >=22.13](https://img.shields.io/badge/node-%3E%3D22.13-43853d)](package.json)
 [![pnpm 11.0.8](https://img.shields.io/badge/pnpm-11.0.8-f69220)](package.json)
 [![Docker Compose](https://img.shields.io/badge/Docker%20Compose-required-2496ed)](docs/install.md)
 [![Traefik](https://img.shields.io/badge/Traefik-local%20routing-24a1c1)](docs/technical-architecture.md)
+[![Security](https://img.shields.io/badge/security-policy-6f42c1)](SECURITY.md)
 
 Local admin for many Docker Compose stacks with Traefik.
 
@@ -94,8 +98,10 @@ Native Windows PowerShell/CMD is not a supported Docker runtime in `v1.1.2` beca
 
 | Scenario | Recommended path |
 | --- | --- |
-| First local install | `./install.sh`, then `stackdesk up` or `make up`. |
-| Existing projects outside this checkout | `./install.sh --workspace /path/to/workspace`. |
+| Fast local start | `./start.sh`, choose a mode, then open `http://127.0.0.1:7777`. |
+| Start and register one project | `./start.sh --project /path/to/app --mode traefik`. |
+| Existing projects outside this checkout | `./start.sh --workspace /path/to/workspace` or `./install.sh --workspace /path/to/workspace`. |
+| Conservative guided install | `./install.sh`, then `stackdesk up` or `make up`. |
 | Manual/audited bootstrap | Corepack, `pnpm install --frozen-lockfile`, `./devctl init`, `make up`. |
 | Private VPS/admin server | Install on the VPS with `--workspace`, then use SSH for portal/admin access and MCP stdio. |
 | AI or TUI client on the same machine | `stackdesk mcp` or `stackdesk-mcp`. |
@@ -104,7 +110,34 @@ Native Windows PowerShell/CMD is not a supported Docker runtime in `v1.1.2` beca
 
 ## Quickstart
 
-Guided install/preflight:
+Fast path:
+
+```sh
+git clone https://github.com/Glifaus/stackdesk.git
+cd stackdesk
+./start.sh
+```
+
+`./start.sh` is the easiest first run. It wraps the guided installer, leaves the portal running, and can also scan/register a project in the same flow:
+
+```sh
+./start.sh --project /path/to/app --mode traefik
+./start.sh --project /path/to/app --mode traefik-https
+./start.sh --project /path/to/app --mode localhost --yes
+```
+
+Modes:
+
+| Mode | What it starts | Use it when |
+| --- | --- | --- |
+| `traefik` | Traefik, portal and optional project start | You want stable `.test` URLs and fewer localhost port collisions. |
+| `traefik-https` | Same as Traefik, with HTTPS labels | You want local HTTPS. Browsers still need `./devctl tls trust` for a clean padlock. |
+| `localhost` | Portal plus optional project start | You want direct localhost ports and do not need StackDesk Traefik. |
+| `portal` | Portal only | You only want the dashboard/MCP/admin surface running. |
+
+Without `--yes`, project onboarding stops after the preview and asks before writing files or starting the project. With `--dry-run`, it prints the installer and onboarding plans without changing anything.
+
+Conservative guided install/preflight:
 
 ```sh
 git clone https://github.com/Glifaus/stackdesk.git
