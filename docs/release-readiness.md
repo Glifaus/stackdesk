@@ -2,11 +2,11 @@
 
 This document tracks the public release gate for StackDesk.
 
-Last reviewed: 2026-05-20.
+Last reviewed: 2026-05-26.
 
 ## Current Verdict
 
-StackDesk `v1.1.1` is public-ready for its intended scope: local machines and private admin hosts that manage multiple Docker Compose development stacks.
+StackDesk `v1.1.2` is public-ready for its intended scope: local machines and private admin hosts that manage multiple Docker Compose development stacks.
 
 It is useful, tested and dogfooded. The release is not positioned as a public-internet service or a replacement for Docker Desktop, Portainer or production deployment tooling. The remaining adoption work is about broader platform proof, published image proof, accessibility depth and community workflow polish.
 
@@ -78,7 +78,7 @@ Complete these before tagging or announcing a public release:
 
 ## Non-Blocking Adoption Gaps
 
-These are not blockers for `v1.1.1`, but they matter before wider adoption:
+These are not blockers for `v1.1.2`, but they matter before wider adoption:
 
 - First GHCR image publish and pull/run proof are still pending.
 - Manual fresh-machine walkthrough should be repeated on at least one clean macOS host and one Linux host.
@@ -94,13 +94,13 @@ These are not blockers for `v1.1.1`, but they matter before wider adoption:
 1. Run the release verification lanes on the release commit.
 2. Push the release branch.
 3. Open a pull request or merge after CI is green.
-4. Tag `v1.1.1` with `docs/releases/v1.1.1.md`.
+4. Tag `v1.1.2` with `docs/releases/v1.1.2.md`.
 5. Optionally publish the GHCR image after image smoke and release checklist review.
 6. Change repository visibility only after the owner explicitly approves it.
 
 ## Latest Install Rehearsal Evidence
 
-On 2026-05-20, `STACKDESK_REHEARSAL_ALLOW_DIRTY=1 STACKDESK_REHEARSAL_RUNTIME=1 STACKDESK_REHEARSAL_PORT=17778 make install-rehearsal` passed in 51.7 seconds from an isolated copy of the v1.1.1 release candidate on macOS Darwin arm64 with Node.js v24.13.1, pnpm 11.0.8, Docker 29.4.3 and Docker Compose v5.1.3.
+On 2026-05-26, `STACKDESK_REHEARSAL_ALLOW_DIRTY=1 STACKDESK_REHEARSAL_RUNTIME=1 STACKDESK_REHEARSAL_PORT=17778 make install-rehearsal` passed in 49.1 seconds from an isolated copy of the v1.1.2 release candidate on macOS Darwin arm64 with Node.js v24.13.1, pnpm 11.0.8, Docker 29.4.3 and Docker Compose v5.1.4.
 
 The run validated install from an isolated checkout, `./devctl init`, `doctor`, local CLI smoke, `make release-check`, a temporary authenticated portal, authenticated runtime smoke and sample workspace dogfooding.
 
@@ -108,7 +108,7 @@ Known limits: this was not a blank VM clone. The GitHub Actions `Rehearsal` work
 
 ## Latest Image Evidence
 
-On 2026-05-20, `make image-smoke` passed locally on macOS with Docker 29.4.3 and Docker Compose v5.1.3 after the smoke was updated to authenticate protected read APIs with a temporary local token. The earlier Ubuntu image smoke lane remains defined in GitHub Actions.
+On 2026-05-26, `make image-smoke` passed locally on macOS with Docker 29.4.3 and Docker Compose v5.1.4 for package version 1.1.2. The earlier Ubuntu image smoke lane remains defined in GitHub Actions.
 
 The run built a temporary `stackdesk:smoke-*` image from the root `Dockerfile`, started it without mounting the StackDesk source checkout, verified `/api/system`, `/api/overview`, `/api/doctor` and `/favicon.svg`, confirmed portal package metadata, onboarded and started a tiny Compose project through host-compatible workspace paths, then removed the temporary project, container and image.
 

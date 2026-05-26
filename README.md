@@ -1,6 +1,6 @@
 # StackDesk
 
-[![Release](https://img.shields.io/badge/release-v1.1.1-145f56)](docs/releases/v1.1.1.md)
+[![Release](https://img.shields.io/badge/release-v1.1.2-145f56)](docs/releases/v1.1.2.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Node.js >=22.13](https://img.shields.io/badge/node-%3E%3D22.13-43853d)](package.json)
 [![pnpm 11.0.8](https://img.shields.io/badge/pnpm-11.0.8-f69220)](package.json)
@@ -68,7 +68,7 @@ StackDesk is not a deployment platform, a SaaS control plane or a replacement fo
 
 ## Status
 
-StackDesk `v1.1.1` is the current stable release for local machines and private admin hosts that manage development stacks. It includes the v1.0 safety foundation plus Recovery Center, persisted HTTP evidence, compact project filters, safer metadata editing, MCP recovery tools, an actionable attention center, project activity timelines, focused task views for logs/verification/recovery, a guided onboarding wizard, stronger responsive evidence down to 300px and release workflow hardening for authenticated runtime smoke checks.
+StackDesk `v1.1.2` is the current stable release for local machines and private admin hosts that manage development stacks. It includes the v1.0 safety foundation plus Recovery Center, persisted HTTP evidence, compact project filters, safer metadata editing, MCP recovery tools, an actionable attention center, project activity timelines, focused task views for logs/verification/recovery, a guided onboarding wizard, stronger responsive evidence down to 300px, release workflow hardening for authenticated runtime smoke checks and a portal fix for protected project actions such as HTTP verification.
 
 ## Requirements
 
@@ -82,13 +82,13 @@ StackDesk `v1.1.1` is the current stable release for local machines and private 
 
 ## Platform Support
 
-StackDesk `v1.1.1` supports:
+StackDesk `v1.1.2` supports:
 
 - macOS with Docker Desktop or OrbStack.
 - Linux with Docker Engine, Docker Desktop or a compatible Docker daemon.
 - Windows through WSL2 with Docker Desktop WSL integration enabled.
 
-Native Windows PowerShell/CMD is not a supported Docker runtime in `v1.1.1` because Traefik and the StackDesk Docker socket proxy expect the Linux Docker socket at `/var/run/docker.sock`. The CLI core is Node-based, but for Windows machines the recommended and tested path is to clone and run StackDesk inside WSL2, keep managed projects under a WSL-visible workspace, and browse through `http://127.0.0.1:7777` or the configured `.test` hosts.
+Native Windows PowerShell/CMD is not a supported Docker runtime in `v1.1.2` because Traefik and the StackDesk Docker socket proxy expect the Linux Docker socket at `/var/run/docker.sock`. The CLI core is Node-based, but for Windows machines the recommended and tested path is to clone and run StackDesk inside WSL2, keep managed projects under a WSL-visible workspace, and browse through `http://127.0.0.1:7777` or the configured `.test` hosts.
 
 ## Choose Your Setup
 
@@ -575,6 +575,7 @@ make image-smoke
 - [Milestone 1 Core Foundation](docs/milestone-1-core-foundation.md)
 - [Release Quality Bar](docs/release-quality-bar.md)
 - [Release Readiness](docs/release-readiness.md)
+- [Release Notes v1.1.2](docs/releases/v1.1.2.md)
 - [Release Notes v1.1.1](docs/releases/v1.1.1.md)
 - [Release Notes v1.1.0](docs/releases/v1.1.0.md)
 - [Release Notes v1.0.0](docs/releases/v1.0.0.md)

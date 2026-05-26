@@ -16,7 +16,7 @@ On some Linux/rootless Docker setups, binding port `80` may require an extra hos
 
 ## Platform Support
 
-StackDesk `v1.1.1` supports macOS, Linux and Windows through WSL2:
+StackDesk `v1.1.2` supports macOS, Linux and Windows through WSL2:
 
 | Platform | Status | Notes |
 | --- | --- | --- |
@@ -304,7 +304,7 @@ For release tags:
 
 ```sh
 git fetch --tags
-git checkout v1.1.1
+git checkout v1.1.2
 corepack enable
 corepack prepare pnpm@11.0.8 --activate
 pnpm install --frozen-lockfile
