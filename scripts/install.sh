@@ -15,14 +15,14 @@ Usage:
 Options:
   --dry-run          Show the environment report and planned actions only.
   --non-interactive  Do not prompt. Useful for CI or support reports.
-  --yes             Accept safe prompts automatically.
+  -y, --yes          Accept safe prompts automatically.
   --no-start         Do not start Traefik or the portal.
   --trust-local-cert Offer to install StackDesk's local HTTPS root CA in the OS trust store.
   --json            Print a machine-readable report.
   --workspace PATH   Workspace root StackDesk should manage. Saved locally in .stackdesk.env.
   --no-open-docker   Do not offer to open Docker Desktop or OrbStack.
   --strict          Exit non-zero when required checks are not ready.
-  --help            Show this help.
+  -h, --help         Show this help.
 EOF
 }
 
