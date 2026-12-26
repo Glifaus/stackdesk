@@ -245,6 +245,15 @@ test('help works as a first-class CLI entry point', () => {
   assert.equal(helpCommand, globalHelp);
 });
 
+test('mcp-opencode-config preserves equals signs in inline workspace paths', () => {
+  const output = execFileSync(path.join(repoRoot, 'stackdesk'), [
+    'mcp-opencode-config', 'user@host', '--remote-path', '/opt/stackdesk', '--workspace=/srv/a=b=c',
+  ], { encoding: 'utf8' });
+
+  const remoteCommand = JSON.parse(output).mcp['stackdesk-vps'].command.at(-1);
+  assert.match(remoteCommand, /DEV_WORKSPACE_ROOT=\/srv\/a=b=c /);
+});
+
 test('tls status exposes local HTTPS readiness metadata', () => {
   const workspace = tempWorkspace();
   const output = JSON.parse(runDevctl(['tls', 'status'], { workspaceRoot: workspace }));

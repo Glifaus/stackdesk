@@ -176,12 +176,13 @@ function parseOptions(items) {
       continue;
     }
 
-    const [rawKey, inlineValue] = item.slice(2).split('=');
+    const separator = item.indexOf('=');
+    const rawKey = item.slice(2, separator === -1 ? undefined : separator);
     const key = rawKey.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
     const next = items[index + 1];
 
-    if (inlineValue !== undefined) {
-      options[key] = inlineValue;
+    if (separator !== -1) {
+      options[key] = item.slice(separator + 1);
     } else if (next && !next.startsWith('--')) {
       options[key] = next;
       index += 1;
