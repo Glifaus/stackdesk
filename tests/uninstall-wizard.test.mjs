@@ -74,7 +74,9 @@ test('guided uninstaller rejects an empty inline --workspace value', () => {
 });
 
 test('guided uninstaller does not take the next option as the --workspace path', () => {
-  assert.throws(() => parseArgs(['--workspace', '--json']), { message: '--workspace requires a path.' });
+  for (const option of ['--json', '-h', '-y']) {
+    assert.throws(() => parseArgs(['--workspace', option]), { message: '--workspace requires a path.' });
+  }
 });
 
 test('uninstall help lists the short aliases for --yes and --help', () => {

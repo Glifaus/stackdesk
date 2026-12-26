@@ -69,7 +69,7 @@ export function parseArgs(argv) {
       options.strict = true;
     } else if (arg === '--workspace') {
       index += 1;
-      if (!argv[index] || argv[index].startsWith('--')) {
+      if (!argv[index] || /^(--|-[hy]$)/u.test(argv[index])) {
         throw new Error('--workspace requires a path.');
       }
       options.workspace = path.resolve(argv[index]);
