@@ -19,7 +19,7 @@ import {
   stackdeskDown,
   stackdeskUp,
 } from '../_dev/lib/devctl-core.mjs';
-import { normalizeCommandResult } from '../_dev/lib/command-runner.mjs';
+import { createProcessCommandRunner, normalizeCommandResult } from '../_dev/lib/command-runner.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const devctl = path.join(repoRoot, 'devctl');
@@ -341,6 +341,20 @@ test('command runner treats spawn errors and timeouts as failed results', () => 
   assert.equal(result.status, 1);
   assert.equal(result.signal, 'SIGTERM');
   assert.equal(result.stderr, 'spawnSync ETIMEDOUT');
+});
+
+test('command runner falls back to the default timeout for non-integer values', () => {
+  const runner = createProcessCommandRunner();
+  for (const timeout of ['30s', '50abc']) {
+    const result = runner.run({
+      command: process.execPath,
+      args: ['-e', 'setTimeout(() => {}, 300)'],
+      timeout,
+    });
+
+    assert.equal(result.signal, null, `timeout ${timeout} should not kill the command`);
+    assert.equal(result.status, 0);
+  }
 });
 
 test('infra and portal controls expose non-destructive dry-run plans', () => {
