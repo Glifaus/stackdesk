@@ -96,6 +96,26 @@ test('install shell wrapper can emit JSON without prompting', () => {
   assert.equal(report.actionResults.every((item) => item.skipped), true);
 });
 
+test('guided installer rejects an empty inline --workspace value', () => {
+  assert.throws(() => parseArgs(['--workspace=']), { message: '--workspace requires a path.' });
+});
+
+test('guided installer does not take the next option as the --workspace path', () => {
+  assert.throws(() => parseArgs(['--workspace', '--json']), { message: '--workspace requires a path.' });
+});
+
+test('install help lists the short aliases for --yes and --help', () => {
+  for (const [command, args] of [
+    ['sh', ['install.sh', '-h']],
+    [process.execPath, ['scripts/install-wizard.mjs', '-h']],
+  ]) {
+    const result = spawnSync(command, args, { cwd: repoRoot, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /-y, --yes/);
+    assert.match(result.stdout, /-h, --help/);
+  }
+});
+
 test('guided installer strict mode treats failed confirmed actions as failures', () => {
   assert.equal(hasFailedActionResult({ id: 'init-workspace', ok: false }), true);
   assert.equal(hasFailedActionResult({ id: 'start-traefik', ok: true, waitForDocker: { ok: false } }), true);
