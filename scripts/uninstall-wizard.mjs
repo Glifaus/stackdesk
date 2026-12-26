@@ -22,7 +22,7 @@ Usage:
 Options:
   --dry-run              Show planned cleanup only.
   --non-interactive      Do not prompt. Useful for support reports.
-  --yes                 Confirm non-explicit cleanup prompts.
+  -y, --yes              Confirm non-explicit cleanup prompts.
   --json                Print a machine-readable report.
   --workspace PATH       Workspace root whose local state can be cleaned.
   --keep-services        Do not stop StackDesk Docker services.
@@ -33,7 +33,7 @@ Options:
   --remove-node-modules  Remove this checkout's node_modules directory.
   --remove-network       Remove Docker network web after services stop.
   --strict              Exit non-zero if a confirmed action fails.
-  --help                Show this help.
+  -h, --help             Show this help.
 `;
 
 export function parseArgs(argv) {
@@ -66,13 +66,17 @@ export function parseArgs(argv) {
       options.json = true;
     } else if (arg === '--workspace') {
       index += 1;
-      if (!argv[index]) {
+      if (!argv[index] || argv[index].startsWith('--')) {
         throw new Error('--workspace requires a path.');
       }
       options.workspace = path.resolve(argv[index]);
       options.workspaceExplicit = true;
     } else if (arg.startsWith('--workspace=')) {
-      options.workspace = path.resolve(arg.slice('--workspace='.length));
+      const value = arg.slice('--workspace='.length);
+      if (!value) {
+        throw new Error('--workspace requires a path.');
+      }
+      options.workspace = path.resolve(value);
       options.workspaceExplicit = true;
     } else if (arg === '--keep-services') {
       options.stopServices = false;

@@ -69,6 +69,21 @@ test('uninstall shell wrapper can emit JSON without prompting', () => {
   assert.equal(report.actionResults.every((item) => item.skipped), true);
 });
 
+test('guided uninstaller rejects an empty inline --workspace value', () => {
+  assert.throws(() => parseArgs(['--workspace=']), { message: '--workspace requires a path.' });
+});
+
+test('guided uninstaller does not take the next option as the --workspace path', () => {
+  assert.throws(() => parseArgs(['--workspace', '--json']), { message: '--workspace requires a path.' });
+});
+
+test('uninstall help lists the short aliases for --yes and --help', () => {
+  const result = spawnSync('sh', ['uninstall.sh', '-h'], { cwd: repoRoot, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /-y, --yes/);
+  assert.match(result.stdout, /-h, --help/);
+});
+
 test('guided uninstaller strict mode treats failed confirmed actions as failures', () => {
   assert.equal(hasFailedActionResult({ id: 'remove-workspace-state', ok: false }), true);
   assert.equal(hasFailedActionResult({ id: 'remove-workspace-state', ok: true }), false);
