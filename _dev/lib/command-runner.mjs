@@ -64,7 +64,7 @@ export function normalizeCommandResult(result = {}) {
 
 function normalizeTimeout(timeout) {
   const value = timeout ?? process.env.STACKDESK_COMMAND_TIMEOUT_MS ?? DEFAULT_COMMAND_TIMEOUT_MS;
-  const parsed = Number.parseInt(value, 10);
+  const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed <= 0) {
     return DEFAULT_COMMAND_TIMEOUT_MS;
   }
