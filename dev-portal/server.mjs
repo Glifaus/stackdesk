@@ -1634,7 +1634,12 @@ function cookieValue(request, name) {
   for (const part of String(raw).split(';')) {
     const [key, ...value] = part.trim().split('=');
     if (key === name) {
-      return decodeURIComponent(value.join('='));
+      try {
+        return decodeURIComponent(value.join('='));
+      } catch {
+        // Any client can send a malformed cookie: treat it as no session.
+        return null;
+      }
     }
   }
   return null;
@@ -2377,7 +2382,7 @@ async function handleApi(request, response, url) {
       const startedAt = Date.now();
       const payload = await withProjectLock(projectId, async () => {
         if (action === 'prepare') {
-          return prepareProject(projectId, body);
+          return prepareProject(projectId, pickOptions(body, ['dryRun']));
         }
         if (action === 'switch') {
           if (body.dryRun !== true && body.dryRun !== 'true') {

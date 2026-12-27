@@ -390,6 +390,7 @@ const COPY = {
     'Aplicar solo archivos': 'Apply files only',
     'Reaplicar y arrancar': 'Reapply and start',
     'Aplicar y arrancar': 'Apply and start',
+    'La configuracion cambiaria como funciona el proyecto. Revisa el motivo antes de aplicar.': 'The configuration would change how the project works. Check the reason before applying.',
     'Arranque bloqueado por conflictos localhost. Puedes aplicar solo archivos o ajustar puertos antes de arrancar.': 'Start is blocked by localhost conflicts. You can apply files only or adjust ports before starting.',
     'Accion reversible por YAML': 'YAML-reversible action',
     'Plan de desregistro': 'Unregister plan',
@@ -4297,6 +4298,11 @@ function renderOnboardingWizard(result, preview, aiButton) {
     </section>
   `;
 
+  const blocked = preview?.ready === false;
+  const blockedAttributes = blocked
+    ? 'disabled aria-disabled="true" title="La configuracion cambiaria como funciona el proyecto. Revisa el motivo antes de aplicar."'
+    : '';
+
   return `
     <section class="onboarding-wizard" aria-label="Alta guiada de proyecto">
       <div class="wizard-steps" aria-label="Progreso de alta">
@@ -4311,13 +4317,13 @@ function renderOnboardingWizard(result, preview, aiButton) {
           <span class="eyebrow">Recomendado</span>
           <strong>Traefik HTTP</strong>
           <p>Registra, prepara labels y arranca el stack con URL .test local.</p>
-          <button class="button primary" data-scan-action="prepare-start" type="button">Preparar y arrancar en Traefik</button>
+          <button class="button primary" data-scan-action="prepare-start" type="button" ${blockedAttributes}>Preparar y arrancar en Traefik</button>
         </article>
         <article class="wizard-choice">
           <span class="eyebrow">TLS local</span>
           <strong>Traefik HTTPS</strong>
           <p>Usa HTTPS cuando el proxy local y certificados ya estan listos.</p>
-          <button class="button secondary" data-scan-action="prepare-start-https" type="button">Traefik HTTPS</button>
+          <button class="button secondary" data-scan-action="prepare-start-https" type="button" ${blockedAttributes}>Traefik HTTPS</button>
         </article>
         <article class="wizard-choice">
           <span class="eyebrow">Inventario</span>
@@ -4350,7 +4356,8 @@ function renderScanOverview(result, preview, existing) {
   const project = preview?.project ?? null;
   const primary = project?.urls?.traefik ?? `http://${result.id}.test`;
   const localhost = project?.urls?.localhost ?? (result.detectedPorts?.app?.host ? `http://localhost:${result.detectedPorts.app.host}` : null);
-  const status = existing ? 'Registrado' : (result.needsReview ? 'Requiere revision' : 'Listo para preparar');
+  const needsReview = result.needsReview || preview?.ready === false;
+  const status = existing ? 'Registrado' : (needsReview ? 'Requiere revision' : 'Listo para preparar');
 
   return `
     <section class="scan-shell" data-confidence="${escapeHtml(confidence)}">
@@ -4361,7 +4368,7 @@ function renderScanOverview(result, preview, existing) {
           <p>${escapeHtml(compactPath(result.path))}</p>
         </div>
         <div class="confidence-widget">
-          <span class="status-badge ${escapeHtml(result.needsReview ? 'partial' : 'running')}">${escapeHtml(status)}</span>
+          <span class="status-badge ${escapeHtml(needsReview ? 'partial' : 'running')}">${escapeHtml(status)}</span>
           <strong>${escapeHtml(percent(result.confidence))}</strong>
           <span>confianza</span>
           <div class="confidence-meter" aria-hidden="true"><span style="width: ${escapeHtml(percent(result.confidence))}"></span></div>
@@ -4687,7 +4694,11 @@ function renderSwitchPreview(project, mode, plan, startPlan = null, options = {}
   const dryRunStartCommand = devctlSwitchCommand(project.id, mode, { dryRun: true, start: true, https: options.https });
   const applyStartCommand = devctlSwitchCommand(project.id, mode, { start: true, https: options.https });
   const sameMode = project.activeMode === mode;
-  const startBlocked = (startPlan?.portConflicts?.length ?? startPlan?.summary?.localhostPortConflicts ?? 0) > 0;
+  const configBlocked = (plan.configIssues?.length ?? 0) > 0;
+  const configBlockedAttributes = configBlocked
+    ? 'disabled aria-disabled="true" title="La configuracion cambiaria como funciona el proyecto. Revisa el motivo antes de aplicar."'
+    : '';
+  const startBlocked = !configBlocked && (startPlan?.portConflicts?.length ?? startPlan?.summary?.localhostPortConflicts ?? 0) > 0;
   const tlsDataset = options.https === true
     ? 'data-https="true"'
     : (options.https === false ? 'data-http="true"' : '');
@@ -4710,8 +4721,8 @@ function renderSwitchPreview(project, mode, plan, startPlan = null, options = {}
       ${renderPlanPreview(preview, { title: 'Plan solo archivos' })}
       ${startPreview ? renderPlanPreview(startPreview, { title: 'Plan con arranque/recreacion' }) : ''}
       <div class="switch-preview-actions">
-        <button class="button secondary" data-action="apply-switch" data-id="${escapeHtml(project.id)}" data-mode="${escapeHtml(mode)}" data-start="false" ${tlsDataset} data-preview-digest="${escapeHtml(plan.planDigest)}" type="button">${escapeHtml(sameMode ? 'Reaplicar solo archivos' : 'Aplicar solo archivos')}</button>
-        ${startPlan ? `<button class="button primary" data-action="apply-switch" data-id="${escapeHtml(project.id)}" data-mode="${escapeHtml(mode)}" data-start="true" ${tlsDataset} data-preview-digest="${escapeHtml(startPlan.planDigest)}" type="button" ${startBlocked ? 'disabled aria-disabled="true" title="Resuelve los conflictos localhost antes de aplicar y arrancar."' : ''}>${escapeHtml(sameMode ? 'Reaplicar y arrancar' : 'Aplicar y arrancar')}</button>` : ''}
+        <button class="button secondary" data-action="apply-switch" data-id="${escapeHtml(project.id)}" data-mode="${escapeHtml(mode)}" data-start="false" ${tlsDataset} data-preview-digest="${escapeHtml(plan.planDigest)}" type="button" ${configBlockedAttributes}>${escapeHtml(sameMode ? 'Reaplicar solo archivos' : 'Aplicar solo archivos')}</button>
+        ${startPlan ? `<button class="button primary" data-action="apply-switch" data-id="${escapeHtml(project.id)}" data-mode="${escapeHtml(mode)}" data-start="true" ${tlsDataset} data-preview-digest="${escapeHtml(startPlan.planDigest)}" type="button" ${startBlocked ? 'disabled aria-disabled="true" title="Resuelve los conflictos localhost antes de aplicar y arrancar."' : configBlockedAttributes}>${escapeHtml(sameMode ? 'Reaplicar y arrancar' : 'Aplicar y arrancar')}</button>` : ''}
         <button class="button ghost" data-action="detail" data-id="${escapeHtml(project.id)}" type="button">Cancelar</button>
       </div>
       ${startBlocked ? '<span class="project-meta">Arranque bloqueado por conflictos localhost. Puedes aplicar solo archivos o ajustar puertos antes de arrancar.</span>' : ''}
@@ -4737,8 +4748,10 @@ function renderRemovePreview(project, plan) {
 }
 
 function operationPreviewFromPlan(plan) {
+  const issues = plan.configIssues ?? [];
   return {
-    ready: true,
+    ready: issues.length === 0,
+    reason: issues.join(' ') || null,
     summary: {
       ...plan.summary,
       risk: plan.risk,

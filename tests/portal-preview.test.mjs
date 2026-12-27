@@ -812,3 +812,25 @@ test('portal project write responses redact raw demo user passwords', async () =
     restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken);
   }
 });
+
+test('portal prepare ignores a request to skip the configuration safety check', async (t) => {
+  const projectPath = path.join(portalWorkspace, 'prepare-shop');
+  const modeFile = path.join(projectPath, 'compose.modes', 'compose.traefik.yaml');
+  fs.mkdirSync(path.dirname(modeFile), { recursive: true });
+  fs.writeFileSync(path.join(projectPath, 'compose.yaml'), 'services:\n  web: {image: nginx, ports: ["80"]}\n  db: {image: postgres}\n');
+  fs.writeFileSync(path.join(projectPath, '.env'), 'A=1\n');
+  const { handleApiForTests } = await portalModule;
+  const headers = { 'x-stackdesk-write-token': 'test-token' };
+  const previousToken = process.env.DEV_PORTAL_WRITE_TOKEN;
+  process.env.DEV_PORTAL_WRITE_TOKEN = 'test-token';
+  t.after(() => restoreEnv('DEV_PORTAL_WRITE_TOKEN', previousToken));
+
+  const added = await handleApiForTests('POST', '/api/projects', headers, { path: projectPath, id: 'prepare-shop' });
+  assert.ok(added.status < 300, JSON.stringify(added.body));
+  fs.writeFileSync(modeFile, 'services:\n  web:\n    networks: [web]\nnetworks:\n  web: {external: true}\n');
+
+  await assert.rejects(
+    handleApiForTests('POST', '/api/projects/prepare-shop/prepare', headers, { allowConfigChanges: true }),
+    (error) => error.status === 409 && /could no longer reach db/u.test(error.message),
+  );
+});

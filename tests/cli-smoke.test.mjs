@@ -2285,8 +2285,8 @@ test('command runner adapter can simulate Docker compose service discovery', () 
     resetCommandRunnerForTests();
   }
 
-  assert.equal(runner.calls.length, 1);
   assert.deepEqual(runner.calls[0].args, ['compose', '-f', 'compose.yaml', 'config', '--services']);
+  assert.ok(runner.calls.every((call) => call.command === 'docker' && call.args.includes('config')));
 });
 
 test('project lifecycle commands use operation-specific Docker compose timeouts', async () => {

@@ -5,6 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_COMPOSE_FILES,
+  DEFAULT_OVERRIDE_FILES,
+  adaptTraefikComposeTls,
+  compareComposeConfigs,
+  composeProjectNameFromFolder,
+  servicesWithDifferentSettings,
+} from './compose-safety.mjs';
+import {
   createProcessCommandRunner,
   createRecordingCommandRunner,
   normalizeCommandResult,
@@ -50,6 +58,7 @@ const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
 const DEFAULT_OPENAI_MODEL = 'gpt-5.2';
 const DEFAULT_OPENAI_TIMEOUT_MS = 25000;
 const DEFAULT_OPENAI_MAX_OUTPUT_TOKENS = 3200;
+const LEGACY_OVERRIDE_FILE = 'docker-compose.override.yml';
 const BACKUP_METADATA_FILE = '.stackdesk-backup.json';
 const BACKUP_CANDIDATE_FILES = [
   '.env',
@@ -1836,8 +1845,7 @@ export function scanProject(inputPath) {
   const detectedName = path.basename(projectPath) === 'app' ? path.basename(path.dirname(projectPath)) : path.basename(projectPath);
   const detectedId = inferProjectId(detectedName);
   const files = new Set(fs.readdirSync(projectPath));
-  const composeFile = ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml']
-    .find((file) => files.has(file));
+  const composeFile = DEFAULT_COMPOSE_FILES.find((file) => files.has(file));
   const env = readDotEnv(projectPath);
   const hasSail = fs.existsSync(path.join(projectPath, 'vendor', 'bin', 'sail'));
   const packageJson = readPackageJson(projectPath);
@@ -1886,6 +1894,7 @@ export function scanProject(inputPath) {
     confidence,
     capabilities: scanCapabilities({ recipe, composeFile, hasEnv, appService }),
     composeFile,
+    composeProject: composeFile ? detectComposeProjectName(projectPath, composeFile, env) ?? detectedId : detectedId,
     composeServices,
     appService,
     hasEnv,
@@ -2406,8 +2415,13 @@ export function addProject(inputPath, options = {}) {
   const portCheck = projectPortCheck(project);
   const warnings = [...new Set([...(scan.reviewWarnings ?? scan.warnings), ...portCheck.warnings])];
 
+  const nameIssues = optionEnabled(options.allowConfigChanges, false) ? [] : composeNameOwnerIssues(project, { onboarding: true });
+
   if (isDryRun(options)) {
-    return planAddProject(project, { warnings, replace: options.replace });
+    return planAddProject(project, { warnings: [...warnings, ...nameIssues], replace: options.replace });
+  }
+  if (nameIssues.length) {
+    throw composeSafetyError(project, nameIssues);
   }
 
   return withWorkspaceLock(() => {
@@ -2495,15 +2509,20 @@ export function previewProjectOnboarding(inputPath, options = {}) {
 
   const project = candidateProject;
   const portCheck = candidatePortCheck;
-  const warnings = [...new Set([...(scan.reviewWarnings ?? scan.warnings), ...portCheck.warnings])];
+  const mode = options.mode ?? 'traefik';
+  const host = options.host ? normalizeDevHost(options.host) : null;
+  const safety = safetyOutcome(project, projectWithModeOptions(project, mode, { ...options, host }), mode, {
+    ...options, host, onboarding: true, adaptTls: adaptsTls(mode, options),
+  });
+  const warnings = [...new Set([...(scan.reviewWarnings ?? scan.warnings), ...portCheck.warnings, ...safety.warnings])];
   const addPlan = planAddProject(project, { warnings, replace: options.replace });
   const preparePlan = createOperationPlan('prepare', {
     writes: planPrepareWrites(project),
   });
-  const switchPlan = planSwitchProject(project, options.mode ?? 'traefik', {
+  const switchPlan = planSwitchProject(project, mode, {
     start: options.start !== false,
     stopFirst: Boolean(options.stopFirst || options.start !== false),
-    host: options.host ? normalizeDevHost(options.host) : null,
+    host,
     https: options.https,
     http: options.http,
     replace: options.replace,
@@ -2514,8 +2533,9 @@ export function previewProjectOnboarding(inputPath, options = {}) {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     dryRun: true,
     command: 'preview-onboarding',
-    ready: true,
-    reason: null,
+    ready: safety.configIssues.length === 0,
+    reason: safety.configIssues.length ? composeSafetyReason(project, safety.configIssues) : null,
+    configIssues: safety.configIssues,
     scan,
     warnings: [...new Set(plans.flatMap((plan) => plan.warnings ?? []))],
     portConflicts: portCheck.conflicts,
@@ -2547,7 +2567,9 @@ export function onboardProject(inputPath, options = {}) {
     throw new Error(`Unsupported mode: ${mode}`);
   }
   const host = options.host ? normalizeDevHost(options.host) : null;
-  const switchedProject = projectWithModeOptions(project, mode, { ...options, host });
+  const safetyOptions = { ...options, host, adaptTls: adaptsTls(mode, options) };
+  const switchedProject = withManagedOverride(projectWithModeOptions(project, mode, { ...options, host }), mode, safetyOptions);
+  assertComposeSafety(project, switchedProject, mode, { ...safetyOptions, onboarding: true });
 
   return withWorkspaceLock(() => {
     backupProject(switchedProject, 'onboard');
@@ -3000,7 +3022,7 @@ function buildProjectFromScan(scan, options = {}) {
     recipe,
     path: scan.path,
     composeFile: scan.composeFile ?? 'compose.yaml',
-    composeProject: options.composeProject ?? scan.id,
+    composeProject: options.composeProject ?? scan.composeProject ?? scan.id,
     appService: scan.appService ?? defaultAppServiceForRecipe(recipe),
     activeMode: options.mode ?? 'traefik',
     modeStrategy: options.modeStrategy ?? (recipe === 'laravel-sail' ? 'legacy-override' : 'compose-file-chain'),
@@ -3010,7 +3032,7 @@ function buildProjectFromScan(scan, options = {}) {
     urls: {
       traefik: `${traefikScheme}://${scan.id}.test`,
       localhost: `http://localhost:${appPort}`,
-      ...(recipe === 'laravel-sail' ? { mailpit: `${traefikScheme}://${scan.id}-mail.test` } : {}),
+      ...(recipe === 'laravel-sail' && hasMailpitService(scan) ? { mailpit: `${traefikScheme}://${scan.id}-mail.test` } : {}),
     },
     localhostPorts,
   });
@@ -3520,8 +3542,8 @@ function backupStampToIso(stamp) {
 }
 
 function planPrepareWrites(project, options = {}) {
-  const traefikPath = path.join(project.path, 'compose.modes', 'compose.traefik.yaml');
-  const localhostPath = path.join(project.path, 'compose.modes', 'compose.localhost.yaml');
+  const traefikPath = modeComposePath(project, 'traefik');
+  const localhostPath = modeComposePath(project, 'localhost');
   const manifestPath = path.join(project.path, 'dev.project.yaml');
   const refreshTraefik = options.refreshTraefik === true;
 
@@ -3549,16 +3571,32 @@ function planPrepareWrites(project, options = {}) {
   ];
 }
 
+/** In compose-file-chain projects the mode files are live as soon as they exist, so prepare needs the check too. */
+function prepareSafety(project, options) {
+  return project.modeStrategy === 'compose-file-chain'
+    ? safetyOutcome(project, project, project.activeMode, { ...options, withoutEnvChanges: true })
+    : { configIssues: [], warnings: [] };
+}
+
 export function prepareProject(projectId, options = {}) {
   if (isDryRun(options)) {
     const { project } = loadProject(projectId);
-    return createOperationPlan('prepare', {
-      writes: planPrepareWrites(project),
-    });
+    const safety = prepareSafety(project, options);
+    return {
+      ...createOperationPlan('prepare', {
+        writes: planPrepareWrites(project),
+        warnings: [...safety.warnings, ...safety.configIssues],
+      }),
+      configIssues: safety.configIssues,
+    };
   }
 
   return withWorkspaceLock(() => {
     const { project } = loadProject(projectId);
+    const { configIssues } = prepareSafety(project, options);
+    if (configIssues.length) {
+      throw composeSafetyError(project, configIssues);
+    }
     backupProject(project, 'prepare');
     executePlannedWrites(planPrepareWrites(project), options);
     return project;
@@ -3697,13 +3735,24 @@ export function switchProject(projectId, mode, options = {}) {
   const host = options.host ? normalizeDevHost(options.host) : null;
   if (isDryRun(options)) {
     const { project } = loadProject(projectId);
-    return planSwitchProject(project, mode, { ...options, host });
+    const plan = planSwitchProject(project, mode, { ...options, host });
+    const safety = safetyOutcome(project, projectWithModeOptions(project, mode, { ...options, host }), mode, {
+      ...options, host, adaptTls: adaptsTls(mode, options),
+    });
+    return {
+      ...plan,
+      configIssues: safety.configIssues,
+      warnings: [...plan.warnings, ...safety.warnings, ...safety.configIssues],
+    };
   }
 
   return withWorkspaceLock(() => {
     const { project } = loadProject(projectId);
-    const nextProject = projectWithModeOptions(project, mode, { ...options, host });
-    const modeInputs = validateModeInputs(nextProject, mode);
+    const updatedProject = projectWithModeOptions(project, mode, { ...options, host });
+    const modeInputs = validateModeInputs(updatedProject, mode);
+    const safetyOptions = { ...options, host, adaptTls: adaptsTls(mode, options) };
+    assertComposeSafety(project, updatedProject, mode, safetyOptions);
+    const nextProject = withManagedOverride(updatedProject, mode, safetyOptions);
 
     if (options.stopFirst) {
       stopProject(project.id);
@@ -3720,8 +3769,12 @@ export function switchProject(projectId, mode, options = {}) {
   });
 }
 
+function adaptsTls(mode, options) {
+  return mode === 'traefik' && (options.https !== undefined || options.http !== undefined);
+}
+
 function planSwitchProject(project, mode, options = {}) {
-  const nextProject = projectWithModeOptions(project, mode, options);
+  const nextProject = withManagedOverride(projectWithModeOptions(project, mode, options), mode, { adaptTls: adaptsTls(mode, options) });
   const portCheck = mode === 'localhost'
     ? projectPortCheck(nextProject, { includeRuntime: true })
     : { conflicts: [], suggestions: {}, warnings: [] };
@@ -3756,7 +3809,7 @@ function projectWithModeOptions(project, mode, options = {}) {
     urls: {
       ...project.urls,
       traefik: traefikUrl(host, https),
-      ...(project.urls?.mailpit || project.recipe === 'laravel-sail'
+      ...(project.urls?.mailpit || (project.recipe === 'laravel-sail' && hasMailpitService(project))
         ? { mailpit: traefikUrl(mailpitHost(project), https) }
         : {}),
     },
@@ -3769,10 +3822,10 @@ function planSwitchWrites(project, mode, options = {}) {
 
   return [
     ...planPrepareWrites(project, {
-      refreshTraefik: mode === 'traefik' && (options.https !== undefined || options.http !== undefined),
+      refreshTraefik: adaptsTls(mode, options),
     }),
     ...planModeApplyWrites(project, mode, modeInputs, {
-      adaptTls: mode === 'traefik' && (options.https !== undefined || options.http !== undefined),
+      adaptTls: adaptsTls(mode, options),
     }),
     {
       action: 'update',
@@ -4735,7 +4788,7 @@ function generatedLaravelSailEnvForMode(project, mode, { host, localhostUrl, mai
       VITE_HMR_PATH: '/vite-hmr',
       VITE_ORIGIN_HOST: host,
       VITE_ORIGIN_PROTOCOL: scheme,
-      MAILPIT_HOST: mailHost,
+      ...(project.urls?.mailpit ? { MAILPIT_HOST: mailHost } : {}),
     };
   }
 
@@ -4842,7 +4895,7 @@ function validateModeInputs(project, mode) {
     mode,
     modeConfig,
     composeSource,
-    composeTarget: path.join(project.path, 'docker-compose.override.yml'),
+    composeTarget: path.join(project.path, LEGACY_OVERRIDE_FILE),
   };
 }
 
@@ -4864,32 +4917,13 @@ function modeComposeContent(project, mode, composeSource, options = {}) {
   if (fs.existsSync(composeSource)) {
     const content = fs.readFileSync(composeSource, 'utf8');
     if (mode === 'traefik' && options.adaptTls) {
-      return adaptTraefikComposeTls(content, projectHttpsEnabled(project));
+      const https = projectHttpsEnabled(project);
+      const untouched = [true, false].some((scheme) => content === generateTraefikCompose({ ...project, https: scheme }));
+      return untouched ? generateTraefikCompose(project) : adaptTraefikComposeTls(getYamlModule(), content, https);
     }
     return content;
   }
   return mode === 'traefik' ? generateTraefikCompose(project) : generateLocalhostCompose(project);
-}
-
-function adaptTraefikComposeTls(content, enabled) {
-  if (!enabled) {
-    return content
-      .replace(/entrypoints=websecure/gu, 'entrypoints=web')
-      .replace(/^\s*-\s*"traefik\.http\.routers\..+?\.tls=true"\s*\n?/gmu, '');
-  }
-
-  const withSecureEntrypoints = content.replace(/entrypoints=web"/gu, 'entrypoints=websecure"');
-  return withSecureEntrypoints.replace(
-    /^(\s*-\s*"traefik\.http\.routers\.(.+?)\.entrypoints=websecure"\s*)$/gmu,
-    (line, fullLine, router) => {
-      const tlsLabel = `traefik.http.routers.${router}.tls=true`;
-      if (withSecureEntrypoints.includes(tlsLabel)) {
-        return fullLine;
-      }
-      const indent = fullLine.match(/^\s*/u)?.[0] ?? '';
-      return `${fullLine}\n${indent}- "${tlsLabel}"`;
-    },
-  );
 }
 
 function baseComposePath(project) {
@@ -5001,6 +5035,330 @@ function composeConfigServices(projectPath, composeFile) {
   }
 
   return result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
+/** Runs `docker compose config`. Never starts anything. `files` are the ones Compose would load, in order. */
+function composeConfig(projectPath, { files, name, envFile }, options = {}) {
+  // Same base folder for every call, so relative mounts of symlinked projects resolve equally.
+  const root = fs.realpathSync(projectPath);
+  const result = runRawCommand('docker', [
+    'compose',
+    ...(name ? ['-p', name] : []),
+    ...(envFile ? ['--env-file', envFile] : []),
+    ...files.flatMap((file) => ['-f', file]),
+    ...(options.allProfiles === false ? [] : ['--profile', '*']),
+    'config', '--format', 'json',
+    ...(options.interpolate === false ? ['--no-interpolate'] : []),
+  ], root, { env: { PWD: root } });
+  if (result.status !== 0) {
+    return { config: null, error: result.stderr };
+  }
+  try {
+    return { config: JSON.parse(result.stdout), error: null };
+  } catch {
+    return { config: null, error: 'Docker Compose did not return valid JSON.' };
+  }
+}
+
+/** The files Compose loads for the user without StackDesk: COMPOSE_FILE, or the default file plus its override. */
+function userComposeFiles(projectPath, composeFile, env = readDotEnv(projectPath)) {
+  const listed = process.env.COMPOSE_FILE || env.COMPOSE_FILE;
+  if (listed) {
+    return listed.split(process.env.COMPOSE_PATH_SEPARATOR || env.COMPOSE_PATH_SEPARATOR || path.delimiter).filter(Boolean);
+  }
+  if (!DEFAULT_COMPOSE_FILES.includes(composeFile)) {
+    return [composeFile];
+  }
+  const firstExisting = (files) => files.find((file) => fs.existsSync(path.join(projectPath, file)));
+  return [firstExisting(DEFAULT_COMPOSE_FILES) ?? composeFile, firstExisting(DEFAULT_OVERRIDE_FILES)].filter(Boolean);
+}
+
+function detectComposeProjectName(projectPath, composeFile, env) {
+  const { config } = composeConfig(projectPath, { files: userComposeFiles(projectPath, composeFile, env) }, { allProfiles: false });
+  const declared = config?.name || env.COMPOSE_PROJECT_NAME || readComposeFile(projectPath, composeFile)?.name;
+  const name = declared && !String(declared).includes('$')
+    ? String(declared)
+    : composeProjectNameFromFolder(path.basename(projectPath));
+  return /^[a-z0-9][a-z0-9_-]*$/u.test(name) ? name : null;
+}
+
+/** Services and networks declared by the user's Compose file, without StackDesk's own files. */
+function baseComposeConfig({ path: projectPath, composeFile }) {
+  if (!composeFile) {
+    return null;
+  }
+  return [true, false].reduce((found, allProfiles) => (
+    found ?? composeConfig(projectPath, { files: [composeFile] }, { interpolate: false, allProfiles }).config
+  ), null) ?? readComposeFile(projectPath, composeFile);
+}
+
+function readComposeFile(projectPath, composeFile) {
+  try {
+    return getYamlModule().parse(fs.readFileSync(path.join(projectPath, composeFile), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function hasMailpitService(project) {
+  const services = baseComposeConfig(project)?.services;
+  return services ? Boolean(services.mailpit) : true;
+}
+
+function serviceNetworksBlock(project, serviceName, extra = []) {
+  const declared = baseComposeConfig(project)?.services?.[serviceName]?.networks;
+  const names = Array.isArray(declared) ? declared : Object.keys(declared ?? {});
+  const networks = [...new Set([...(names.length ? names : ['default']), ...extra])];
+  return ['    networks:', ...networks.map((name) => `      - ${name}`)].join('\n');
+}
+
+/** Key for the shared proxy network. A project may already use `web` for a network of its own. */
+function proxyNetworkKey(project) {
+  const network = baseComposeConfig(project)?.networks?.web;
+  const isProxy = network === undefined || (network?.external && (network.name ?? 'web') === 'web');
+  return isProxy ? 'web' : 'stackdesk-web';
+}
+
+function proxyNetworkDefinition(project) {
+  const key = proxyNetworkKey(project);
+  return `networks:
+  ${key}:
+    external: true
+${key === 'web' ? '' : '    name: web\n'}`;
+}
+
+/**
+ * Compares the project as it runs today with the one StackDesk is about to configure, using the same
+ * files and options as the real commands. `blocking` always stops the operation; `issues` can be
+ * accepted with --allow-config-changes.
+ */
+function checkComposeSafety(current, project, mode, options = {}) {
+  const root = fs.realpathSync(project.path);
+  const legacy = project.modeStrategy === 'legacy-override';
+  const modeSource = modeComposePath(project, mode);
+  const reusesModeFile = fs.existsSync(modeSource);
+  const modeContent = modeComposeContent(project, mode, modeSource, { adaptTls: options.adaptTls });
+  const envContent = options.withoutEnvChanges
+    ? null
+    : buildEnvForMode(project, mode, project.modes?.[mode]?.envTemplate, { host: options.host }).content;
+  const userFiles = userComposeFiles(root, project.composeFile);
+  const overridePath = path.join(root, LEGACY_OVERRIDE_FILE);
+  const foreignOverride = legacy && fs.existsSync(overridePath) && !isManagedOverride(project, modeContent, options);
+  const currentSetup = currentComposeSetup(current, root, userFiles, { ...options, legacy, foreignOverride });
+
+  const result = withTemporaryFiles({ 'mode.yaml': modeContent, env: envContent ?? '' }, (files) => {
+    const proposedFiles = legacy
+      ? withModeOverride(userFiles, files['mode.yaml'], root)
+      : [project.composeFile, files['mode.yaml']];
+    const usesProjectEnv = envContent !== null && path.dirname(path.resolve(root, proposedFiles[0])) === root;
+    return loadComposeSetups(root, {
+      ...currentSetup,
+      base: { files: [project.composeFile], name: currentSetup.active.name },
+      after: {
+        files: proposedFiles,
+        name: legacy ? undefined : project.composeProject,
+        envFile: usesProjectEnv ? files.env : undefined,
+      },
+    });
+  });
+  const { active, reference, base, after } = result;
+
+  const hints = reusesModeFile
+    ? [`It reuses the existing ${path.relative(project.path, modeSource)}. If you did not edit that file, delete it${legacy ? ` and the ${LEGACY_OVERRIDE_FILE} copied from it` : ''}, then try again so StackDesk can regenerate it.`]
+    : [];
+  const issues = [
+    ...composeNameOwnerIssues(project, options),
+    ...(foreignOverride
+      ? [`${LEGACY_OVERRIDE_FILE} was not written by StackDesk, or was edited later, and would be replaced.`]
+      : []),
+    ...(legacy && !loadsModeOverride(userFiles, root)
+      ? [`Compose would not load the ${LEGACY_OVERRIDE_FILE} that StackDesk writes, because it uses ${userFiles.slice(-1)[0]} instead.`]
+      : []),
+  ];
+  // Without a mode file of its own StackDesk has nothing to compare with, but a broken one can be repaired.
+  const comparable = reference.config && { reference: reference.config, active: active.config ?? reference.config };
+  if (!comparable) {
+    issues.push(`Docker Compose cannot read the current project, so the change cannot be checked: ${composeErrorText(reference.error)}`);
+  }
+
+  const blocking = [];
+  if (!after.config) {
+    blocking.push(`Docker Compose rejects the resulting configuration: ${composeErrorText(after.error)}`, ...hints);
+  } else if (comparable) {
+    const lost = compareComposeConfigs(comparable, after.config, { exposed: [project.appService, 'mailpit'] });
+    const dropped = !legacy && !currentSetup.applied && base.config
+      ? servicesWithDifferentSettings(reference.config, base.config)
+      : [];
+    issues.push(
+      ...lost,
+      ...(lost.length ? hints : []),
+      ...(dropped.length
+        ? [`StackDesk loads only ${project.composeFile}, so settings from ${userFiles.filter((file) => file !== project.composeFile).join(', ')} would stop applying to: ${dropped.join(', ')}. Move them to ${project.composeFile} to keep them.`]
+        : []),
+    );
+  }
+  const redact = projectSecretRedactor(project);
+  return { issues: issues.map(redact), blocking: blocking.map(redact) };
+}
+
+/** Which files and name describe the project today, before StackDesk changes anything. */
+function currentComposeSetup(current, root, userFiles, options) {
+  if (options.legacy) {
+    const withoutMode = options.onboarding || options.foreignOverride
+      ? userFiles
+      : userFiles.filter((file) => path.resolve(root, file) !== path.join(root, LEGACY_OVERRIDE_FILE));
+    const name = options.composeProject ? current.composeProject : undefined;
+    return { applied: false, reference: { files: withoutMode, name }, active: { files: userFiles, name } };
+  }
+
+  const activeMode = modeComposePath(current, current.activeMode ?? 'traefik');
+  const applied = !options.onboarding && fs.existsSync(activeMode);
+  const settledName = options.composeProject || (applied && composeNameIsInUse(current)) ? current.composeProject : undefined;
+  if (!applied) {
+    const setup = { files: userFiles, name: settledName };
+    return { applied, reference: setup, active: setup };
+  }
+  return {
+    applied,
+    reference: { files: [current.composeFile], name: settledName },
+    active: { files: [current.composeFile, activeMode], name: settledName },
+  };
+}
+
+/** True when StackDesk has already run the project under its registered name, even if Compose alone would pick another. */
+function composeNameIsInUse(project) {
+  if (readDotEnv(project.path).COMPOSE_PROJECT_NAME === project.composeProject) {
+    return true;
+  }
+  const result = runRawCommand('docker', [
+    'ps', '-a', '-q', '--filter', `label=com.docker.compose.project=${project.composeProject}`,
+  ], project.path);
+  return result.status === 0 && Boolean(result.stdout.trim());
+}
+
+/** Loads every setup with the same profiles: all of them, or the user's own when Compose rejects that. */
+function loadComposeSetups(root, { active, reference, base, after }) {
+  const load = (allProfiles) => Object.fromEntries(Object.entries({ active, reference, base, after })
+    .map(([key, setup]) => [key, composeConfig(root, setup, { allProfiles })]));
+  const complete = load(true);
+  return complete.reference.config ? complete : load(false);
+}
+
+function loadsModeOverride(userFiles, root) {
+  const target = path.join(root, LEGACY_OVERRIDE_FILE);
+  return userFiles.some((file) => path.resolve(root, file) === target)
+    || (userFiles.length === 1 && DEFAULT_COMPOSE_FILES.includes(userFiles[0]) && !readDotEnv(root).COMPOSE_FILE && !process.env.COMPOSE_FILE);
+}
+
+function withModeOverride(userFiles, modeFile, root) {
+  if (!loadsModeOverride(userFiles, root)) {
+    return userFiles;
+  }
+  const target = path.join(root, LEGACY_OVERRIDE_FILE);
+  const others = userFiles.map((file) => (path.resolve(root, file) === target ? modeFile : file));
+  return others.includes(modeFile) ? others : [...others, modeFile];
+}
+
+function overrideHash(content) {
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
+
+/** Whether the current override is a copy StackDesk made, so replacing it loses nothing. */
+function isManagedOverride(project, modeContent, options) {
+  const content = fs.readFileSync(path.join(project.path, LEGACY_OVERRIDE_FILE), 'utf8');
+  const knownCopies = [
+    modeContent,
+    ...['traefik', 'localhost']
+      .map((mode) => modeComposePath(project, mode))
+      .filter((file) => fs.existsSync(file))
+      .map((file) => fs.readFileSync(file, 'utf8')),
+  ];
+  if (knownCopies.includes(content)) {
+    return true;
+  }
+  if (options.onboarding) {
+    return false;
+  }
+  if (project.managedOverrideHash) {
+    return project.managedOverrideHash === overrideHash(content);
+  }
+  // Projects applied by 1.1.2 or earlier have no hash, only the backup taken when the mode was applied.
+  return listBackupEntriesForProject(project.id, knownProjectIds(null, project.id))
+    .some((backup) => /^(?:switch|onboard)/u.test(backup.label ?? ''));
+}
+
+function withManagedOverride(project, mode, options = {}) {
+  if (project.modeStrategy !== 'legacy-override') {
+    return project;
+  }
+  const content = modeComposeContent(project, mode, modeComposePath(project, mode), { adaptTls: options.adaptTls });
+  return { ...project, managedOverrideHash: overrideHash(content) };
+}
+
+function composeNameOwnerIssues(project, options) {
+  if (!options.onboarding) {
+    return [];
+  }
+  const owner = readRegistry().projects.find((item) => item.composeProject === project.composeProject && item.path !== project.path);
+  return owner
+    ? [`The Compose project name "${project.composeProject}" is already used by ${owner.id}, so both would share containers and volumes. Pass --compose-project with a different name.`]
+    : [];
+}
+
+function safetyOutcome(current, project, mode, options = {}) {
+  const { issues, blocking } = checkComposeSafety(current, project, mode, options);
+  const accepted = optionEnabled(options.allowConfigChanges, false);
+  return {
+    configIssues: accepted ? blocking : [...blocking, ...issues],
+    warnings: accepted ? issues : [],
+  };
+}
+
+function assertComposeSafety(current, project, mode, options = {}) {
+  const { configIssues } = safetyOutcome(current, project, mode, options);
+  if (configIssues.length) {
+    throw composeSafetyError(project, configIssues);
+  }
+}
+
+function composeSafetyError(project, issues) {
+  const error = new Error(composeSafetyReason(project, issues));
+  error.status = 409;
+  return error;
+}
+
+function composeSafetyReason(project, issues) {
+  return `StackDesk stopped before writing, because this would change how ${project.id} works today. ${issues.join(' ')}`;
+}
+
+function withTemporaryFiles(contents, callback) {
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'stackdesk-check-'));
+  try {
+    const files = Object.fromEntries(Object.entries(contents).map(([name, content]) => {
+      const file = path.join(directory, name);
+      fs.writeFileSync(file, content, { mode: 0o600 });
+      return [name, file];
+    }));
+    return callback(files);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/** Keeps the actual error. Compose prints warnings first, and those can contain pieces of secrets. */
+function composeErrorText(message) {
+  const lines = String(message ?? '').split(/\r?\n/u).filter((line) => line.trim() && !/level=warning/u.test(line));
+  return redactCommandText(lines.join(' ')) || 'unknown error.';
+}
+
+/** Hides .env secrets, and the pieces Compose sees when they contain `$`. */
+function projectSecretRedactor(project) {
+  const secrets = Object.entries(readDotEnv(project.path))
+    .filter(([key]) => isSensitiveKey(key))
+    .flatMap(([, value]) => [value, ...value.split(/[${}]+/u)])
+    .filter((value) => value.length > 3)
+    .sort((left, right) => right.length - left.length);
+  return (text) => secrets.reduce((current, secret) => current.replaceAll(secret, '[redacted]'), text);
 }
 
 function readDotEnv(projectPath) {
@@ -6931,13 +7289,9 @@ ${traefikRouterModeLabels(project, router)}
       - "traefik.http.routers.${router}.service=${router}"
       - "traefik.http.services.${router}.loadbalancer.server.port=${project.webPort}"
 ${traefikHttpsRedirectLabels(project, router, host, router)}
-    networks:
-      - web
+${serviceNetworksBlock(project, project.appService, [proxyNetworkKey(project)])}
 
-networks:
-  web:
-    external: true
-`;
+${proxyNetworkDefinition(project)}`;
 }
 
 function generateGenericLocalhostCompose(project) {
@@ -6972,13 +7326,9 @@ ${traefikRouterModeLabels(project, `${router}-assets`)}
       - "traefik.http.routers.${router}-assets.priority=10"
       - "traefik.http.routers.${router}-assets.service=${router}"
 ${traefikHttpsRedirectLabels(project, router, host, router)}
-    networks:
-      - web
+${serviceNetworksBlock(project, project.appService, [proxyNetworkKey(project)])}
 
-networks:
-  web:
-    external: true
-`;
+${proxyNetworkDefinition(project)}`;
 }
 
 function generateNodeViteLocalhostCompose(project) {
@@ -7010,13 +7360,9 @@ ${traefikRouterModeLabels(project, router)}
       - "traefik.http.routers.${router}.service=${router}"
       - "traefik.http.services.${router}.loadbalancer.server.port=${webPort}"
 ${traefikHttpsRedirectLabels(project, router, host, router)}
-    networks:
-      - web
+${serviceNetworksBlock(project, project.appService, [proxyNetworkKey(project)])}
 
-networks:
-  web:
-    external: true
-`;
+${proxyNetworkDefinition(project)}`;
 }
 
 function generateHttpApiLocalhostCompose(project) {
@@ -7059,10 +7405,8 @@ ${traefikRouterModeLabels(project, `${router}-vite`)}
       - "traefik.http.routers.${router}-vite.service=${router}-vite"
       - "traefik.http.services.${router}-vite.loadbalancer.server.port=${vitePort}"
 ${traefikHttpsRedirectLabels(project, router, host, router)}
-    networks:
-      - sail
-      - web
-
+${serviceNetworksBlock(project, project.appService, [proxyNetworkKey(project)])}
+${hasMailpitService(project) ? `
   mailpit:
     ports: !reset []
     expose:
@@ -7075,14 +7419,9 @@ ${traefikRouterModeLabels(project, `${router}-mail`)}
       - "traefik.http.routers.${router}-mail.service=${router}-mail"
       - "traefik.http.services.${router}-mail.loadbalancer.server.port=8025"
 ${traefikHttpsRedirectLabels(project, `${router}-mail`, mailHost, `${router}-mail`)}
-    networks:
-      - sail
-      - web
-
-networks:
-  web:
-    external: true
-`;
+${serviceNetworksBlock(project, 'mailpit', [proxyNetworkKey(project)])}
+` : ''}
+${proxyNetworkDefinition(project)}`;
 }
 
 function generateLaravelSailLocalhostCompose(project) {
@@ -7096,16 +7435,14 @@ function generateLaravelSailLocalhostCompose(project) {
     ports:
       - "\${APP_PORT:-${appPort}}:${project.webPort}"
       - "\${FORWARD_VITE_PORT:-${viteHostPort}}:\${VITE_PORT:-${project.vitePort}}"
-    networks:
-      - sail
-
+${serviceNetworksBlock(project, project.appService)}
+${hasMailpitService(project) ? `
   mailpit:
     ports:
       - "\${FORWARD_MAILPIT_PORT:-${mailSmtp}}:1025"
       - "\${FORWARD_MAILPIT_DASHBOARD_PORT:-${mailDashboard}}:8025"
-    networks:
-      - sail
-`;
+${serviceNetworksBlock(project, 'mailpit')}
+` : ''}`;
 }
 
 function slugify(value) {

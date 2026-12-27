@@ -204,6 +204,29 @@ docker compose -p <composeProject> -f <composeFile> -f <modeComposeFile> <comman
 
 New generic Compose projects use `compose-file-chain` by default. Existing projects without a strategy keep `legacy-override` for compatibility.
 
+### Configuration Safety Check
+
+Before `onboard`, `switch` or (for `compose-file-chain`) `prepare` writes anything, StackDesk compares `docker compose config` for your project as it runs today with the configuration it is about to use. It stops, without writing, when:
+
+- the Compose project name would change, because Docker would then start with new, empty volumes
+- another registered project already uses the same Compose project name
+- a service would disappear, lose a network it shares with other services, or use a different volume or bind mount
+- a private network would become an external one shared with other projects
+- a port that is closed today, or published only on `127.0.0.1`, would open on every network interface. New ports of the app service and Mailpit are expected and allowed
+- settings from an override file or `COMPOSE_FILE` would stop applying, because `compose-file-chain` loads only the main Compose file
+- a `docker-compose.override.yml` that StackDesk did not write, or that you edited later, would be replaced
+- Compose would not load the `docker-compose.override.yml` that StackDesk writes
+- Docker Compose cannot read the current project, so nothing can be compared
+- Docker Compose rejects the resulting configuration
+
+`preview`, `switch --dry-run` and `prepare --dry-run` list the same problems in `configIssues`. After reviewing them you can continue from the CLI with `--allow-config-changes`; a configuration that Compose rejects is never written. The portal and MCP tools do not offer this option. `add` checks only the Compose project name, and `start` runs the files already on disk without comparing them.
+
+Differences that belong only to one mode file, such as an extra service, do not block a switch. Values from `.env` that look like secrets are hidden in the messages.
+
+StackDesk keeps the Compose project name that Docker already uses (`COMPOSE_PROJECT_NAME`, a top-level `name:` or the folder name). Containers started with a custom `docker compose -p <name>` are not detected: pass `--compose-project <name>` in that case.
+
+If StackDesk 1.1.2 or earlier prepared the project and the check reports a lost network or an invalid file, delete the mode file named in the message (and, for Sail, the `docker-compose.override.yml` copied from it) and run the command again to regenerate it.
+
 ## Duplicate IDs
 
 Project IDs are unique inside a workspace. Adding a different folder with an existing ID fails unless `--replace` is passed intentionally.
