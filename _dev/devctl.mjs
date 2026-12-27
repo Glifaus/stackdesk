@@ -99,6 +99,7 @@ const COMMAND_HELP = new Map([
       '--id <id>      Override the detected project id.',
       '--name <name>  Override the detected display name.',
       '--app-port <port>  Override the localhost app port saved in the manifest.',
+      '--compose-project <name>  Override the detected Compose project name.',
       '--dry-run      Show planned registry writes without applying them.',
     ],
     examples: ['./devctl add /path/to/project --dry-run', './devctl add /path/to/project'],
@@ -128,6 +129,8 @@ const COMMAND_HELP = new Map([
       '--https       Prepare Traefik URLs and labels for HTTPS.',
       '--http        Force HTTP Traefik URLs and labels.',
       '--start        Start the project after mode files are written.',
+      '--compose-project <name>  Override the detected Compose project name. Changes the volumes in use.',
+      '--allow-config-changes    Continue although networks, volumes, ports or a custom override would change.',
       '--dry-run      Preview the combined add, prepare and switch plan.',
       '--id <id>      Override the detected project id.',
       '--name <name>  Override the detected display name.',
@@ -139,7 +142,10 @@ const COMMAND_HELP = new Map([
   ['prepare', {
     summary: 'Create or update StackDesk-managed manifest and mode files.',
     usage: ['./devctl prepare <id> [--dry-run]'],
-    options: ['--dry-run    Show planned file writes and rollback metadata.'],
+    options: [
+      '--dry-run    Show planned file writes and rollback metadata.',
+      '--allow-config-changes  Continue although networks, volumes or ports would change.',
+    ],
     examples: ['./devctl prepare my-app --dry-run', './devctl prepare my-app'],
   }],
   ['remove', {
@@ -167,6 +173,7 @@ const COMMAND_HELP = new Map([
       '--https       Enable HTTPS for Traefik mode.',
       '--http        Disable HTTPS for Traefik mode.',
       '--start        Stop first when needed, switch mode and start the stack.',
+      '--allow-config-changes  Continue although networks, volumes or ports would change.',
       '--dry-run      Show planned writes and commands without applying them.',
     ],
     examples: ['./devctl switch my-app --mode traefik --dry-run', './devctl switch my-app --mode traefik --start'],

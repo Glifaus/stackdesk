@@ -369,6 +369,25 @@ test('portal can require auth for read APIs on shared admin hosts', async () => 
   assert.equal(payload.system.portal.security.readAuthRequired, true);
 });
 
+test('portal treats a malformed session cookie as anonymous instead of crashing', async () => {
+  const workspace = tempWorkspace();
+  const { createPortalSessionForTests, createStackDeskServer } = await importPortalForWorkspace(workspace, path.join(workspace, '.state'), {
+    requireReadAuth: true,
+  });
+  const server = createStackDeskServer();
+  const session = createPortalSessionForTests({ username: 'viewer', role: 'viewer' });
+
+  const status = await requestServer(server, 'GET', '/api/auth/status', { cookie: 'stackdesk_session=%E0%A4%A' });
+  assert.equal(status.status, 200);
+  assert.equal(JSON.parse(status.body).session, null);
+
+  const overview = await requestServer(server, 'GET', '/api/overview', { cookie: 'stackdesk_session=%' });
+  assert.equal(overview.status, 401);
+
+  const otherCookie = await requestServer(server, 'GET', '/api/overview', { cookie: `theme=%; stackdesk_session=${session}` });
+  assert.equal(otherCookie.status, 200);
+});
+
 test('portal throttles failed local login attempts', async () => {
   const workspace = tempWorkspace();
   const stateDir = path.join(workspace, '.state');
