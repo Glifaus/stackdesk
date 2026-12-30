@@ -311,6 +311,7 @@ function createDocument() {
     'pause-refresh',
     'infra-start',
     'scan-path',
+    'discovery',
     'main',
   ];
 
@@ -865,6 +866,18 @@ async function fakeFetch(rawPath, options = {}) {
     const requestedPath = parsed.searchParams.get('path');
     return createResponse(requestedPath === '/workspace/demo-api' ? directoriesDemoPayload : directoriesRootPayload);
   }
+  if (requestPath === '/api/projects/discover') {
+    return createResponse({
+      root: '/workspace',
+      projects: [
+        { path: '/workspace/new-api', relativePath: 'new-api', name: 'new-api', composeFile: 'compose.yaml', state: 'running', containers: { running: 1, total: 1 }, ports: [3009], registeredProjectId: null },
+        { path: '/workspace/demo-api', relativePath: 'demo-api', name: 'demo-api', composeFile: 'compose.yaml', state: 'running', containers: { running: 3, total: 3 }, ports: [], registeredProjectId: 'demo-api' },
+      ],
+      outside: [],
+      truncated: false,
+      docker: { ok: true, error: null },
+    });
+  }
   if (requestPath === '/api/projects/scan?path=%2Fworkspace%2Fnew-api') {
     return createResponse(scanPayload);
   }
@@ -1374,6 +1387,11 @@ check('folder picker selection fills scan path', scanPathInput.value === '/works
   value: scanPathInput.value,
 });
 
+vm.runInContext("setView('add', { silent: true })", context);
+await settle();
+const discoveryHtml = document.elements.get('discovery').innerHTML;
+check('add view lists unregistered projects found in the workspace', discoveryHtml.includes('data-discovery-path="/workspace/new-api"') && discoveryHtml.includes(':3009'), { discoveryHtml });
+check('add view leaves out projects already registered', !discoveryHtml.includes('data-discovery-path="/workspace/demo-api"'), { discoveryHtml });
 scanPathInput.value = '/workspace/new-api';
 await document.elements.get('scan-form').dispatch('submit');
 await settle();

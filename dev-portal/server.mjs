@@ -10,6 +10,7 @@ import {
   analyzeProjectWithAi,
   compactProjectStatus,
   createProjectBackup,
+  discoverProjects,
   doctorWorkspace,
   getGlobalSummary,
   getRecoveryPlan,
@@ -2075,6 +2076,11 @@ async function handleApi(request, response, url) {
 
   if (request.method === 'GET' && url.pathname === '/api/projects/compact') {
     sendJson(response, 200, listCompactProjectStatuses(projectListFilters(url)));
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/projects/discover') {
+    sendJson(response, 200, discoverProjects());
     return;
   }
 

@@ -126,6 +126,7 @@ Read-only tools:
 | `stackdesk_traefik_status` | Inspect Traefik and the shared `web` network. |
 | `stackdesk_list_projects` | List registered projects. |
 | `stackdesk_project_status` | Show one project status. |
+| `stackdesk_discover_projects` | List every Compose project of the workspace, registered or not, with its state and ports. |
 | `stackdesk_scan_folder` | Inspect a folder without writing files. |
 | `stackdesk_preview_onboarding` | Preview add, prepare and mode-switch writes. |
 | `stackdesk_project_logs` | Read Compose logs for a registered project. |

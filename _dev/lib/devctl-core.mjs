@@ -17,6 +17,7 @@ import {
   createRecordingCommandRunner,
   normalizeCommandResult,
 } from './command-runner.mjs';
+import { discoverComposeProjects } from './discovery.mjs';
 import {
   LOCAL_DOMAIN,
   isLocalDevHost,
@@ -2843,6 +2844,23 @@ function detectRuntimeLocalhostPortConflicts(project, registry = safeReadRegistr
   };
 }
 
+// Every Compose project of the workspace, registered or not, with one Docker call.
+export function discoverProjects(options = {}) {
+  const result = runRawCommand('docker', ['ps', '--all', '--format', 'json'], REPO_DIR);
+  const ok = result.status === 0;
+  return {
+    ...discoverComposeProjects({
+      root: ROOT_DIR,
+      containers: ok ? parseDockerPsJsonLines(result.stdout) : null,
+      registered: readRegistry().projects,
+      ignoredPaths: [REPO_DIR, STATE_DIR],
+      ownProjects: [PORTAL_PROJECT, TRAEFIK_PROJECT],
+      depth: options.depth,
+    }),
+    docker: { ok, error: ok ? null : compactText(result.stderr || result.error?.message, MAX_OUTPUT_LENGTH) },
+  };
+}
+
 export function listExternalDockerPublishedPorts(registry = null, project = null) {
   const result = runRawCommand('docker', ['ps', '--format', 'json'], REPO_DIR);
   if (result.status !== 0) {
@@ -2906,6 +2924,9 @@ function parseDockerPsJsonLines(raw) {
       image: compactText(container.Image, 160),
       composeProject: compactText(dockerLabelValue(container.Labels, 'com.docker.compose.project'), 120),
       service: compactText(dockerLabelValue(container.Labels, 'com.docker.compose.service'), 120),
+      state: compactText(container.State, 32),
+      workingDir: dockerLabelValue(container.Labels, 'com.docker.compose.project.working_dir'),
+      oneOff: dockerLabelValue(container.Labels, 'com.docker.compose.oneoff') === 'True',
       publishers: parseDockerPortsText(container.Ports),
     }));
 }

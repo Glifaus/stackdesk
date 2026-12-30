@@ -7,7 +7,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_DIR = path.resolve(SCRIPT_DIR, '..');
 const LOCAL_ENV_FILE = process.env.STACKDESK_LOCAL_ENV || path.join(REPO_DIR, '.stackdesk.env');
 const SERVER_NAME = 'stackdesk-mcp';
-const SERVER_VERSION = '1.1.1';
+const SERVER_VERSION = JSON.parse(fs.readFileSync(path.join(REPO_DIR, 'package.json'), 'utf8')).version;
 const MCP_PROTOCOL_VERSION = '2024-11-05';
 
 bootstrapRuntimeEnv();
@@ -17,6 +17,7 @@ const core = await import('../_dev/lib/devctl-core.mjs');
 const {
   addProject,
   compactProjectStatus,
+  discoverProjects,
   doctorWorkspace,
   getRecoveryPlan,
   getGlobalSummary,
@@ -95,6 +96,9 @@ const TOOLS = [
     const status = statusProject(requireString(args, 'id'));
     return getBoolean(args, 'compact', true) ? compactProjectStatus(status) : status;
   }, ['id']),
+  tool('stackdesk_discover_projects', 'List every Docker Compose project found in the managed workspace, registered or not, with its running state and published ports. Read-only.', {
+    depth: integerSchema('Folder levels to search. Defaults to 3.', 1, 8),
+  }, async (args) => discoverProjects({ depth: args.depth })),
   tool('stackdesk_scan_folder', 'Inspect a project folder under the managed workspace without writing files.', {
     path: stringSchema('Project folder path. It must stay inside DEV_WORKSPACE_ROOT.'),
   }, async (args) => scanProject(requireString(args, 'path')), ['path']),

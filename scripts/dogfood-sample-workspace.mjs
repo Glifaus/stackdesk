@@ -29,7 +29,7 @@ const projects = [
     path: 'hello-web',
     id: `dogfood-${suffix}-hello-web`,
     name: 'Dogfood Hello Web',
-    host: `dogfood-${suffix}-hello-web.test`,
+    host: `dogfood-${suffix}-hello-web.localhost`,
     service: 'web',
     webPort: '80',
     healthPath: '/',
@@ -38,7 +38,7 @@ const projects = [
     path: 'node-health-api',
     id: `dogfood-${suffix}-node-health-api`,
     name: 'Dogfood Node Health API',
-    host: `dogfood-${suffix}-node-health-api.test`,
+    host: `dogfood-${suffix}-node-health-api.localhost`,
     service: 'api',
     webPort: '3000',
     healthPath: '/health',
@@ -59,6 +59,7 @@ try {
 
   ensureTraefikNetwork();
   runDevctl(['init']);
+  assertDiscovered({ registered: false });
 
   for (const project of projects) {
     runDevctl(['preview', project.path, '--mode', 'traefik', '--host', project.host, '--id', project.id, '--name', project.name, '--compose-project', project.id]);
@@ -81,6 +82,9 @@ try {
       traefikVerified: true,
     });
   }
+
+  assertDiscovered({ registered: true, state: 'running' });
+  evidence.discovered = true;
 
   evidence.portal = await checkPortal();
   if (requirePortal && !evidence.portal.ok) {
@@ -122,6 +126,19 @@ function ensureTraefikNetwork() {
   }
   log('Docker network "web" is missing; attempting to start StackDesk Traefik.');
   runDevctl(['infra-up']);
+}
+
+function assertDiscovered({ registered, state }) {
+  const found = JSON.parse(runDevctl(['discover'])).projects;
+  for (const project of projects) {
+    const entry = found.find((item) => item.relativePath === project.path);
+    if (!entry) {
+      throw new Error(`Discovery did not find ${project.path}.`);
+    }
+    if ((entry.registeredProjectId === project.id) !== registered || (state && entry.state !== state)) {
+      throw new Error(`Discovery reported ${JSON.stringify(entry)} for ${project.id}.`);
+    }
+  }
 }
 
 function assertTraefikMode(project) {

@@ -21,6 +21,7 @@ const refreshMeter = $('#refresh-meter');
 const scanForm = $('#scan-form');
 const scanActions = $('#scan-actions');
 const scanResult = $('#scan-result');
+const discoveryEl = $('#discovery');
 const detailDialog = $('#detail-dialog');
 const detailKicker = $('#detail-kicker');
 const detailTitle = $('#detail-title');
@@ -90,6 +91,7 @@ const state = {
   locked: false,
   lockMessage: '',
   folderBrowser: null,
+  discovery: null,
   currentView: uiPreferences.currentView,
 };
 
@@ -265,6 +267,8 @@ function clearSensitiveState() {
   state.doctorLoading = false;
   state.doctorError = null;
   state.folderBrowser = null;
+  state.discovery = null;
+  discoveryEl.innerHTML = '';
 }
 
 function renderLockedState(message = 'Inicia sesion para ver el inventario local de StackDesk.') {
@@ -791,6 +795,70 @@ function setView(view, options = {}) {
     const panel = viewPanels.find((item) => item.dataset.viewPanel === nextView);
     scrollViewIntoPlace(panel);
   }
+  if (nextView === 'add') {
+    loadDiscovery();
+  }
+}
+
+async function loadDiscovery(options = {}) {
+  if (!hasReadAccess() || state.discovery?.loading || (state.discovery && !options.force)) {
+    renderDiscovery();
+    return;
+  }
+
+  state.discovery = { loading: true, data: state.discovery?.data ?? null, error: null };
+  renderDiscovery();
+  try {
+    state.discovery = { loading: false, data: await api('/api/projects/discover'), error: null };
+  } catch (error) {
+    state.discovery = { loading: false, data: null, error: error.message };
+  }
+  renderDiscovery();
+  if (!state.allProjects.length) {
+    renderProjects();
+    localizeDom(projectsEl);
+  }
+}
+
+// Projects found in the workspace that are not in the registry yet.
+function pendingDiscoveries() {
+  const registeredPaths = new Set(state.allProjects.map((project) => project.path));
+  return (state.discovery?.data?.projects ?? [])
+    .filter((project) => !project.registeredProjectId && !registeredPaths.has(project.path));
+}
+
+function renderDiscovery() {
+  const { loading = false, data = null, error = null } = state.discovery ?? {};
+  const pending = pendingDiscoveries();
+  discoveryEl.innerHTML = !state.discovery ? '' : `
+    <div class="discovery-head">
+      <div>
+        <h3>Proyectos encontrados</h3>
+        <p>${escapeHtml(loading ? 'Buscando proyectos Compose...' : `${pending.length} proyectos sin registrar en el workspace.`)}</p>
+      </div>
+      <button class="button secondary" data-discovery-action="reload" type="button" ${loading ? 'disabled' : ''}>Buscar de nuevo</button>
+    </div>
+    ${error ? `<span class="notice">${escapeHtml(error)}</span>` : ''}
+    ${data && !data.docker.ok ? '<span class="notice">Docker no responde: el estado de los proyectos es desconocido.</span>' : ''}
+    <div class="folder-list">
+      ${pending.map(renderDiscoveredProject).join('')}
+    </div>
+    ${data && !loading && !pending.length ? '<div class="empty-state">No quedan proyectos Compose por registrar.</div>' : ''}
+  `;
+  localizeDom(discoveryEl);
+}
+
+function renderDiscoveredProject(project) {
+  const ports = project.ports.slice(0, 4).map((port) => `:${port}`).join(' ');
+  return `
+    <button class="folder-row" data-discovery-path="${escapeHtml(project.path)}" type="button">
+      <span>
+        <strong data-i18n-skip>${escapeHtml(project.name)}</strong>
+        <small data-i18n-skip>${escapeHtml(project.relativePath)}${ports ? ` · ${escapeHtml(ports)}` : ''}</small>
+      </span>
+      <span class="status-badge ${escapeHtml(project.state === 'unknown' ? 'stopped' : project.state)}">${escapeHtml(stateLabel(project.state))}</span>
+    </button>
+  `;
 }
 
 function renderSystem() {
@@ -1788,12 +1856,13 @@ function renderEmptyState() {
   const recipes = state.system?.recipes?.length ?? 0;
   const traefikState = state.system?.traefik?.state ?? 'unknown';
   const portalUrl = state.system?.portal?.urls?.fallback ?? 'http://127.0.0.1:7777';
+  const found = pendingDiscoveries().length;
 
   return `
     <section class="empty-workspace">
       <div class="empty-hero">
         <span class="eyebrow">Workspace limpio</span>
-        <h3>Listo para conectar el primer stack local.</h3>
+        <h3>${escapeHtml(found ? `${found} proyectos Compose encontrados.` : 'Listo para conectar el primer stack local.')}</h3>
         <p>${escapeHtml(compactPath(root))}</p>
       </div>
       <div class="empty-facts">
@@ -1802,7 +1871,7 @@ function renderEmptyState() {
         ${emptyFact('Recetas', recipes, 'Compose, Node, Python, Go, Sail', 'running')}
       </div>
       <div class="empty-actions">
-        <button class="button primary" data-empty-action="focus-scan" type="button">Añadir proyecto</button>
+        <button class="button primary" data-empty-action="focus-scan" type="button">${escapeHtml(found ? 'Ver proyectos encontrados' : 'Añadir proyecto')}</button>
         <button class="button secondary" data-empty-action="refresh" type="button">Refrescar estado</button>
       </div>
     </section>
@@ -2164,6 +2233,9 @@ async function refresh(options = {}) {
     unlockSensitiveState();
     renderAll();
     updateWriteSessionState();
+    if (!state.allProjects.length || state.currentView === 'add') {
+      loadDiscovery();
+    }
   } catch (error) {
     if (error.status === 401 || error.status === 403 || !hasReadAccess()) {
       renderLockedState('Sesion requerida. No se muestran proyectos ni servicios hasta autenticar.');
@@ -4542,6 +4614,20 @@ async function runScan(projectPath) {
     scanResult.textContent = error.message;
   }
 }
+
+discoveryEl.addEventListener('click', async (event) => {
+  if (event.target.closest('button[data-discovery-action]')) {
+    await loadDiscovery({ force: true });
+    return;
+  }
+
+  const row = event.target.closest('button[data-discovery-path]');
+  if (row) {
+    scanPathInput.value = row.dataset.discoveryPath;
+    await runScan(row.dataset.discoveryPath);
+    scanForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+});
 
 scanActions.addEventListener('click', async (event) => {
   const detailButton = event.target.closest('button[data-action]');
