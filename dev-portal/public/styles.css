@@ -2970,6 +2970,37 @@ dialog {
   border-left: 4px solid var(--accent);
 }
 
+.discovery {
+  display: grid;
+  gap: 12px;
+  grid-column: 1 / -1;
+}
+
+.discovery:empty {
+  display: none;
+}
+
+.discovery-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.discovery-head h3,
+.discovery-head p {
+  margin: 0;
+}
+
+.discovery-head p {
+  color: var(--muted);
+}
+
+.discovery .folder-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+
 .folder-search {
   width: 100%;
 }

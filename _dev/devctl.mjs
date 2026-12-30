@@ -3,6 +3,7 @@ import {
   addProject,
   analyzeProjectWithAi,
   createProjectBackup,
+  discoverProjects,
   doctorWorkspace,
   getRecoveryPlan,
   initTraefikTls,
@@ -69,6 +70,15 @@ const COMMAND_HELP = new Map([
     usage: ['./devctl doctor [--no-host-probes]'],
     options: ['--no-host-probes    Skip host port and local DNS probes. Useful from containers.'],
     examples: ['./devctl doctor', './devctl doctor --no-host-probes'],
+  }],
+  ['discover', {
+    summary: 'List every Compose project of the workspace, registered or not, with its state.',
+    usage: ['./devctl discover [--depth n] [--json]'],
+    options: [
+      '--depth <n>    Folder levels to search. Defaults to 3, up to 8.',
+      '--json         Print JSON. This is the default when the output is not a terminal.',
+    ],
+    examples: ['./devctl discover', './devctl discover --depth 5 --json'],
   }],
   ['scan', {
     summary: 'Inspect a project path without writing files.',
@@ -469,6 +479,28 @@ function printProjectResult(result) {
   print(sanitizeProjectOutput(result));
 }
 
+function discoveryTable({ root, projects, outside, docker, truncated }) {
+  const rows = projects.map((project) => [
+    project.relativePath,
+    project.state,
+    project.ports.map((port) => `:${port}`).join(' ') || '-',
+    project.registeredProjectId ? `registered as ${project.registeredProjectId}` : 'not registered',
+  ]);
+  const widths = [0, 1, 2].map((column) => Math.max(0, ...rows.map((row) => row[column].length)));
+  const lines = rows.map((row) => row.map((cell, column) => cell.padEnd(widths[column] ?? 0)).join('  ').trimEnd());
+  const running = projects.filter((project) => ['running', 'partial'].includes(project.state)).length;
+
+  return [
+    `${projects.length} Compose projects in ${root}, ${running} running`,
+    '',
+    ...lines,
+    ...(outside.length ? ['', 'Running or stopped outside this workspace:', ...outside.map((stack) => `${stack.composeProject}  ${stack.state}  ${stack.path}`)] : []),
+    ...(docker.ok ? [] : ['', `Docker did not answer, so states are unknown: ${docker.error}`]),
+    ...(truncated ? ['', 'The workspace is very large and some folders were not searched. Use a smaller workspace root.'] : []),
+    ...(projects.some((project) => !project.registeredProjectId) ? ['', 'See what StackDesk would do with one: ./devctl preview <path>'] : []),
+  ].join('\n');
+}
+
 async function main() {
   const { options, positional } = parseOptions(args);
 
@@ -498,6 +530,11 @@ async function main() {
       const result = doctorWorkspace(options);
       print(result);
       process.exitCode = result.ok ? 0 : 1;
+      break;
+    }
+    case 'discover': {
+      const result = discoverProjects(options);
+      print(options.json || !process.stdout.isTTY ? result : discoveryTable(result));
       break;
     }
     case 'scan':

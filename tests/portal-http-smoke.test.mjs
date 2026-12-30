@@ -579,3 +579,17 @@ test('portal API error audit omits query string secrets', async () => {
   assert.equal(audit.includes('plain-secret-query'), false);
   assert.equal(audit.includes('updates='), false);
 });
+
+test('portal lists the projects of the workspace only after login', async () => {
+  const workspace = tempWorkspace();
+  const { createStackDeskServer } = await importPortalForWorkspace(workspace, undefined, { requireReadAuth: true, writeToken: 'discover-token' });
+  const server = createStackDeskServer();
+
+  const denied = await requestServer(server, 'GET', '/api/projects/discover');
+  assert.equal(denied.status, 401);
+
+  const allowed = await requestServer(server, 'GET', '/api/projects/discover', { 'x-stackdesk-write-token': 'discover-token' });
+  assert.equal(allowed.status, 200);
+  // tests/discovery.test.mjs covers what the list contains.
+  assert.ok(Array.isArray(JSON.parse(allowed.body).projects));
+});
