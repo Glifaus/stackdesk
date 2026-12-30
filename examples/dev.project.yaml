@@ -11,9 +11,9 @@ vitePort: 5173
 activeMode: traefik
 modeStrategy: legacy-override
 urls:
-  traefik: http://example-app.test
+  traefik: http://example-app.localhost
   localhost: http://localhost:8080
-  mailpit: http://example-app-mail.test
+  mailpit: http://example-app-mail.localhost
 localhostPorts:
   app: 8080
   vite: 5173

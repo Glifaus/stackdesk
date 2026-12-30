@@ -322,7 +322,7 @@ export function createInstallPlan(options = {}) {
         cwd: REPO_DIR,
         env: workspaceEnv(workspace),
         requiresConfirmation: true,
-        reason: 'Generates StackDesk local TLS files so Traefik can serve project .test URLs over HTTPS.',
+        reason: 'Generates StackDesk local TLS files so Traefik can serve project URLs over HTTPS.',
       });
     }
     if (options.trustLocalCert) {
@@ -359,7 +359,7 @@ export function createInstallPlan(options = {}) {
       requiresConfirmation: true,
       requires: ['docker-daemon'],
       blocked: !readyForDockerStart,
-      reason: 'Starts the dashboard at http://127.0.0.1:7777 and, when DNS is configured, https://stackdesk.test.',
+      reason: 'Starts the dashboard at http://127.0.0.1:7777 and http://stackdesk.localhost.',
     });
   }
 

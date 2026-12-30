@@ -106,7 +106,7 @@ const COMMAND_HELP = new Map([
   }],
   ['preview', {
     summary: 'Preview the full onboarding plan without writing files.',
-    usage: ['./devctl preview <path> [--mode traefik|localhost] [--host host.test] [--start]'],
+    usage: ['./devctl preview <path> [--mode traefik|localhost] [--host app.localhost] [--start]'],
     options: [
       '--mode <mode>  Preview traefik or localhost mode. Defaults to traefik.',
       '--host <host>  Preview a custom Traefik host.',
@@ -166,7 +166,7 @@ const COMMAND_HELP = new Map([
   }],
   ['switch', {
     summary: 'Switch a registered project between Traefik and localhost modes.',
-    usage: ['./devctl switch <id> --mode traefik|localhost [--host host.test] [--start] [--dry-run]'],
+    usage: ['./devctl switch <id> --mode traefik|localhost [--host app.localhost] [--start] [--dry-run]'],
     options: [
       '--mode <mode>  Required. Use traefik or localhost.',
       '--host <host>  Override the Traefik host for this switch.',

@@ -18,6 +18,12 @@ import {
   normalizeCommandResult,
 } from './command-runner.mjs';
 import {
+  LOCAL_DOMAIN,
+  isLocalDevHost,
+  localHost,
+  localHostVariants,
+} from './local-domain.mjs';
+import {
   aiConfidence,
   aiNextActions,
   aiOpenQuestions,
@@ -94,8 +100,8 @@ const TRAEFIK_TLS_DYNAMIC_FILE = path.resolve(process.env.STACKDESK_TRAEFIK_TLS_
 const DEV_PORTAL_COMPOSE_FILE = path.join(REPO_DIR, 'dev-portal', 'compose.yaml');
 const TRAEFIK_PROJECT = process.env.TRAEFIK_PROJECT ?? 'stackdesk-traefik';
 const PORTAL_PROJECT = process.env.PORTAL_PROJECT ?? 'stackdesk';
-const TRAEFIK_DASHBOARD_URL = process.env.TRAEFIK_DASHBOARD_URL ?? 'http://traefik.test/dashboard/';
-const DEV_PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'http://stackdesk.test';
+const TRAEFIK_DASHBOARD_URL = process.env.TRAEFIK_DASHBOARD_URL ?? `http://${localHost('traefik')}/dashboard/`;
+const DEV_PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? `http://${localHost('stackdesk')}`;
 const DEV_PORTAL_PORT = parsePort(process.env.DEV_PORTAL_PORT, 7777);
 const DEV_PORTAL_FALLBACK_URL = process.env.PUBLIC_FALLBACK_URL ?? `http://127.0.0.1:${DEV_PORTAL_PORT}`;
 const MINIMUM_NODE_VERSION = '22.13.0';
@@ -103,9 +109,9 @@ const CURRENT_SCHEMA_VERSION = 1;
 const TLS_LOCAL_ROOT_CA_SUBJECT = 'StackDesk Local Root CA';
 const TLS_LOCAL_SERVER_SUBJECT = 'StackDesk Local Development';
 const TLS_DEFAULT_DNS_NAMES = [
-  'stackdesk.test',
-  'dev-portal.test',
-  'traefik.test',
+  ...localHostVariants('stackdesk'),
+  ...localHostVariants('dev-portal'),
+  ...localHostVariants('traefik'),
   'localhost',
   'host.docker.internal',
 ];
@@ -1768,16 +1774,19 @@ export function doctorWorkspace(options = {}) {
 
   if (hostProbes) {
     const traefikPort = checkHostPort(80);
-    add('host-port-80', traefikPort.ok, hostPortMessage('Host port 80', traefikPort), traefikPort, 'warning', hostPortHint(traefikPort, 'Traefik .test URLs'));
+    add('host-port-80', traefikPort.ok, hostPortMessage('Host port 80', traefikPort), traefikPort, 'warning', hostPortHint(traefikPort, 'Traefik project URLs'));
     const traefikHttpsPort = checkHostPort(443);
-    add('host-port-443', traefikHttpsPort.ok, hostPortMessage('Host port 443', traefikHttpsPort), traefikHttpsPort, 'warning', hostPortHint(traefikHttpsPort, 'Traefik HTTPS .test URLs'));
+    add('host-port-443', traefikHttpsPort.ok, hostPortMessage('Host port 443', traefikHttpsPort), traefikHttpsPort, 'warning', hostPortHint(traefikHttpsPort, 'Traefik HTTPS project URLs'));
     const portalPort = checkHostPort(DEV_PORTAL_PORT);
     add(`host-port-${DEV_PORTAL_PORT}`, portalPort.ok, hostPortMessage(`Host port ${DEV_PORTAL_PORT}`, portalPort), portalPort, 'warning', hostPortHint(portalPort, DEV_PORTAL_FALLBACK_URL));
 
-    const stackdeskDns = checkDnsName('stackdesk.test');
-    add('dns-stackdesk-test', stackdeskDns.ok, stackdeskDns.ok ? 'stackdesk.test resolves' : 'stackdesk.test does not resolve yet', stackdeskDns, 'warning', 'Add local DNS/hosts support for .test names, or use http://127.0.0.1:7777.');
-    const traefikDns = checkDnsName('traefik.test');
-    add('dns-traefik-test', traefikDns.ok, traefikDns.ok ? 'traefik.test resolves' : 'traefik.test does not resolve yet', traefikDns, 'warning', 'Add local DNS/hosts support for .test names before relying on Traefik dashboard URLs.');
+    for (const name of ['stackdesk', 'traefik']) {
+      const host = localHost(name);
+      const dns = checkDnsName(host);
+      add(`dns-${name}`, dns.ok, dns.ok ? `${host} resolves` : `${host} does not resolve yet`, dns, 'warning', LOCAL_DOMAIN === 'test'
+        ? 'Add local DNS or hosts entries for .test names, or unset STACKDESK_DOMAIN to use .localhost names.'
+        : `Browsers open .localhost names without setup. Other tools may need a hosts entry; the portal also answers on ${DEV_PORTAL_FALLBACK_URL}.`);
+    }
   }
 
   const network = runRawCommand('docker', ['network', 'inspect', 'web'], REPO_DIR);
@@ -3041,9 +3050,9 @@ function buildProjectFromScan(scan, options = {}) {
     webPort,
     vitePort,
     urls: {
-      traefik: `${traefikScheme}://${scan.id}.test`,
+      traefik: `${traefikScheme}://${localHost(scan.id)}`,
       localhost: `http://localhost:${appPort}`,
-      ...(recipe === 'laravel-sail' && hasMailpitService(scan) ? { mailpit: `${traefikScheme}://${scan.id}-mail.test` } : {}),
+      ...(recipe === 'laravel-sail' && hasMailpitService(scan) ? { mailpit: `${traefikScheme}://${localHost(`${scan.id}-mail`)}` } : {}),
     },
     localhostPorts,
   });
@@ -4325,8 +4334,8 @@ export function traefikTlsStatus() {
       ? 'local certificate generated; run ./devctl tls trust for a clean local browser padlock'
       : 'Traefik will serve HTTPS with its default self-signed certificate until local certs are initialized',
     urls: {
-      portal: 'https://stackdesk.test',
-      dashboard: 'https://traefik.test/dashboard/',
+      portal: `https://${localHost('stackdesk')}`,
+      dashboard: `https://${localHost('traefik')}/dashboard/`,
     },
   };
 }
@@ -6111,11 +6120,11 @@ function projectHttpsEnabled(project) {
 }
 
 function traefikHost(project) {
-  return stripUrlScheme(project?.urls?.traefik) || `${project.id}.test`;
+  return stripUrlScheme(project?.urls?.traefik) || localHost(project.id);
 }
 
 function mailpitHost(project) {
-  return stripUrlScheme(project?.urls?.mailpit) || `${project.id}-mail.test`;
+  return stripUrlScheme(project?.urls?.mailpit) || localHost(`${project.id}-mail`);
 }
 
 function stripUrlScheme(value) {
@@ -6599,7 +6608,7 @@ function localConnectToRule(rawUrl) {
 
   const parsed = new URL(rawUrl);
   const hostname = parsed.hostname;
-  if (!isAllowedLocalHostName(hostname)) {
+  if (!isLocalDevHost(hostname)) {
     return null;
   }
 
@@ -6640,8 +6649,8 @@ function validateLocalHttpUrl(rawUrl) {
     if (!['http:', 'https:'].includes(parsed.protocol)) {
       return { ok: false, error: `Unsupported URL protocol: ${parsed.protocol}` };
     }
-    if (!isAllowedLocalHostName(parsed.hostname)) {
-      return { ok: false, error: `HTTP checks are limited to localhost and .test hosts: ${parsed.hostname}` };
+    if (!isLocalDevHost(parsed.hostname)) {
+      return { ok: false, error: `HTTP checks are limited to localhost, .localhost and .test hosts: ${parsed.hostname}` };
     }
     return { ok: true };
   } catch (error) {
@@ -6660,22 +6669,11 @@ function normalizeDevHost(rawHost) {
   }
 
   const hostname = host.split(':')[0];
-  if (!isAllowedLocalHostName(hostname)) {
-    throw new Error(`Host must be localhost or a .test name: ${rawHost}`);
+  if (!isLocalDevHost(hostname)) {
+    throw new Error(`Host must be localhost, a .localhost name or a .test name: ${rawHost}`);
   }
 
   return host;
-}
-
-function isAllowedLocalHostName(hostname) {
-  const normalized = String(hostname ?? '').toLowerCase();
-  return normalized === 'localhost'
-    || normalized === '0.0.0.0'
-    || normalized === '::1'
-    || normalized === '[::1]'
-    || normalized === 'host.docker.internal'
-    || normalized.startsWith('127.')
-    || normalized.endsWith('.test');
 }
 
 function normalizeComposeServiceName(service) {
