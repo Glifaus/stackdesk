@@ -5,8 +5,7 @@ StackDesk is installed from a clone of the repository.
 ## Requirements
 
 - Node.js `>=22.13`
-- Corepack
-- pnpm `11.0.8` through Corepack
+- pnpm `11.0.8`, which the installer gets through Corepack or, on recent Node.js versions that do not include it, through `npx`
 - Docker with the Compose plugin, including Compose merge reset support. `./devctl doctor` verifies this capability locally.
 - `make`
 - `curl`

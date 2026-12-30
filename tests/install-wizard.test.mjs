@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createInstallPlan, hasFailedActionResult, parseArgs } from '../scripts/install-wizard.mjs';
+import { createInstallPlan, dependencyInstallCommand, hasFailedActionResult, parseArgs } from '../scripts/install-wizard.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 
@@ -123,4 +123,11 @@ test('guided installer strict mode treats failed confirmed actions as failures',
   assert.equal(hasFailedActionResult({ id: 'start-traefik', ok: true, waitForDocker: { ok: false } }), true);
   assert.equal(hasFailedActionResult({ id: 'start-traefik', ok: true, waitForDocker: { ok: true } }), false);
   assert.equal(hasFailedActionResult({ id: 'start-traefik', skipped: true, ok: false }), false);
+});
+
+test('guided installer can install dependencies without Corepack or the pinned pnpm', () => {
+  // Node.js 25 and later no longer include Corepack.
+  assert.deepEqual(dependencyInstallCommand({ pnpmOk: false, corepackOk: false }), ['npx', '--yes', 'pnpm@11.0.8', 'install', '--frozen-lockfile']);
+  assert.deepEqual(dependencyInstallCommand({ pnpmOk: true, corepackOk: false }), ['pnpm', 'install', '--frozen-lockfile']);
+  assert.deepEqual(dependencyInstallCommand({ pnpmOk: false, corepackOk: true }), ['pnpm', 'install', '--frozen-lockfile']);
 });
