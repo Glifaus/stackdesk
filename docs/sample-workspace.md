@@ -6,8 +6,8 @@ StackDesk includes a small demo workspace at `examples/sample-workspace`. It is 
 
 | Project | Type | Container Port | Localhost Port | Traefik URL |
 | --- | --- | ---: | ---: | --- |
-| `hello-web` | Static Nginx site | `80` | `8088` | `http://hello-web.test` |
-| `node-health-api` | Dependency-free Node API | `3000` | `3008` | `http://node-health-api.test` |
+| `hello-web` | Static Nginx site | `80` | `8088` | `http://hello-web.localhost` |
+| `node-health-api` | Dependency-free Node API | `3000` | `3008` | `http://node-health-api.localhost` |
 
 Neither sample app installs npm packages at runtime. The Node API uses the built-in `node:http` module, so the demo is not coupled to the public npm registry.
 
@@ -41,10 +41,10 @@ DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl status
 
 Open:
 
-- `https://stackdesk.test` for the portal
-- `http://hello-web.test`
-- `http://node-health-api.test`
-- `http://traefik.test/dashboard/`
+- `https://stackdesk.localhost` for the portal
+- `http://hello-web.localhost`
+- `http://node-health-api.localhost`
+- `http://traefik.localhost/dashboard/`
 
 Fallback URLs:
 
@@ -85,7 +85,7 @@ Run the safe end-to-end lane:
 make dogfood-sample
 ```
 
-This command copies the sample workspace to a temporary sibling folder, previews both projects, onboards them with unique `.test` hosts, starts them through Traefik, verifies HTTP routing, checks that Traefik mode does not publish inherited host ports, and then removes only the temporary containers it created. It does not remove Docker volumes.
+This command copies the sample workspace to a temporary sibling folder, previews both projects, onboards them with unique `.localhost` hosts, starts them through Traefik, verifies HTTP routing, checks that Traefik mode does not publish inherited host ports, and then removes only the temporary containers it created. It does not remove Docker volumes.
 
 If the Docker network `web` is missing, the script attempts to start StackDesk Traefik with `./devctl infra-up`. In that case, Traefik and the `web` network may remain active after the dogfood run; project cleanup is still limited to the temporary sample projects.
 

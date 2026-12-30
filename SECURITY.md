@@ -4,7 +4,7 @@ StackDesk is a local development tool that can interact with Docker and project 
 
 ## Supported Versions
 
-Stable public releases start at `v1.0.0`. Security fixes should target the latest supported minor release and the active development branch.
+Security fixes should target the latest supported minor release and the active development branch.
 
 ## Reporting A Vulnerability
 

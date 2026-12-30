@@ -120,8 +120,8 @@ Known limits: the image is not published yet and GHCR push/pull proof is not exe
 
 The live dogfood workspace is healthy:
 
-- `testcraft`: running in Traefik mode with a known legacy warning for direct host ports.
-- `contract-api`: running in Traefik mode.
-- `mergelane`: running in Traefik mode.
+- `project-a`: running in Traefik mode with a known legacy warning for direct host ports.
+- `project-b`: running in Traefik mode.
+- `project-c`: running in Traefik mode.
 
-The `testcraft` warning is useful evidence that StackDesk detects legacy compatibility publishes. It is not a core product blocker, because generated recipe fixtures verify that Traefik mode resets direct app host ports by default.
+The `project-a` warning is useful evidence that StackDesk detects legacy compatibility publishes. It is not a core product blocker, because generated recipe fixtures verify that Traefik mode resets direct app host ports by default.

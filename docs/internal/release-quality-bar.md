@@ -103,9 +103,6 @@ Visual checks:
 
 Committed visual evidence:
 
-- `docs/assets/screenshots/empty-workspace.png`
-- `docs/assets/screenshots/dashboard.png`
-- `docs/assets/screenshots/onboarding-preview.png`
 - `docs/assets/screenshots/project-detail-desktop.png`
 - `docs/assets/screenshots/project-detail-mobile.png`
 - `docs/assets/screenshots/logs-desktop.png`

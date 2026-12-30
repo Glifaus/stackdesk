@@ -1,6 +1,6 @@
 # Install StackDesk
 
-StackDesk is currently installed from a cloned repository. This keeps the first public release simple, auditable and easy to update while package manager and image distribution mature.
+StackDesk is installed from a clone of the repository.
 
 ## Requirements
 
@@ -10,7 +10,7 @@ StackDesk is currently installed from a cloned repository. This keeps the first 
 - Docker with the Compose plugin, including Compose merge reset support. `./devctl doctor` verifies this capability locally.
 - `make`
 - `curl`
-- Port `80` available if you want `.test` URLs through Traefik
+- Port `80` available if you want `.localhost` URLs through Traefik
 
 On some Linux/rootless Docker setups, binding port `80` may require an extra host setting or a higher local port. The portal still works through `http://127.0.0.1:7777` while you sort out host networking.
 
@@ -49,7 +49,7 @@ Modes:
 
 | Mode | Starts | Notes |
 | --- | --- | --- |
-| `traefik` | StackDesk Traefik, portal and optional project | Recommended for `.test` URLs and avoiding host-port collisions. |
+| `traefik` | StackDesk Traefik, portal and optional project | Recommended for `.localhost` URLs and avoiding host-port collisions. |
 | `traefik-https` | Same as Traefik, with HTTPS project labels | Run `./devctl tls trust` later if you want browsers to trust the local root CA. |
 | `localhost` | Portal and optional project | Skips StackDesk Traefik; useful when you want direct localhost ports. |
 | `portal` | Portal only | Good for inspecting an existing workspace without changing projects. |
@@ -115,16 +115,18 @@ make up
 Open:
 
 - Portal fallback: `http://127.0.0.1:7777`
-- Portal through HTTPS: `https://stackdesk.test`
-- Portal HTTP fallback: `http://stackdesk.test`
-- Traefik dashboard: `http://traefik.test/dashboard/`
-- Traefik dashboard through HTTPS: `https://traefik.test/dashboard/`
+- Portal through HTTPS: `https://stackdesk.localhost`
+- Portal HTTP fallback: `http://stackdesk.localhost`
+- Traefik dashboard: `http://traefik.localhost/dashboard/`
+- Traefik dashboard through HTTPS: `https://traefik.localhost/dashboard/`
 
-If `.test` names do not resolve on your machine yet, use the fallback URL and keep working. StackDesk can still scan, preview and manage projects through Docker.
+Browsers resolve `.localhost` names to your own machine without any setup. If another program cannot, use the fallback URL.
+
+To use `.test` names instead, set `STACKDESK_DOMAIN=test`. They need your own DNS or hosts entries. Projects registered with an earlier version keep their `.test` addresses.
 
 ## Local HTTPS Trust
 
-Traefik can serve HTTPS locally as soon as `./devctl tls init` has generated StackDesk certificate files. Browsers still warn until the local root CA is trusted by the host OS or the browser, because `.test` domains cannot use normal public certificates. StackDesk keeps that local root CA stable by default; adding new project hosts refreshes only the Traefik server certificate unless you explicitly run with `--rotate-root`.
+Traefik can serve HTTPS locally as soon as `./devctl tls init` has generated StackDesk certificate files. Browsers still warn until the local root CA is trusted by the host OS or the browser, because local domains cannot use normal public certificates. StackDesk keeps that local root CA stable by default; adding new project hosts refreshes only the Traefik server certificate unless you explicitly run with `--rotate-root`.
 
 Review the action first:
 
@@ -161,11 +163,11 @@ This trust step is optional. Without it, HTTPS still works for routing, HMR and 
 - `nextActions`: the failed checks with the most relevant fix hints.
 - `checks`: the complete machine-readable check list.
 
-Errors block a reliable install: Node is too old, runtime dependencies are missing, Docker/Compose is not usable, Compose merge reset is unsupported, or the StackDesk Compose files are invalid. Warnings are usually recoverable: Corepack/pnpm/make not matching the preferred setup, port `80` or `7777` already busy, `.test` DNS not configured yet, Docker network `web` not created yet, or a project mode file drifting from the registry.
+Errors block a reliable install: Node is too old, runtime dependencies are missing, Docker/Compose is not usable, Compose merge reset is unsupported, or the StackDesk Compose files are invalid. Warnings are usually recoverable: Corepack/pnpm/make not matching the preferred setup, port `80` or `7777` already busy, local names not resolving, Docker network `web` not created yet, or a project mode file drifting from the registry.
 
 Run it before and after `make up`. A fresh machine may warn that `web` is missing before Traefik is started. A running StackDesk may warn that ports `80` and `7777` are busy because StackDesk itself is already using them.
 
-The portal has a Diagnostico panel that calls the same diagnostic core without host port, DNS or host-tool probes. That keeps the containerized portal honest about what it can observe. For port `80`, port `7777`, `.test` DNS and host tools such as pnpm, keep using `./devctl doctor` on the host.
+The portal has a Diagnostics panel that calls the same diagnostic core without host port, DNS or host-tool probes. That keeps the containerized portal honest about what it can observe. For port `80`, port `7777`, local names and host tools such as pnpm, keep using `./devctl doctor` on the host.
 
 If an older StackDesk workspace appears empty after upgrading, check whether it still has `_dev/projects.yaml` instead of `.dev-workspace/projects.yaml`:
 
@@ -178,7 +180,7 @@ The migration is preview-first and metadata-only. It does not start containers o
 
 ## Try The Sample Workspace
 
-Before connecting real projects, run the built-in demo workspace:
+See what is in your workspace with `stackdesk discover`; it writes nothing. Before connecting real projects, run the built-in demo workspace:
 
 ```sh
 make demo-init
@@ -343,13 +345,4 @@ make release-check
 
 ## Troubleshooting
 
-- `stackdesk` is not found: add `~/.local/bin` to your `PATH`, or run `./stackdesk` from the repo.
-- `./devctl doctor` reports missing runtime dependencies: run `pnpm install --frozen-lockfile`.
-- `./devctl doctor` reports pnpm mismatch: run `corepack prepare pnpm@11.0.8 --activate`.
-- `pnpm install` rejects a new dependency: StackDesk delays newly published packages and blocks unapproved install scripts by design.
-- Docker is not responding: run `./install.sh --dry-run` to see whether Docker Desktop, OrbStack, Colima or DDEV is detected. On macOS, rerun `./install.sh` and confirm the prompt to open Docker Desktop/OrbStack, or open it manually and run `docker compose version`.
-- A project start reports an error while Docker continues creating containers: inspect `.dev-workspace/portal-audit.jsonl` and retry after Docker settles. If a project legitimately needs more time, raise `STACKDESK_START_TIMEOUT_MS`, `STACKDESK_STOP_TIMEOUT_MS` or `STACKDESK_RESTART_TIMEOUT_MS` before starting the portal.
-- Port `80` is busy: stop the other local reverse proxy, or use `http://127.0.0.1:7777`.
-- Port `7777` is busy: stop the existing portal, or set a different `DEV_PORTAL_PORT` before `make up`. The portal fallback URL follows `DEV_PORTAL_PORT` unless you also set `PUBLIC_FALLBACK_URL`.
-- A portal action asks for access: create/login with the local admin user, or read the emergency token path with `make portal-token`. For an external workspace, use the same root: `DEV_WORKSPACE_ROOT=/Users/you/Code/workspace make portal-token`.
-- A project scan says `needsReview`: inspect the preview and add a `dev.project.yaml` manifest if auto-detection cannot decide safely.
+See [Troubleshooting](troubleshooting.md).

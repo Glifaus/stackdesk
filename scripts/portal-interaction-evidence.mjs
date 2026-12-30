@@ -1080,7 +1080,7 @@ async function runLockedBootEvidence() {
     && lockedSummary.includes('Bloqueado')
     && lockedAttention.includes('Datos ocultos')
     && !lockedProjects.includes('Demo API')
-    && !lockedProjects.includes('contract-api')
+    && !lockedProjects.includes('demo-api')
     && !lockedAttention.includes(':8088'), {
     projects: lockedProjects,
   });
