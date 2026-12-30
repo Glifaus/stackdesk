@@ -19,7 +19,7 @@ Start with `stackdesk doctor`. Errors stop StackDesk from working; warnings usua
 ## Ports
 
 - **80 or 443 is busy.** Another proxy is using it. Stop it, or use the localhost mode of your projects.
-- **7777 is busy.** Another portal is running, or set `DEV_PORTAL_PORT` before starting.
+- **7777 is busy.** Another portal is running. You can set `DEV_PORTAL_PORT` before starting, but then open the portal at `http://127.0.0.1:<port>`: `stackdesk.localhost` always points to 7777.
 
 ## Docker
 
@@ -38,7 +38,7 @@ Start with `stackdesk doctor`. Errors stop StackDesk from working; warnings usua
 ## After updating
 
 - **`Unknown project action` in the portal.** The old version is still running: `stackdesk restart`.
-- **Missing dependencies or another pnpm version.** Run `corepack prepare pnpm@11.0.8 --activate` and `pnpm install --frozen-lockfile`.
+- **Missing dependencies or another pnpm version.** Run `npx pnpm@11.0.8 install --frozen-lockfile` in the checkout.
 - **The workspace looks empty after a very old version.** See [Migrating an older workspace](adding-projects.md#migrating-an-older-stackdesk-workspace).
 
 If it is still failing, [open an issue](https://github.com/Glifaus/stackdesk/issues/new/choose) with the output of `stackdesk doctor`. Check it first: it includes paths of your machine.

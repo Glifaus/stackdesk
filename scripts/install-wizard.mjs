@@ -170,6 +170,12 @@ function addCheck(checks, id, ok, message, details = {}, severity = 'error', hin
   checks.push({ id, ok: Boolean(ok), severity, message, details, hint });
 }
 
+// Node.js 25 and later do not include Corepack, so npx fetches the pinned pnpm.
+export function dependencyInstallCommand({ pnpmOk, corepackOk }) {
+  const runner = pnpmOk || corepackOk ? [PACKAGE_MANAGER_NAME] : ['npx', '--yes', PACKAGE_MANAGER];
+  return [...runner, 'install', '--frozen-lockfile'];
+}
+
 export function createInstallPlan(options = {}) {
   const checks = [];
   const actions = [];
@@ -207,7 +213,7 @@ export function createInstallPlan(options = {}) {
   }
 
   const corepack = checkCommand('corepack', ['--version'], 'Install Node.js with Corepack enabled, then run corepack enable.');
-  addCheck(checks, 'corepack', corepack.ok, corepack.ok ? 'Corepack is available' : 'Corepack is missing', corepack, 'warning', 'Run corepack enable.');
+  addCheck(checks, 'corepack', corepack.ok, corepack.ok ? 'Corepack is available' : 'Corepack is missing', corepack, 'warning', 'Recent Node.js versions do not include it. StackDesk can use npx instead.');
 
   const pnpm = checkCommand(PACKAGE_MANAGER_NAME, ['--version'], `Run corepack prepare ${PACKAGE_MANAGER} --activate.`);
   const pnpmOk = pnpm.ok && (!PACKAGE_MANAGER_VERSION || pnpm.output?.startsWith(PACKAGE_MANAGER_VERSION));
@@ -216,7 +222,7 @@ export function createInstallPlan(options = {}) {
     : `${PACKAGE_MANAGER} is not active`, {
     ...pnpm,
     expected: PACKAGE_MANAGER,
-  }, 'warning', `Run corepack prepare ${PACKAGE_MANAGER} --activate.`);
+  }, 'warning', corepack.ok ? `Run corepack prepare ${PACKAGE_MANAGER} --activate.` : 'Nothing to do: npx fetches it when needed.');
   if (!pnpmOk && corepack.ok && PACKAGE_MANAGER_VERSION) {
     actions.push({
       id: 'activate-package-manager',
@@ -232,12 +238,12 @@ export function createInstallPlan(options = {}) {
   addCheck(checks, 'node-dependencies', depsOk, depsOk ? 'Node dependencies are installed' : 'Node dependencies are missing', {
     package: 'yaml',
     nodeModules: path.join(REPO_DIR, 'node_modules'),
-  }, 'error', `Run ${PACKAGE_MANAGER_NAME} install --frozen-lockfile.`);
+  }, 'error', `Run ${dependencyInstallCommand({ pnpmOk, corepackOk: corepack.ok }).join(' ')}.`);
   if (!depsOk) {
     actions.push({
       id: 'install-dependencies',
       label: 'Install StackDesk Node dependencies',
-      command: [PACKAGE_MANAGER_NAME, 'install', '--frozen-lockfile'],
+      command: dependencyInstallCommand({ pnpmOk, corepackOk: corepack.ok }),
       cwd: REPO_DIR,
       requiresConfirmation: true,
       reason: 'StackDesk needs its locked runtime dependencies before devctl and the portal can run.',

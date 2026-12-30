@@ -24,6 +24,7 @@ Notable changes in each version. Versions follow [semantic versioning](https://s
 - `DEV_WORKSPACE_ROOT=/path stackdesk ...` works after running the installer.
 - The project list offers **Start** on stopped projects.
 - More than a hundred Spanish texts that appeared in the English portal.
+- The installer works on Node.js 25 and later, which no longer include Corepack.
 - Malformed timeouts and installer paths are rejected instead of being cut or misread.
 
 ## 1.1.2 - 2026-05-26

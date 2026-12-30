@@ -15,10 +15,11 @@ You need Node.js 22.13 or later and Docker with Compose.
 ```sh
 git clone https://github.com/Glifaus/stackdesk.git
 cd stackdesk
-corepack enable
-pnpm install --frozen-lockfile
-pnpm test
+npx pnpm@11.0.8 install --frozen-lockfile
+node --test tests/*.test.mjs
 ```
+
+If you have Corepack, `corepack enable` lets you type `pnpm` directly. Node.js 25 and later do not include it.
 
 Tests use temporary folders. They do not touch your projects or start containers.
 
