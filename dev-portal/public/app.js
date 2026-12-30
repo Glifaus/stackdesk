@@ -1808,7 +1808,7 @@ function renderProjectListRow(project) {
       <span role="cell"><span class="cell-label">Backup</span>${backup?.count ? `${escapeHtml(backup.count)} · ${escapeHtml(formatRelativeTime(backup.latestAt))}` : 'Sin backup'}</span>
       <span role="cell" class="row-actions compact-actions">
         <span class="cell-label">Acciones</span>
-        ${activeUrl ? `<a class="button primary tiny" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer" aria-label="${escapeHtml(`Abrir ${projectName}`)}">Abrir</a>` : actionButton(project, 'start', 'Arrancar', 'primary tiny')}
+        ${activeUrl && project.state !== 'stopped' ? `<a class="button primary tiny" href="${escapeHtml(activeUrl)}" target="_blank" rel="noreferrer" aria-label="${escapeHtml(`Abrir ${projectName}`)}">Abrir</a>` : actionButton(project, 'start', 'Arrancar', 'primary tiny')}
         ${actionButton(project, 'verify', 'Verificar', 'secondary tiny')}
         <button class="button secondary tiny" data-action="logs" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Logs de ${projectName}`)}">Logs</button>
         <button class="button secondary tiny" data-action="detail" data-id="${escapeHtml(project.id)}" type="button" aria-label="${escapeHtml(`Detalle de ${projectName}`)}">Detalle</button>

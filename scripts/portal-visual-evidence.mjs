@@ -5,9 +5,6 @@ import path from 'node:path';
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const screenshotDir = path.join(repoRoot, 'docs', 'assets', 'screenshots');
 const screenshotFiles = [
-  { filePath: path.join(screenshotDir, 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
-  { filePath: path.join(screenshotDir, 'empty-workspace.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
-  { filePath: path.join(screenshotDir, 'onboarding-preview.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'attention-infrastructure.png'), minWidth: 1000, minHeight: 600, minSize: 45000 },
   { filePath: path.join(screenshotDir, 'attention-infrastructure-tablet.png'), minWidth: 760, minHeight: 900, minSize: 40000 },
   { filePath: path.join(screenshotDir, 'attention-infrastructure-mobile.png'), minWidth: 360, minHeight: 700, minSize: 30000 },
@@ -25,9 +22,11 @@ const screenshotFiles = [
   { filePath: path.join(screenshotDir, 'tablet-dashboard.png'), minWidth: 760, minHeight: 900, minSize: 40000 },
   { filePath: path.join(screenshotDir, 'en', 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'en', 'project-detail.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'en', 'add-projects.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'en', 'environment.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'es', 'dashboard.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'es', 'project-detail.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
+  { filePath: path.join(screenshotDir, 'es', 'add-projects.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
   { filePath: path.join(screenshotDir, 'es', 'environment.png'), minWidth: 1000, minHeight: 600, minSize: 50000 },
 ];
 const textFiles = [

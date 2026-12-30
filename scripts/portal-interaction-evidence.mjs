@@ -1387,6 +1387,9 @@ check('folder picker selection fills scan path', scanPathInput.value === '/works
   value: scanPathInput.value,
 });
 
+const listRowFor = (projectState) => vm.runInContext(`renderProjectListRow({ id: 'landing', name: 'Landing', recipe: 'generic-compose', activeMode: 'traefik', state: '${projectState}', urls: { traefik: 'http://landing.localhost' }, services: [] })`, context);
+check('list row of a stopped project offers to start it, not to open it', listRowFor('stopped').includes('data-action="start"') && !listRowFor('stopped').includes('>Abrir</a>'), { html: listRowFor('stopped') });
+check('list row of a running project offers to open it', listRowFor('running').includes('>Abrir</a>'), { html: listRowFor('running') });
 vm.runInContext("setView('add', { silent: true })", context);
 await settle();
 const discoveryHtml = document.elements.get('discovery').innerHTML;
