@@ -58,3 +58,19 @@ test('the MCP server honours DEV_WORKSPACE_ROOT over the saved workspace', () =>
   assert.equal(result.stderr, '');
   assert.ok(result.stdout.includes(path.join(other, '.dev-workspace')), result.stdout);
 });
+
+test('start, stop, restart and status with a project name act on that project only', () => {
+  const { localEnv, saved } = setup();
+  const bin = path.join(path.dirname(saved), 'bin');
+  const calls = path.join(path.dirname(saved), 'docker-calls');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/sh\necho "$@" >> '${calls}'\n`, { mode: 0o755 });
+  const env = { STACKDESK_LOCAL_ENV: localEnv, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+
+  for (const command of ['start', 'stop', 'restart', 'status']) {
+    const result = run('scripts/stackdesk-runner.mjs', [command, 'missing-project'], env);
+    assert.notEqual(result.status, 0, command);
+    assert.match(result.stderr, /missing-project/, command);
+  }
+  assert.equal(fs.existsSync(calls), false, 'no command may touch the StackDesk stack');
+});

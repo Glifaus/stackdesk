@@ -15,10 +15,10 @@ Usage:
 
 Common commands:
   stackdesk up          Start Traefik and the portal
-  stackdesk start       Alias for up
+  stackdesk start       Alias for up. With a project id, start that project
   stackdesk down        Stop the portal and Traefik
-  stackdesk stop        Alias for down
-  stackdesk restart     Restart the StackDesk services
+  stackdesk stop        Alias for down. With a project id, stop that project
+  stackdesk restart     Restart StackDesk. With a project id, restart that project
   stackdesk status      Show infra, portal and project status
   stackdesk discover    List every Compose project of the workspace
   stackdesk doctor      Check the local environment
@@ -273,6 +273,12 @@ function main(argv) {
   if (!command || command === '--help' || command === '-h' || command === 'help') {
     process.stdout.write(USAGE);
     return 0;
+  }
+
+  // These names also exist for one project: `stackdesk stop my-app` must never
+  // stop StackDesk itself.
+  if (['start', 'stop', 'restart', 'status'].includes(command) && args.length) {
+    return runDevctl([command, ...args]);
   }
 
   switch (command) {
