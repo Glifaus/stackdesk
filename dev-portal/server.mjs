@@ -45,10 +45,11 @@ import {
   verifyProject,
   verifyUrls,
 } from '../_dev/lib/devctl-core.mjs';
+import { localHost, localHostVariants } from '../_dev/lib/local-domain.mjs';
 
 const PORT = Number(process.env.PORT ?? 7777);
 const HOST = process.env.HOST ?? '127.0.0.1';
-const PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? 'https://stackdesk.test';
+const PORTAL_TRAEFIK_URL = process.env.DEV_PORTAL_TRAEFIK_URL ?? `http://${localHost('stackdesk')}`;
 const PUBLIC_FALLBACK_URL = process.env.PUBLIC_FALLBACK_URL
   ?? `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1797,10 +1798,8 @@ function portalAllowedOrigins() {
 
   for (const url of [
     PORTAL_TRAEFIK_URL,
-    'https://stackdesk.test',
-    'http://stackdesk.test',
-    'https://dev-portal.test',
-    'http://dev-portal.test',
+    ...localHostVariants('stackdesk').map((host) => `http://${host}`),
+    ...localHostVariants('dev-portal').map((host) => `http://${host}`),
   ]) {
     addOriginWithLocalSchemePair(origins, url);
   }

@@ -808,8 +808,8 @@ function renderSystem() {
         <p>${escapeHtml(summaryLine(traefik, portal, externalPorts, attentionCount))}</p>
       </div>
       <div class="system-actions">
-        ${systemLink('Traefik', traefik.urls?.dashboard ?? 'http://traefik.test/dashboard/')}
-        ${systemLink('Portal', portal.urls?.traefik ?? 'https://stackdesk.test')}
+        ${systemLink('Traefik', traefik.urls?.dashboard ?? 'http://traefik.localhost/dashboard/')}
+        ${systemLink('Portal', portal.urls?.traefik ?? 'http://stackdesk.localhost')}
         ${systemLink('Fallback', portal.urls?.fallback ?? portal.urls?.localhost ?? 'http://127.0.0.1:7777')}
         <button class="button secondary" data-system-action="glossary" type="button">Glosario</button>
         <button class="button secondary" data-system-action="environment-detail" type="button">Entorno</button>
@@ -1406,7 +1406,7 @@ function attentionItems() {
       tone: 'partial',
       category: 'Infra',
       title: 'Traefik',
-      detail: 'Las rutas .test esperan a la infraestructura.',
+      detail: 'Las URLs locales esperan a la infraestructura.',
       hint: 'Arranca Traefik y la red web compartida.',
       systemAction: 'infra-start',
       actionLabel: 'Arrancar',
@@ -1797,7 +1797,7 @@ function renderEmptyState() {
         <p>${escapeHtml(compactPath(root))}</p>
       </div>
       <div class="empty-facts">
-        ${emptyFact('Traefik', stateLabel(traefikState), '.test routes', traefikState)}
+        ${emptyFact('Traefik', stateLabel(traefikState), 'URLs locales', traefikState)}
         ${emptyFact('Portal', 'Activo', portalUrl.replace(/^https?:\/\//, ''), 'running')}
         ${emptyFact('Recetas', recipes, 'Compose, Node, Python, Go, Sail', 'running')}
       </div>
@@ -3660,7 +3660,7 @@ function renderOnboardingWizard(result, preview, aiButton) {
         <article class="wizard-choice primary">
           <span class="eyebrow">Recomendado</span>
           <strong>Traefik HTTP</strong>
-          <p>Registra, prepara labels y arranca el stack con URL .test local.</p>
+          <p>Registra, prepara labels y arranca el stack con una URL local.</p>
           <button class="button primary" data-scan-action="prepare-start" type="button" ${blockedAttributes}>Preparar y arrancar en Traefik</button>
         </article>
         <article class="wizard-choice">
@@ -3698,7 +3698,7 @@ function renderScanOverview(result, preview, existing) {
   const recipe = recipeDefinition(result.recipe);
   const confidence = confidenceTone(result.confidence);
   const project = preview?.project ?? null;
-  const primary = project?.urls?.traefik ?? `http://${result.id}.test`;
+  const primary = project?.urls?.traefik ?? `http://${result.id}.localhost`;
   const localhost = project?.urls?.localhost ?? (result.detectedPorts?.app?.host ? `http://localhost:${result.detectedPorts.app.host}` : null);
   const needsReview = result.needsReview || preview?.ready === false;
   const status = existing ? 'Registrado' : (needsReview ? 'Requiere revision' : 'Listo para preparar');
@@ -4245,7 +4245,7 @@ function showGlossary() {
     <section class="detail-section">
       <h3>Modos</h3>
       <div class="glossary-grid">
-        ${glossaryItem('traefik', 'El proyecto se abre con dominio .test y no deberia publicar app ports directos.')}
+        ${glossaryItem('traefik', 'El proyecto se abre con una URL local y no deberia publicar app ports directos.')}
         ${glossaryItem('localhost', 'El proyecto publica puertos directos en tu maquina. Util como fallback.')}
         ${glossaryItem('compose-file-chain', 'StackDesk arranca Compose usando el archivo base y el modo elegido.')}
         ${glossaryItem('legacy-override', 'StackDesk mantiene docker-compose.override.yml para respetar proyectos existentes.')}

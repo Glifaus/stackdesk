@@ -1357,7 +1357,7 @@ test('generic compose switch updates env conservatively and preserves env file p
   const env = fs.readFileSync(envPath, 'utf8');
   const mode = fs.statSync(envPath).mode & 0o777;
 
-  assert.match(env, /APP_URL=http:\/\/generic-compose\.test/);
+  assert.match(env, /APP_URL=http:\/\/generic-compose\.localhost/);
   assert.doesNotMatch(env, /VITE_|MAILPIT_HOST/);
   assert.equal(mode, 0o600);
 });
@@ -1385,7 +1385,7 @@ test('node vite prepare generates HMR-friendly modes and env without Laravel ass
   assert.match(traefikMode, /loadbalancer\.server\.port=5173/);
   assert.match(traefikMode, /ports: !reset \[\]/);
   assert.match(localhostMode, /APP_PORT:-5173/);
-  assert.match(env, /VITE_HMR_HOST=node-vite\.test/);
+  assert.match(env, /VITE_HMR_HOST=node-vite\.localhost/);
   assert.match(env, /VITE_HMR_CLIENT_PORT=80/);
   assert.doesNotMatch(env, /MAILPIT_HOST/);
   assert.doesNotMatch(traefikMode, /mailpit|sail/);
@@ -1398,11 +1398,11 @@ test('traefik https preview generates websecure labels and secure HMR env', () =
   const rendered = JSON.stringify(output);
 
   assert.equal(output.project.https, true);
-  assert.equal(output.project.urls.traefik, 'https://node-vite.test');
+  assert.equal(output.project.urls.traefik, 'https://node-vite.localhost');
   assert.match(rendered, /entrypoints=websecure/u);
   assert.match(rendered, /tls=true/u);
   assert.match(rendered, /VITE_HMR_CLIENT_PORT=443/u);
-  assert.match(rendered, /APP_URL=https:\/\/node-vite\.test/u);
+  assert.match(rendered, /APP_URL=https:\/\/node-vite\.localhost/u);
 });
 
 test('traefik https switch adapts existing legacy mode files instead of leaving HTTP labels', () => {
@@ -1448,7 +1448,7 @@ test('node api prepare generates API modes and env without frontend assumptions'
   assert.match(traefikMode, /loadbalancer\.server\.port=3000/);
   assert.match(traefikMode, /ports: !reset \[\]/);
   assert.match(localhostMode, /APP_PORT:-3000/);
-  assert.match(env, /APP_URL=http:\/\/node-api\.test/);
+  assert.match(env, /APP_URL=http:\/\/node-api\.localhost/);
   assert.match(env, /PORT=3000/);
   assert.doesNotMatch(env, /VITE_|MAILPIT_HOST/);
   assert.doesNotMatch(traefikMode, /vite-hmr|mailpit|sail/);
@@ -1473,7 +1473,7 @@ test('python api prepare generates API modes and env without Node assumptions', 
   assert.match(traefikMode, /loadbalancer\.server\.port=8000/);
   assert.match(traefikMode, /ports: !reset \[\]/);
   assert.match(localhostMode, /APP_PORT:-8008/);
-  assert.match(env, /APP_URL=http:\/\/python-api\.test/);
+  assert.match(env, /APP_URL=http:\/\/python-api\.localhost/);
   assert.match(env, /PORT=8000/);
   assert.doesNotMatch(env, /VITE_|MAILPIT_HOST/);
 });
@@ -1497,7 +1497,7 @@ test('go api prepare generates API modes and env without Python assumptions', ()
   assert.match(traefikMode, /loadbalancer\.server\.port=8080/);
   assert.match(traefikMode, /ports: !reset \[\]/);
   assert.match(localhostMode, /APP_PORT:-8098/);
-  assert.match(env, /APP_URL=http:\/\/go-api\.test/);
+  assert.match(env, /APP_URL=http:\/\/go-api\.localhost/);
   assert.match(env, /PORT=8080/);
   assert.doesNotMatch(env, /VITE_|MAILPIT_HOST/);
 });
@@ -2006,7 +2006,7 @@ test('doctor reports stable check shape', () => {
   assert.ok(report.checks.some((check) => check.id === 'portal-compose-config'));
   assert.ok(report.checks.some((check) => check.id === 'host-port-80'));
   assert.ok(report.checks.some((check) => check.id === 'host-port-7777'));
-  assert.ok(report.checks.some((check) => check.id === 'dns-stackdesk-test'));
+  assert.ok(report.checks.some((check) => check.id === 'dns-stackdesk'));
 });
 
 test('doctor warns when traefik mode still publishes direct host ports', async () => {
