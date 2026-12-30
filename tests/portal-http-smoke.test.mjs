@@ -556,7 +556,7 @@ test('portal exposes sanitized project activity from audit history', async () =>
   const payload = JSON.parse(response.body);
   assert.equal(payload.projectId, 'demo-api');
   assert.equal(payload.events.length, 1);
-  assert.equal(payload.events[0].label, 'Verificacion HTTP');
+  assert.equal(payload.events[0].label, 'HTTP verification');
   assert.equal(payload.events[0].actor.username, 'admin');
   assert.equal(payload.events[0].durationMs, 34);
   assert.equal(JSON.stringify(payload).includes('should-not-appear'), false);

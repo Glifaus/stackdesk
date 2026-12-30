@@ -35,6 +35,7 @@ const textFiles = [
   path.join(repoRoot, 'dev-portal', 'public', 'index.html'),
   path.join(repoRoot, 'dev-portal', 'public', 'styles.css'),
   path.join(repoRoot, 'dev-portal', 'public', 'app.js'),
+  path.join(repoRoot, 'dev-portal', 'public', 'i18n.js'),
 ];
 const secretPattern = new RegExp([
   ['sk-', '[A-Za-z0-9]{20,}'].join(''),
@@ -85,7 +86,7 @@ for (const { filePath, minWidth, minHeight, minSize } of screenshotFiles) {
 }
 
 const index = readText('dev-portal/public/index.html');
-for (const asset of ['/styles.css', '/app.js', '/portal-icon.svg', '/favicon.svg']) {
+for (const asset of ['/styles.css', '/i18n.js', '/app.js', '/portal-icon.svg', '/favicon.svg']) {
   check(`index references ${asset}`, index.includes(asset), { asset });
 }
 for (const snippet of ['<header', '<main', '<dialog', 'aria-live', 'scan-form', 'projects', 'language-switch']) {

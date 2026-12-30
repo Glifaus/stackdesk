@@ -17,6 +17,17 @@ import {
   createRecordingCommandRunner,
   normalizeCommandResult,
 } from './command-runner.mjs';
+import {
+  aiConfidence,
+  aiNextActions,
+  aiOpenQuestions,
+  aiProjectSummary,
+  aiRecommendations,
+  aiRiskFindings,
+  aiSignals,
+  inspectProjectScripts,
+} from './setup-analysis.mjs';
+import { compactText, redactCommandText } from './text.mjs';
 
 const nodeRequire = createRequire(import.meta.url);
 const CORE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -1945,7 +1956,7 @@ export async function analyzeProjectWithAi(inputPath, options = {}) {
       privacy: {
         ...localAnalysis.privacy,
         mode: 'local-fallback',
-        note: 'Se pidio OpenAI, pero no pudo completarse. StackDesk devolvio el analisis local sin enviar archivos del proyecto.',
+        note: 'OpenAI was requested but could not finish. StackDesk returned the local analysis without sending project files.',
       },
     };
   }
@@ -1956,7 +1967,7 @@ function buildLocalAiAnalysis(inputPath, options = {}) {
   const project = scan.needsReview && !scan.composeFile
     ? null
     : buildProjectFromScan(scan, options);
-  const scripts = inspectProjectScripts(scan.path);
+  const scripts = inspectProjectScripts(scan.path, readPackageJson(scan.path));
   const risks = aiRiskFindings(scan, scripts);
   const recommendations = aiRecommendations(scan, project, scripts, risks);
   const questions = aiOpenQuestions(scan, scripts);
@@ -1970,7 +1981,7 @@ function buildLocalAiAnalysis(inputPath, options = {}) {
     privacy: {
       mode: 'local-only',
       sendsProjectFiles: false,
-      note: 'Analisis generado localmente con senales de StackDesk y metadatos de scripts seleccionados. No se envian archivos a proveedores externos.',
+      note: 'Analysis generated locally from StackDesk signals and selected script metadata. No files are sent to external providers.',
     },
     project: {
       id: scan.id,
@@ -1986,7 +1997,7 @@ function buildLocalAiAnalysis(inputPath, options = {}) {
       detectedPorts: scan.detectedPorts,
       warnings: scan.warnings,
     },
-    summary: aiProjectSummary(scan, scripts, risks),
+    summary: aiProjectSummary(scan, scripts, risks, scan.recipe ? recipeLabel(scan.recipe) : null),
     confidence: aiConfidence(scan, scripts, risks),
     signals: aiSignals(scan, scripts),
     risks,
@@ -2125,11 +2136,11 @@ function openAiAnalysisRequestBody(localAnalysis, model, maxOutputTokens) {
   return {
     model,
     instructions: [
-      'Eres el asistente de onboarding de StackDesk para admins que gestionan proyectos Docker Compose locales.',
-      'Devuelve solo JSON valido con el schema solicitado.',
-      'Trabaja con el contexto redactado recibido; no pidas secretos, no inventes credenciales y no recomiendes comandos destructivos como flujo automatico.',
-      'Prioriza valor real: detectar servicio web, puertos, riesgos de scripts, modo Traefik/localhost y siguientes acciones seguras.',
-      'Responde en espanol claro, conciso y operativo.',
+      'You are the StackDesk onboarding assistant for admins who manage local Docker Compose projects.',
+      'Return only valid JSON in the requested schema.',
+      'Work with the redacted context you receive; do not ask for secrets, do not invent credentials and do not recommend destructive commands as an automatic flow.',
+      'Focus on what helps: the web service, ports, script risks, Traefik/localhost mode and safe next actions.',
+      'Answer in clear, concise and practical English.',
     ].join('\n'),
     input: JSON.stringify(buildOpenAiContextPack(localAnalysis)),
     text: {
@@ -2327,7 +2338,7 @@ function mergeOpenAiAnalysis(localAnalysis, parsed, metadata) {
       mode: 'redacted-external',
       sendsProjectFiles: false,
       sendsRedactedContext: true,
-      note: 'Analisis reforzado con OpenAI usando solo senales y metadatos redactados. No se envia .env completo, codigo fuente ni secretos.',
+      note: 'Analysis reinforced with OpenAI using only redacted signals and metadata. The full .env, source code and secrets are not sent.',
     },
     summary: compactText(parsed?.summary ?? localAnalysis.summary, 900),
     confidence: clampPercentage(parsed?.confidence, localAnalysis.confidence),
@@ -2348,7 +2359,7 @@ function mergeOpenAiAnalysis(localAnalysis, parsed, metadata) {
 function normalizeRemoteRisks(items) {
   return Array.isArray(items) ? items.map((item) => ({
     severity: ['danger', 'review', 'info'].includes(item?.severity) ? item.severity : 'review',
-    title: compactText(redactCommandText(item?.title ?? 'Riesgo detectado'), 120),
+    title: compactText(redactCommandText(item?.title ?? 'Risk detected'), 120),
     detail: compactText(redactCommandText(item?.detail ?? ''), 600),
     ...(item?.evidence ? { evidence: compactText(redactCommandText(item.evidence), 320) } : {}),
   })).filter((item) => item.title && item.detail) : [];
@@ -2357,7 +2368,7 @@ function normalizeRemoteRisks(items) {
 function normalizeRemoteRecommendations(items) {
   return Array.isArray(items) ? items.map((item) => ({
     tone: ['running', 'partial', 'misconfigured'].includes(item?.tone) ? item.tone : 'partial',
-    title: compactText(redactCommandText(item?.title ?? 'Recomendacion'), 120),
+    title: compactText(redactCommandText(item?.title ?? 'Recommendation'), 120),
     detail: compactText(redactCommandText(item?.detail ?? ''), 600),
   })).filter((item) => item.title && item.detail) : [];
 }
@@ -5639,362 +5650,8 @@ function readProjectTextFiles(projectPath, shouldRead, options = {}) {
   }).join('\n');
 }
 
-function inspectProjectScripts(projectPath) {
-  const scripts = [
-    ...inspectPackageScripts(projectPath),
-    ...inspectMakefileTargets(projectPath),
-    ...inspectShellScripts(projectPath),
-  ];
-
-  return scripts
-    .sort((left, right) => riskWeight(right.risk) - riskWeight(left.risk) || left.file.localeCompare(right.file))
-    .slice(0, 40);
-}
-
-function inspectPackageScripts(projectPath) {
-  const packageJson = readPackageJson(projectPath);
-  if (!packageJson?.scripts || typeof packageJson.scripts !== 'object') {
-    return [];
-  }
-
-  return Object.entries(packageJson.scripts).slice(0, 24).map(([name, command]) => {
-    const commandText = redactCommandText(String(command));
-    const classification = classifyScriptCommand(`${name} ${commandText}`);
-    return {
-      source: 'package.json',
-      file: 'package.json',
-      name,
-      command: commandText,
-      risk: classification.risk,
-      category: classification.category,
-      reason: classification.reason,
-    };
-  });
-}
-
-function inspectMakefileTargets(projectPath) {
-  const makefilePath = ['Makefile', 'makefile'].map((file) => path.join(projectPath, file)).find((file) => fs.existsSync(file));
-  if (!makefilePath) {
-    return [];
-  }
-
-  const lines = safeReadText(makefilePath).split(/\r?\n/u);
-  const targets = [];
-  let current = null;
-
-  for (const line of lines) {
-    const targetMatch = line.match(/^([A-Za-z0-9_.-]+)\s*:(?![=])/u);
-    if (targetMatch) {
-      if (current) {
-        targets.push(current);
-      }
-      current = { name: targetMatch[1], commands: [] };
-      continue;
-    }
-    if (current && /^\t/u.test(line)) {
-      current.commands.push(line.trim());
-    }
-  }
-  if (current) {
-    targets.push(current);
-  }
-
-  return targets
-    .filter((target) => !target.name.startsWith('.'))
-    .slice(0, 24)
-    .map((target) => {
-      const commandText = redactCommandText(target.commands.slice(0, 4).join(' && ') || `make ${target.name}`);
-      const classification = classifyScriptCommand(`${target.name} ${commandText}`);
-      return {
-        source: 'make',
-        file: path.basename(makefilePath),
-        name: target.name,
-        command: commandText,
-        risk: classification.risk,
-        category: classification.category,
-        reason: classification.reason,
-      };
-    });
-}
-
-function inspectShellScripts(projectPath) {
-  const candidates = [];
-  for (const name of safeReadDir(projectPath)) {
-    const fullPath = path.join(projectPath, name);
-    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile() && /(?:^setup|^bootstrap|^install|^start|^run|\.sh$)/iu.test(name)) {
-      candidates.push(fullPath);
-    }
-  }
-
-  const scriptsDir = path.join(projectPath, 'scripts');
-  for (const name of safeReadDir(scriptsDir)) {
-    const fullPath = path.join(scriptsDir, name);
-    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile() && /\.(?:sh|bash|zsh)$/iu.test(name)) {
-      candidates.push(fullPath);
-    }
-  }
-
-  return candidates.slice(0, 24).map((file) => {
-    const text = safeReadText(file).slice(0, 16000);
-    const classification = classifyScriptCommand(text);
-    return {
-      source: 'shell',
-      file: path.relative(projectPath, file),
-      name: path.basename(file),
-      command: redactCommandText(representativeScriptLine(text) || path.basename(file)),
-      risk: classification.risk,
-      category: classification.category,
-      reason: classification.reason,
-    };
-  });
-}
-
-function safeReadDir(dirPath) {
-  try {
-    return fs.readdirSync(dirPath);
-  } catch {
-    return [];
-  }
-}
-
-function safeReadText(filePath) {
-  try {
-    return fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return '';
-  }
-}
-
-function representativeScriptLine(text) {
-  const lines = text.split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('#') && !line.startsWith('set '));
-  return lines.find((line) => classifyScriptCommand(line).risk === 'danger')
-    ?? lines.find((line) => classifyScriptCommand(line).risk === 'review')
-    ?? lines[0];
-}
-
-function classifyScriptCommand(value) {
-  const text = String(value ?? '');
-  const dangerous = [
-    { pattern: /\bmigrate:fresh\b/iu, reason: 'Ejecuta Laravel migrate:fresh y puede resetear bases de datos locales.' },
-    { pattern: /\bdb:wipe\b|\bdb:drop\b|\bdrop\s+database\b/iu, reason: 'Puede borrar o vaciar una base de datos.' },
-    { pattern: /\bprisma\s+migrate\s+reset\b/iu, reason: 'Puede resetear una base de datos gestionada por Prisma.' },
-    { pattern: /\brails\s+db:(?:drop|reset)\b/iu, reason: 'Puede borrar o resetear una base de datos Rails.' },
-    { pattern: /\bdocker\s+compose\b[^\n;&|]*\bdown\b[^\n;&|]*(?:-v|--volumes)\b/iu, reason: 'Para Compose y elimina volumenes.' },
-    { pattern: /\bdocker\b[^\n;&|]*\bvolume\s+rm\b/iu, reason: 'Elimina volumenes Docker.' },
-    { pattern: /\brm\s+-rf\s+(?:\/|\$|~|\.)/iu, reason: 'Usa rm -rf y necesita revision manual.' },
-  ];
-  for (const item of dangerous) {
-    if (item.pattern.test(text)) {
-      return { risk: 'danger', category: 'destructive', reason: item.reason };
-    }
-  }
-
-  const review = [
-    { pattern: /\bmigrate\b|\balembic\b|\bsequelize\b|\bknex\b|\bdb:migrate\b/iu, reason: 'Toca esquema de base de datos; revisarlo antes de ejecutarlo automaticamente.', category: 'database' },
-    { pattern: /\bseed\b|\bdb:seed\b|\bfixtures?\b/iu, reason: 'Puede modificar datos locales; conviene mantenerlo explicito.', category: 'database' },
-    { pattern: /\bsudo\b|\bchmod\b|\bchown\b/iu, reason: 'Toca permisos del host u operaciones privilegiadas.', category: 'host' },
-    { pattern: /\brestore\b|\bbackup\b|\bdump\b/iu, reason: 'Parece tooling de backup/restore; verificar rutas destino.', category: 'data' },
-  ];
-  for (const item of review) {
-    if (item.pattern.test(text)) {
-      return { risk: 'review', category: item.category, reason: item.reason };
-    }
-  }
-
-  const safe = [
-    { pattern: /\b(?:npm|pnpm|yarn|bun)\s+(?:install|run|dev|start|build)\b/iu, reason: 'Comando comun de desarrollo Node.', category: 'node' },
-    { pattern: /\bcomposer\s+install\b/iu, reason: 'Instala dependencias PHP sin resetear datos.', category: 'dependencies' },
-    { pattern: /\bdocker\s+compose\b[^\n;&|]*\bup\b/iu, reason: 'Arranca servicios Compose.', category: 'start' },
-    { pattern: /\bsail\s+up\b/iu, reason: 'Arranca servicios Laravel Sail.', category: 'start' },
-  ];
-  for (const item of safe) {
-    if (item.pattern.test(text)) {
-      return { risk: 'safe', category: item.category, reason: item.reason };
-    }
-  }
-
-  return { risk: 'unknown', category: 'unknown', reason: 'No se detecta patron destructivo, pero StackDesk no puede probar la intencion.' };
-}
-
-function redactCommandText(value) {
-  return compactText(String(value ?? '')
-    .replace(/\b(https?:\/\/)([^/\s:@]+):([^@\s/]+)@/giu, '$1[redacted]@')
-    .replace(/([A-Za-z0-9_]*(?:PASSWORD|TOKEN|SECRET|KEY)[A-Za-z0-9_]*\s*=\s*)(["']?)[^\s"']+/giu, '$1$2[redacted]')
-    .replace(/(--(?:api-?key|token|secret|password)\s+)(["']?)[^\s"']+/giu, '$1$2[redacted]')
-    .replace(/(Authorization\s*[:=]\s*)(["']?)(?:Bearer\s+)?[^\s"']+/giu, '$1$2[redacted]')
-    .replace(/(Bearer\s+)[A-Za-z0-9._-]+/giu, '$1[redacted]')
-    .replace(/\b(?:sk|ghp|github_pat|xox[baprs])_[A-Za-z0-9._-]+/giu, '[redacted-token]'), 320);
-}
-
-function riskWeight(risk) {
-  return {
-    danger: 4,
-    review: 3,
-    unknown: 2,
-    safe: 1,
-  }[risk] ?? 0;
-}
-
-function aiProjectSummary(scan, scripts, risks) {
-  const dangerous = risks.filter((risk) => risk.severity === 'danger').length;
-  const review = risks.filter((risk) => risk.severity === 'review').length;
-  const stack = scan.recipe ? recipeLabel(scan.recipe) : (scan.type ?? 'compose');
-  const service = scan.appService ? `servicio ${scan.appService}` : 'servicio app sin detectar';
-  const posture = scan.needsReview ? 'necesita revision antes de preparar' : 'parece listo para preview/onboarding';
-  const scriptCopy = scripts.length ? `${scripts.length} scripts revisados` : 'sin scripts de arranque detectados';
-
-  return `${scan.name} parece un proyecto ${stack} con ${service}; ${posture}. ${scriptCopy}. ${dangerous} riesgos altos y ${review} puntos para revisar.`;
-}
-
 function recipeLabel(recipe) {
   return RECIPE_DEFINITIONS.find((item) => item.id === recipe)?.name ?? recipe;
-}
-
-function aiConfidence(scan, scripts, risks) {
-  let score = Math.round((scan.confidence ?? 0.5) * 100);
-  if (scan.composeFile && scan.appService) score += 8;
-  if (scan.hasEnv || scan.hasEnvExample) score += 4;
-  if (scripts.some((script) => script.risk === 'danger')) score -= 18;
-  if (risks.some((risk) => risk.severity === 'danger')) score -= 10;
-  if (scan.needsReview) score -= 20;
-  return Math.max(5, Math.min(98, score));
-}
-
-function aiSignals(scan, scripts) {
-  return [
-    { label: 'Receta', value: scan.recipe ?? scan.type ?? 'unknown', tone: scan.recipe ? 'running' : 'partial' },
-    { label: 'Compose', value: scan.composeFile ?? 'No detectado', tone: scan.composeFile ? 'running' : 'misconfigured' },
-    { label: 'Servicio app', value: scan.appService ?? 'No detectado', tone: scan.appService ? 'running' : 'partial' },
-    { label: 'Env', value: scan.hasEnv ? '.env presente' : (scan.hasEnvExample ? '.env.example presente' : 'Sin env'), tone: scan.hasEnv ? 'running' : 'partial' },
-    { label: 'Scripts', value: `${scripts.length} detectados`, tone: scripts.some((script) => script.risk === 'danger') ? 'misconfigured' : 'running' },
-  ];
-}
-
-function aiRiskFindings(scan, scripts) {
-  const risks = [];
-  if (!scan.composeFile) {
-    risks.push({
-      severity: 'danger',
-      title: 'Sin Compose detectable',
-      detail: 'StackDesk necesita un compose.yaml, compose.yml, docker-compose.yaml o docker-compose.yml para preparar Traefik.',
-    });
-  }
-  if (!scan.appService) {
-    risks.push({
-      severity: 'review',
-      title: 'Servicio app ambiguo',
-      detail: 'No se pudo decidir que servicio debe recibir las labels de Traefik.',
-    });
-  }
-  if (!scan.hasEnv && !scan.hasEnvExample) {
-    risks.push({
-      severity: 'review',
-      title: 'Sin plantilla de entorno',
-      detail: 'No hay .env ni .env.example. StackDesk puede preparar Compose, pero quiza falten variables para arrancar.',
-    });
-  }
-  for (const warning of scan.warnings ?? []) {
-    risks.push({
-      severity: /conflict|No compose|Could not/iu.test(warning) ? 'review' : 'info',
-      title: 'Aviso de scan',
-      detail: warning,
-    });
-  }
-  for (const script of scripts.filter((item) => ['danger', 'review'].includes(item.risk))) {
-    risks.push({
-      severity: script.risk,
-      title: `${script.file}: ${script.name}`,
-      detail: script.reason,
-      evidence: script.command,
-    });
-  }
-  return risks.slice(0, 30);
-}
-
-function aiRecommendations(scan, project, scripts, risks) {
-  const recommendations = [];
-  if (!scan.needsReview) {
-    recommendations.push({
-      tone: 'running',
-      title: 'Usar Traefik como modo inicial',
-      detail: `Preparar ${scan.id}.test evita nuevas colisiones de localhost y mantiene el fallback local separado.`,
-    });
-  }
-  if (scan.portConflicts?.length) {
-    recommendations.push({
-      tone: 'partial',
-      title: 'Resolver fallback localhost antes de arrancar en ese modo',
-      detail: 'Hay puertos ocupados. Traefik puede funcionar, pero localhost necesitara puertos alternativos.',
-    });
-  }
-  if (scripts.some((script) => script.risk === 'danger')) {
-    recommendations.push({
-      tone: 'misconfigured',
-      title: 'No ejecutar scripts de setup automaticamente',
-      detail: 'Hay scripts con patrones destructivos. Mantenerlos como referencia y arrancar via Compose/StackDesk.',
-    });
-  }
-  if (scripts.some((script) => script.category === 'database')) {
-    recommendations.push({
-      tone: 'partial',
-      title: 'Separar migraciones de arranque',
-      detail: 'Las migraciones deben quedar como accion manual o documentada, no como parte del start por defecto.',
-    });
-  }
-  if (project) {
-    recommendations.push({
-      tone: 'running',
-      title: 'Manifest sugerido listo para preview',
-      detail: `Servicio ${project.appService}, compose project ${project.composeProject}, URL ${project.urls?.traefik}.`,
-    });
-  }
-  if (risks.length === 0) {
-    recommendations.push({
-      tone: 'running',
-      title: 'Sin riesgos relevantes',
-      detail: 'El proyecto parece encajar en el flujo estandar de StackDesk.',
-    });
-  }
-  return recommendations.slice(0, 12);
-}
-
-function aiOpenQuestions(scan, scripts) {
-  const questions = [];
-  if (!scan.appService && scan.composeServices?.length) {
-    questions.push(`Que servicio deberia recibir el trafico web? Opciones: ${scan.composeServices.slice(0, 8).join(', ')}.`);
-  }
-  if (!scan.hasEnv) {
-    questions.push('Existe un .env local fuera del repositorio que StackDesk deba preservar?');
-  }
-  if (scripts.some((script) => script.risk === 'danger')) {
-    questions.push('Los scripts destructivos son solo para resets manuales o forman parte del setup habitual?');
-  }
-  if (scan.detectedPorts?.app?.host && scan.portConflicts?.length) {
-    questions.push(`Quieres mantener el puerto ${scan.detectedPorts.app.host} para localhost o aceptar una sugerencia alternativa?`);
-  }
-  return questions.slice(0, 8);
-}
-
-function aiNextActions(scan, recommendations, risks) {
-  if (risks.some((risk) => risk.severity === 'danger')) {
-    return [
-      'Revisar los riesgos altos antes de preparar el proyecto.',
-      `Ejecutar ./devctl preview ${scan.path} --mode traefik cuando el criterio este claro.`,
-    ];
-  }
-  if (scan.needsReview) {
-    return [
-      'Completar las preguntas pendientes o crear dev.project.yaml manualmente.',
-      `Volver a ejecutar ./devctl ai analyze ${scan.path}.`,
-    ];
-  }
-  return [
-    `Ejecutar ./devctl preview ${scan.path} --mode traefik.`,
-    `Si el plan encaja, usar ./devctl onboard ${scan.path} --mode traefik --start.`,
-    ...(recommendations.some((item) => item.tone === 'partial') ? ['Revisar avisos antes de usar modo localhost.'] : []),
-  ];
 }
 
 function readPackageJson(projectPath) {
@@ -7158,18 +6815,6 @@ function hostExposureGroup(host) {
 
 function serviceNameForExposure(service) {
   return compactText(service.Service ?? service.service ?? service.Name ?? service.name ?? 'service', 120);
-}
-
-function compactText(value, maxLength = MAX_SHORT_TEXT_LENGTH) {
-  if (value === undefined || value === null) {
-    return value;
-  }
-
-  const text = String(value).replace(/\s+/gu, ' ').trim();
-  if (text.length <= maxLength) {
-    return text;
-  }
-  return `${text.slice(0, Math.max(0, maxLength - 3))}...`;
 }
 
 function clampInteger(value, min, max, fallback) {
