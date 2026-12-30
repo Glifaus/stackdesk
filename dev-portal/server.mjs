@@ -317,18 +317,18 @@ function compactActivityEvent(event) {
 
 function activityLabel(type) {
   return {
-    'project.start': 'Arranque',
-    'project.stop': 'Parada',
-    'project.restart': 'Reinicio',
-    'project.verify': 'Verificacion HTTP',
-    'project.recover': 'Recuperacion',
-    'project.switch': 'Cambio de modo',
+    'project.start': 'Start',
+    'project.stop': 'Stop',
+    'project.restart': 'Restart',
+    'project.verify': 'HTTP verification',
+    'project.recover': 'Recovery',
+    'project.switch': 'Mode change',
     'project.backup': 'Backup',
     'project.backup.restore': 'Restore',
     'project.metadata': 'Metadata',
-    'project.metadata-preview': 'Preview metadata',
-    'project.demo-credentials.reveal': 'Credenciales demo',
-    'project.remove': 'Desregistro',
+    'project.metadata-preview': 'Metadata preview',
+    'project.demo-credentials.reveal': 'Demo credentials',
+    'project.remove': 'Unregister',
   }[type] ?? type;
 }
 
@@ -337,10 +337,10 @@ function activityResult(details) {
     return details.status;
   }
   if (details.failed !== undefined || details.ok !== undefined || details.total !== undefined) {
-    return `${details.ok ?? 0}/${details.total ?? '?'} ok${details.failed ? `, ${details.failed} fallos` : ''}`;
+    return `${details.ok ?? 0}/${details.total ?? '?'} ok${details.failed ? `, ${details.failed} failed` : ''}`;
   }
   if (details.dryRun !== undefined) {
-    return details.dryRun ? 'dry-run' : 'aplicado';
+    return details.dryRun ? 'dry-run' : 'applied';
   }
   return null;
 }

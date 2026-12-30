@@ -6,6 +6,7 @@ import { setImmediate as waitImmediate } from 'node:timers/promises';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const appPath = path.join(repoRoot, 'dev-portal', 'public', 'app.js');
+const i18nPath = path.join(repoRoot, 'dev-portal', 'public', 'i18n.js');
 const checks = [];
 const fetchCalls = [];
 const fetchRequests = [];
@@ -969,6 +970,7 @@ const window = {
 
 const context = vm.createContext({
   console,
+  navigator: { language: 'es-ES' },
   document,
   fetch: fakeFetch,
   window,
@@ -984,6 +986,7 @@ const context = vm.createContext({
   },
 });
 
+vm.runInContext(fs.readFileSync(i18nPath, 'utf8'), context, { filename: 'dev-portal/public/i18n.js' });
 vm.runInContext(fs.readFileSync(appPath, 'utf8'), context, {
   filename: 'dev-portal/public/app.js',
 });
@@ -1033,6 +1036,7 @@ async function runLockedBootEvidence() {
   }
   const lockedContext = vm.createContext({
     console,
+    navigator: { language: 'es-ES' },
     document: lockedDocument,
     fetch: lockedFetch,
     window: lockedWindow,
@@ -1047,6 +1051,7 @@ async function runLockedBootEvidence() {
       setItem() {},
     },
   });
+  vm.runInContext(fs.readFileSync(i18nPath, 'utf8'), lockedContext, { filename: 'dev-portal/public/i18n.js' });
   vm.runInContext(fs.readFileSync(appPath, 'utf8'), lockedContext, {
     filename: 'dev-portal/public/app.js',
   });
@@ -1122,6 +1127,7 @@ async function runLogoutEvidence() {
   }
   const logoutContext = vm.createContext({
     console,
+    navigator: { language: 'es-ES' },
     document: logoutDocument,
     fetch: logoutFetch,
     window: logoutWindow,
@@ -1136,6 +1142,7 @@ async function runLogoutEvidence() {
       setItem() {},
     },
   });
+  vm.runInContext(fs.readFileSync(i18nPath, 'utf8'), logoutContext, { filename: 'dev-portal/public/i18n.js' });
   vm.runInContext(fs.readFileSync(appPath, 'utf8'), logoutContext, {
     filename: 'dev-portal/public/app.js',
   });
@@ -1221,6 +1228,7 @@ async function runTokenReadEvidence() {
   }
   const tokenContext = vm.createContext({
     console,
+    navigator: { language: 'es-ES' },
     document: tokenDocument,
     fetch: tokenFetch,
     window: tokenWindow,
@@ -1235,6 +1243,7 @@ async function runTokenReadEvidence() {
       setItem() {},
     },
   });
+  vm.runInContext(fs.readFileSync(i18nPath, 'utf8'), tokenContext, { filename: 'dev-portal/public/i18n.js' });
   vm.runInContext(fs.readFileSync(appPath, 'utf8'), tokenContext, {
     filename: 'dev-portal/public/app.js',
   });
