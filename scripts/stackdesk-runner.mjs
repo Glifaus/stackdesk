@@ -20,6 +20,7 @@ Common commands:
   stackdesk stop        Alias for down
   stackdesk restart     Restart the StackDesk services
   stackdesk status      Show infra, portal and project status
+  stackdesk discover    List every Compose project of the workspace
   stackdesk doctor      Check the local environment
   stackdesk token       Print the local emergency token path
   stackdesk mcp         Run the StackDesk MCP stdio server
@@ -94,6 +95,12 @@ function readLocalEnv(filePath) {
 
 function runtimeEnv() {
   const loaded = readLocalEnv(LOCAL_ENV_FILE);
+  // Another root in the environment replaces the saved workspace as a whole. Its
+  // saved state folder would belong to a different workspace.
+  if (process.env.DEV_WORKSPACE_ROOT && process.env.DEV_WORKSPACE_ROOT !== loaded.DEV_WORKSPACE_ROOT) {
+    delete loaded.DEV_WORKSPACE_STATE_DIR;
+    delete loaded.DEV_WORKSPACE_SOURCE;
+  }
   const env = { ...loaded, ...process.env };
   env.DEV_WORKSPACE_ROOT ||= REPO_DIR;
   env.DEV_WORKSPACE_STATE_DIR ||= path.join(env.DEV_WORKSPACE_ROOT, '.dev-workspace');

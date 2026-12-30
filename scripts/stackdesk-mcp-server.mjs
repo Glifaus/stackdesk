@@ -551,6 +551,12 @@ function readLocalEnv(filePath) {
 
 function bootstrapRuntimeEnv() {
   const loaded = readLocalEnv(LOCAL_ENV_FILE);
+  // Another root in the environment replaces the saved workspace as a whole. Its
+  // saved state folder would belong to a different workspace.
+  if (process.env.DEV_WORKSPACE_ROOT && process.env.DEV_WORKSPACE_ROOT !== loaded.DEV_WORKSPACE_ROOT) {
+    delete loaded.DEV_WORKSPACE_STATE_DIR;
+    delete loaded.DEV_WORKSPACE_SOURCE;
+  }
   for (const [key, value] of Object.entries(loaded)) {
     if (process.env[key] === undefined) {
       process.env[key] = value;
