@@ -1525,7 +1525,7 @@ input {
 }
 
 .project-search {
-  width: min(280px, 100%);
+  width: min(200px, 100%);
 }
 
 .attention-rail {
@@ -1685,7 +1685,7 @@ input {
   border-left: 4px solid transparent;
   display: grid;
   gap: 10px;
-  grid-template-columns: minmax(190px, 1.35fr) minmax(82px, 0.5fr) minmax(120px, 0.8fr) minmax(78px, 0.5fr) minmax(76px, 0.45fr) minmax(178px, 0.95fr);
+  grid-template-columns: minmax(190px, 1.35fr) minmax(82px, 0.45fr) minmax(120px, 0.8fr) minmax(74px, 0.45fr) minmax(70px, 0.4fr) 236px;
   min-width: 860px;
   padding: 10px 12px 10px 10px;
 }
@@ -1770,6 +1770,7 @@ input {
 
 .compact-actions {
   align-items: center;
+  gap: 6px;
   justify-content: flex-start;
   min-width: 0;
 }

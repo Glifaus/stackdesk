@@ -12,6 +12,7 @@ const playwrightPackage = process.env.STACKDESK_PLAYWRIGHT_PACKAGE ?? 'playwrigh
 const chromePath = process.env.STACKDESK_PLAYWRIGHT_EXECUTABLE_PATH;
 const require = createRequire(import.meta.url);
 const { chromium } = loadPlaywright();
+const { version } = JSON.parse(fsSync.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 
 const overviewPayload = {
   summary: {
@@ -30,13 +31,13 @@ const overviewPayload = {
       state: 'running',
       activeMode: 'traefik',
       modeStrategy: 'compose-file-chain',
-      modeStatus: { matches: true, reason: 'Sincronizado' },
+      modeStatus: { matches: true, reason: null },
       composeProject: 'demo-api',
       composeFile: 'compose.yaml',
       appService: 'api',
       path: '/workspace/demo-api',
       urls: {
-        traefik: 'http://demo-api.test',
+        traefik: 'http://demo-api.localhost',
         localhost: 'http://localhost:3008',
       },
       services: [
@@ -59,7 +60,7 @@ const overviewPayload = {
       state: 'partial',
       activeMode: 'localhost',
       modeStrategy: 'compose-file-chain',
-      modeStatus: { matches: true, reason: 'Sincronizado' },
+      modeStatus: { matches: true, reason: null },
       composeProject: 'northwind-payments-edge-gateway',
       composeFile: 'compose.yaml',
       appService: 'gateway',
@@ -91,7 +92,7 @@ const overviewPayload = {
       state: 'running',
       activeMode: 'traefik',
       urls: {
-        traefik: 'http://demo-api.test',
+        traefik: 'http://demo-api.localhost',
         localhost: 'http://localhost:3008',
       },
     },
@@ -103,17 +104,17 @@ const overviewPayload = {
       composeProject: 'stackdesk-traefik',
       composeFile: '/workspace/_infra/traefik/compose.yaml',
       network: { name: 'web', exists: true },
-      urls: { dashboard: 'http://traefik.test/dashboard/' },
+      urls: { dashboard: 'http://traefik.localhost/dashboard/' },
       serviceSummary: { total: 1, running: 1, stopped: 0, unhealthy: 0 },
     },
     portal: {
       id: 'dev-portal',
       name: 'StackDesk',
       packageName: 'stackdesk',
-      version: '1.1.1',
+      version,
       state: 'running',
       uptimeSeconds: 42,
-      urls: { traefik: 'http://stackdesk.test', fallback: 'http://127.0.0.1:7777' },
+      urls: { traefik: 'http://stackdesk.localhost', fallback: 'http://127.0.0.1:7777' },
       process: { pid: 7, host: '127.0.0.1', port: 7777 },
       security: {
         writeTokenRequired: true,
@@ -142,10 +143,10 @@ const overviewPayload = {
           publishedPort: 19080,
           targetPort: 80,
           protocol: 'tcp',
-          container: 'autocobros-app-1',
-          composeProject: 'autocobros',
+          container: 'legacy-crm-app-1',
+          composeProject: 'legacy-crm',
           service: 'app',
-          image: 'autocobros:local',
+          image: 'legacy-crm:local',
         }, {
           host: '127.0.0.1',
           publishedPort: 7777,
@@ -160,17 +161,17 @@ const overviewPayload = {
           publishedPort: 8091,
           targetPort: 80,
           protocol: 'tcp',
-          container: 'aiditor-app-1',
-          composeProject: 'aiditor',
+          container: 'metrics-app-1',
+          composeProject: 'metrics',
           service: 'app',
-          image: 'aiditor:local',
+          image: 'metrics:local',
         }, {
           host: '0.0.0.0',
           publishedPort: 55432,
           targetPort: 5432,
           protocol: 'tcp',
-          container: 'aiditor-postgres-1',
-          composeProject: 'aiditor',
+          container: 'metrics-postgres-1',
+          composeProject: 'metrics',
           service: 'postgres',
           image: 'postgres:16',
         }],
@@ -231,7 +232,7 @@ const activityPayload = {
     id: 1,
     at: '2026-05-16T10:12:00.000Z',
     type: 'project.verify',
-    label: 'Verificacion HTTP',
+    label: 'HTTP verification',
     actor: { username: 'admin', role: 'admin' },
     result: '2/2 ok',
     durationMs: 38,
@@ -260,6 +261,104 @@ const recoveryPayload = {
   warnings: [],
   autoRecovery: overviewPayload.system.portal.operations.autoRecovery,
 };
+
+// A believable workspace for the README. The payload above stresses the layout instead.
+const showcasePayload = {
+  ...overviewPayload,
+  summary: {
+    state: 'running',
+    root: '/workspace',
+    totalProjects: 5,
+    projectsByState: { running: 3, partial: 1, stopped: 1 },
+    services: { total: 14, running: 10, stopped: 4, unhealthy: 0 },
+  },
+  projects: [
+    showcaseProject('shop-web', 'Shop Web', 'node-vite', ['web', 'mailpit'], { port: 5173 }),
+    {
+      ...overviewPayload.projects[0],
+      verificationSummary: { total: 2, ok: 2, skipped: 0, failed: 0, latestAt: new Date().toISOString() },
+      backupSummary: { count: 2, latestReason: 'onboard', latestAt: new Date().toISOString() },
+    },
+    showcaseProject('customer-portal', 'Customer Portal', 'laravel-sail', ['laravel.test', 'mysql', 'redis'], { port: 8010 }),
+    showcaseProject('reports', 'Reports', 'python-api', ['api', 'postgres', 'worker'], { port: 8020, stopped: ['worker'] }),
+    showcaseProject('landing', 'Landing', 'generic-compose', ['web', 'cms', 'db'], { port: 8030, stopped: ['web', 'cms', 'db'] }),
+  ],
+  compactProjects: [],
+};
+showcasePayload.system = {
+  ...overviewPayload.system,
+  registry: { root: '/workspace', projectCount: showcasePayload.projects.length },
+  docker: {
+    externalPublishedPorts: {
+      ok: true,
+      count: 2,
+      ports: overviewPayload.system.docker.externalPublishedPorts.ports.filter((port) => port.composeProject !== 'stackdesk').slice(0, 2),
+      truncated: 0,
+    },
+  },
+};
+
+const discoveryPayload = {
+  root: '/workspace',
+  projects: [
+    discoveredProject('clients/acme-shop', 'running', [8080, 3307]),
+    discoveredProject('clients/northwind-api', 'running', [3001]),
+    discoveredProject('labs/search-poc', 'partial', [9200]),
+    discoveredProject('internal/wiki', 'stopped', []),
+    discoveredProject('internal/metrics', 'running', [3005]),
+    discoveredProject('blog', 'stopped', []),
+  ],
+  outside: [],
+  truncated: false,
+  docker: { ok: true, error: null },
+};
+let activeOverview = overviewPayload;
+
+function showcaseProject(id, name, recipe, services, { port, stopped = [] }) {
+  const running = services.length - stopped.length;
+  return {
+    id,
+    name,
+    type: 'docker-compose',
+    recipe,
+    state: running === 0 ? 'stopped' : running < services.length ? 'partial' : 'running',
+    activeMode: 'traefik',
+    modeStrategy: 'compose-file-chain',
+    modeStatus: { matches: true, reason: null },
+    composeProject: id,
+    composeFile: 'compose.yaml',
+    appService: services[0],
+    path: `/workspace/${id}`,
+    urls: { traefik: `http://${id}.localhost`, localhost: `http://localhost:${port}` },
+    services: services.map((service) => ({
+      service,
+      name: `${id}-${service}-1`,
+      state: stopped.includes(service) ? 'exited' : 'running',
+      status: stopped.includes(service) ? 'Exited (0) 2 hours ago' : 'Up 2 hours',
+      health: '',
+      ports: '',
+    })),
+    serviceSummary: { total: services.length, running, stopped: stopped.length, unhealthy: 0 },
+    backupSummary: { count: 1, latestReason: 'onboard', latestAt: new Date().toISOString() },
+    verificationSummary: running === 0 ? null : { total: 1, ok: 1, skipped: 0, failed: 0, latestAt: new Date().toISOString() },
+    demoUsers: [],
+  };
+}
+
+function discoveredProject(relativePath, state, ports) {
+  const name = relativePath.split('/').at(-1);
+  return {
+    path: `/workspace/${relativePath}`,
+    relativePath,
+    name,
+    composeFile: 'compose.yaml',
+    composeProject: name,
+    state,
+    containers: { running: state === 'stopped' ? 0 : 1, total: 2 },
+    ports,
+    registeredProjectId: null,
+  };
+}
 
 const mimeTypes = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -290,7 +389,7 @@ const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://127.0.0.1');
     if (url.pathname === '/api/overview') {
-      sendJson(response, overviewPayload);
+      sendJson(response, activeOverview);
       return;
     }
     if (url.pathname === '/api/auth/status') {
@@ -301,6 +400,10 @@ const server = http.createServer(async (request, response) => {
         bootstrapTokenRequired: true,
         session: { username: 'admin', role: 'admin' },
       });
+      return;
+    }
+    if (url.pathname === '/api/projects/discover') {
+      sendJson(response, discoveryPayload);
       return;
     }
     if (url.pathname === '/api/recovery') {
@@ -453,6 +556,7 @@ async function openOperationsView(target) {
 
 async function capture(page, baseUrl, name, viewport, action, options = {}) {
   await page.setViewportSize(viewport);
+  activeOverview = options.subdir ? showcasePayload : overviewPayload;
   const url = new URL(baseUrl);
   if (options.language) {
     url.searchParams.set('lang', options.language);
@@ -463,7 +567,7 @@ async function capture(page, baseUrl, name, viewport, action, options = {}) {
     await page.locator(`.app-nav button[data-view-target="${view}"]`).click();
   }
   if (options.waitForProject !== false) {
-    await page.getByText('Demo API').waitFor({ timeout: 5000 });
+    await page.getByText('Demo API').first().waitFor({ timeout: 5000 });
   }
   if (action) {
     await action(page);
@@ -566,6 +670,10 @@ try {
       await target.locator('button[data-action="detail"][data-id="demo-api"]').click();
       await target.locator('#detail-title').waitFor();
       await target.locator('#detail-body').getByText(language === 'en' ? 'Backups available' : 'Backups disponibles').waitFor();
+    }, { language, subdir: language });
+    await capture(page, baseUrl, 'add-projects.png', readmeDesktop, async (target) => {
+      await target.locator('.app-nav button[data-view-target="add"]').click();
+      await target.locator('#discovery button[data-discovery-path]').first().waitFor();
     }, { language, subdir: language });
     await capture(page, baseUrl, 'environment.png', readmeDesktop, async (target) => {
       await target.locator('#attention-rail .rail-card button[data-system-action="environment-detail"]').click();
