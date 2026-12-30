@@ -53,7 +53,7 @@ The runtime lane starts a temporary portal and then runs `make runtime-smoke` fr
 
 If the Docker network `web` already exists, the runtime lane reuses the local Traefik/network setup instead of forcing a new Traefik container onto port `80`. If `web` is missing, it runs `./devctl infra-up` from the clean checkout first and attempts to stop that rehearsal Traefik project afterwards.
 
-Use this lane on a clean VM or before a release tag. It can start Docker services and still depends on local host constraints such as Docker Desktop availability, port `80`, the Docker socket and `.test` routing.
+Use this lane on a clean VM or before a release tag. It can start Docker services and still depends on local host constraints such as Docker Desktop availability, port `80`, the Docker socket and `.localhost` routing.
 
 To use another portal port:
 

@@ -497,7 +497,7 @@ function discoveryTable({ root, projects, outside, docker, truncated }) {
     ...(outside.length ? ['', 'Running or stopped outside this workspace:', ...outside.map((stack) => `${stack.composeProject}  ${stack.state}  ${stack.path}`)] : []),
     ...(docker.ok ? [] : ['', `Docker did not answer, so states are unknown: ${docker.error}`]),
     ...(truncated ? ['', 'The workspace is very large and some folders were not searched. Use a smaller workspace root.'] : []),
-    ...(projects.some((project) => !project.registeredProjectId) ? ['', 'See what StackDesk would do with one: ./devctl preview <path>'] : []),
+    ...(projects.some((project) => !project.registeredProjectId) ? ['', 'See what StackDesk would do with one: stackdesk preview <path>'] : []),
   ].join('\n');
 }
 

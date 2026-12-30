@@ -110,7 +110,7 @@ Traefik mode must:
 - expose the internal app port
 - add `traefik.enable=true`
 - set `traefik.docker.network=web`
-- create a router for the `.test` host
+- create a router for the local host name (`.localhost` by default)
 - point the Traefik service at the app's internal port
 - attach the routed app service to the external `web` network
 
@@ -171,7 +171,7 @@ activeMode: traefik
 modeStrategy: compose-file-chain
 webPort: 3000
 urls:
-  traefik: http://my-api.test
+  traefik: http://my-api.localhost
   localhost: http://localhost:3000
 localhostPorts:
   app: 3000

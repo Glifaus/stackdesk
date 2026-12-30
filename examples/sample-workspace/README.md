@@ -26,12 +26,12 @@ DEV_WORKSPACE_ROOT="$(pwd)/examples/sample-workspace" ./devctl status
 
 Open:
 
-- `http://hello-web.test`
-- `http://node-health-api.test`
+- `http://hello-web.localhost`
+- `http://node-health-api.localhost`
 - fallback `http://localhost:8088`
 - fallback `http://localhost:3008/health`
 
-If `.test` names do not resolve on your machine yet, the localhost fallbacks still work after the projects are running.
+The localhost fallbacks only answer when a project runs in localhost mode.
 
 ## Generated Files
 

@@ -10,4 +10,4 @@ Expected behavior:
 - welcome beginners and experienced contributors alike
 - avoid personal attacks, harassment or discriminatory language
 
-Unacceptable behavior can be reported through the repository maintainers.
+To report unacceptable behavior, contact [@Glifaus](https://github.com/Glifaus), who maintains the project. If the report concerns the maintainer, use [GitHub's abuse report](https://github.com/contact/report-abuse).
